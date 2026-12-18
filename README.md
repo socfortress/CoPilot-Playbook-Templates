@@ -73,6 +73,8 @@ with no template yet holds a `README.md` saying what belongs there.
 - `graph`: exactly what CoPilot stores for a saved playbook. Each input holds a typed value (a string, e.g. a Velociraptor
   artifact's prefilled `parameters`), the alert's value (`{"entity": "host"}`), or an earlier block's output
   (`{"node": "collect_pslist_1", "path": "results"}`).
+- `needs_entities` (optional): `user` and/or `cve`, values an alert can't fill that the analyst types in before running it.
+  CoPilot works out the rest from the blocks (whether it needs Shuffle, and which Shuffle apps).
 - `tags`: `scenario:<windows|linux|edr|network|email-identity|general|other>` decides the Library group a template is listed
   in; `vendor:<name>` lets CoPilot suggest it for that vendor's alerts.
 - [`schema/template.schema.json`](schema/template.schema.json) is the JSON Schema of the top level.
