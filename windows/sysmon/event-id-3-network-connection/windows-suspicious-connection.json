@@ -1,0 +1,258 @@
+{
+  "schema_version": 1,
+  "slug": "windows-suspicious-connection",
+  "name": "Suspicious network connection from a Windows process",
+  "description": "Use it on an alert about a process connecting out (Sysmon event 3, a DNS or C2 rule). It collects the host's connections and processes, checks the remote IP in VirusTotal and SOCFortress threat intel and, when VirusTotal flags it, asks whether to block it on the firewall (only an external IPv4 address: a private, loopback, link-local or reserved one is never offered). Uses the Network tool chosen in this customer's Shuffle; Validate names any input still to set. The block waits for an approval. The collections are Windows artifacts: use it on a Windows host. Needs: Velociraptor, VirusTotal, SOCFortress Threat Intel and a Network app in the customer's Shuffle organization.",
+  "tags": [
+    "endpoint",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "shuffle",
+    "any-tool",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "netstat",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Network.Netstat",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "processes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 230
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "has_ip",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 480,
+          "y": 400
+        },
+        "inputs": {
+          "ioc": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "intel",
+        "type": "socfortress_intel",
+        "position": {
+          "x": 480,
+          "y": 570
+        },
+        "inputs": {
+          "ioc": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "flagged",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "vt",
+            "path": "last_analysis_stats.malicious"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "ipv4",
+        "type": "extract",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "kind": "external_ipv4"
+        }
+      },
+      {
+        "id": "has_ipv4",
+        "type": "decision",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "ipv4",
+            "path": "match"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "blk_ask",
+        "type": "prompt",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Block this IP on the firewall?",
+          "options": "Block IP, Skip"
+        }
+      },
+      {
+        "id": "blk_go",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "blk_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Block IP"
+        }
+      },
+      {
+        "id": "block",
+        "type": "shuffle_action_change",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "app_id": "category:Network",
+          "action": "label:Block IP",
+          "credential_id": "",
+          "arguments": "{}",
+          "arg._value": {
+            "node": "ipv4",
+            "path": "match"
+          }
+        }
+      },
+      {
+        "id": "note",
+        "type": "alert_comment",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "Remote IP blocked on the firewall after VirusTotal flagged it, via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "netstat",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "processes",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "vt",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "intel",
+        "branch": "true"
+      },
+      {
+        "source": "flagged",
+        "target": "ipv4",
+        "branch": "true"
+      },
+      {
+        "source": "ipv4",
+        "target": "has_ipv4"
+      },
+      {
+        "source": "has_ipv4",
+        "target": "blk_ask",
+        "branch": "true"
+      },
+      {
+        "source": "blk_ask",
+        "target": "blk_go"
+      },
+      {
+        "source": "blk_go",
+        "target": "block",
+        "branch": "true"
+      },
+      {
+        "source": "block",
+        "target": "note"
+      }
+    ]
+  }
+}

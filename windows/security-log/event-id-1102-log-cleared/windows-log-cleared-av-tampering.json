@@ -1,0 +1,387 @@
+{
+  "schema_version": 1,
+  "slug": "windows-log-cleared-av-tampering",
+  "name": "Event log cleared or antivirus/Defender tampering",
+  "description": "Use it on an event log cleared alert (Security 1102, System 104) or a Microsoft Defender tampering alert (5001, 5007, 5010, 5012, 5013). It collects the host's log clearing events, Defender detections and setting changes, event log setting changes, critical services and PowerShell script blocks that change Defender settings or exclusions, or clear or shrink logs, reads the host's earlier cases, searches its last 24 hours of log clearing events (1102, and 104 from the Eventlog provider) and Defender protection turned off or blocked (5001, 5010, 5012, 5013 from Defender; 5007, a setting changed, is routine and only collected), notes the review and tags the alert defense-evasion, then asks whether to quarantine the host; once approved it opens a case and documents it. For a Microsoft Defender for Endpoint alert, use the Microsoft Defender alert triage template instead. Quarantine asks you first, then waits for an approval and runs as the approver. The collections are Windows artifacts: use it on a Windows host. Change the Search events block's source to this customer's Wazuh event source if it is named differently. Needs: Velociraptor and the customer's event source.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "cleared",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^1102$\"}]}"
+        }
+      },
+      {
+        "id": "cleared_system",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 230
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/System.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^104$\"}]}"
+        }
+      },
+      {
+        "id": "defender",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 400
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Windows Defender%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(1116|1117|5001|5007|5010|5012|5013)$\"}]}"
+        }
+      },
+      {
+        "id": "modifications",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 570
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Modifications",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "critical",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 740
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.CriticalServices",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "scriptblocks",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 910
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.PowershellScriptblock",
+          "parameters": "{\"env\": [{\"key\": \"SearchStrings\", \"value\": \"Set-MpPreference|Add-MpPreference|Exclusion(Path|Process|Extension)|Disable(Realtime|Behavior|IOAV|Script)|wevtutil|Clear-EventLog|Remove-EventLog|Limit-EventLog\"}]}"
+        }
+      },
+      {
+        "id": "cases",
+        "type": "host_cases",
+        "position": {
+          "x": 480,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "events",
+        "type": "event_search",
+        "position": {
+          "x": 480,
+          "y": 1250
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1102 OR (data_win_system_eventID:104 AND data_win_system_providerName:Microsoft-Windows-Eventlog) OR (data_win_system_providerName:Microsoft-Windows-Windows?Defender AND data_win_system_eventID:(5001 OR 5010 OR 5012 OR 5013))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "summary",
+        "type": "format",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Defense evasion review on {{1}} via a playbook. Log clearing or antivirus tampering events naming the host in the last 24 hours: {{2}}. Earlier cases on the host: {{3}}. The event log, Defender, log setting, critical service and PowerShell results are in the playbook run.",
+          "value1": {
+            "entity": "host"
+          },
+          "value2": {
+            "node": "events",
+            "path": "total"
+          },
+          "value3": {
+            "node": "cases",
+            "path": "count"
+          },
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "summary",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "defense-evasion"
+        }
+      },
+      {
+        "id": "iso_ask",
+        "type": "prompt",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "question": "Quarantine this host? Clearing logs or turning off the antivirus often comes just before an attacker acts.",
+          "options": "Quarantine, Skip"
+        }
+      },
+      {
+        "id": "iso_go",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "iso_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Quarantine"
+        }
+      },
+      {
+        "id": "quarantine",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "case",
+            "path": "case_id"
+          },
+          "body": "Host quarantined after an event log clearing or antivirus tampering review, via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "cleared",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "cleared_system",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "defender",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "modifications",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "critical",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "scriptblocks",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "cases",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "events",
+        "branch": "true"
+      },
+      {
+        "source": "cleared",
+        "target": "summary"
+      },
+      {
+        "source": "cleared_system",
+        "target": "summary"
+      },
+      {
+        "source": "defender",
+        "target": "summary"
+      },
+      {
+        "source": "modifications",
+        "target": "summary"
+      },
+      {
+        "source": "critical",
+        "target": "summary"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "summary"
+      },
+      {
+        "source": "summary",
+        "target": "note"
+      },
+      {
+        "source": "note",
+        "target": "tag"
+      },
+      {
+        "source": "cleared",
+        "target": "iso_ask"
+      },
+      {
+        "source": "cleared_system",
+        "target": "iso_ask"
+      },
+      {
+        "source": "defender",
+        "target": "iso_ask"
+      },
+      {
+        "source": "modifications",
+        "target": "iso_ask"
+      },
+      {
+        "source": "critical",
+        "target": "iso_ask"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "iso_ask"
+      },
+      {
+        "source": "events",
+        "target": "iso_ask"
+      },
+      {
+        "source": "iso_ask",
+        "target": "iso_go"
+      },
+      {
+        "source": "iso_go",
+        "target": "quarantine",
+        "branch": "true"
+      },
+      {
+        "source": "quarantine",
+        "target": "case"
+      },
+      {
+        "source": "case",
+        "target": "case_note"
+      }
+    ]
+  }
+}

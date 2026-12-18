@@ -1,0 +1,313 @@
+{
+  "schema_version": 1,
+  "slug": "network-device-auth-failures",
+  "name": "Network device login failures or brute force (switch, firewall, router)",
+  "description": "Use it on a login-failure or brute-force alert from a switch, firewall or router (syslog). It checks the source IP in VirusTotal and SOCFortress threat intel, searches its last 24 hours of events in the Syslog event source and notes them, then asks whether to block it on the firewall, whatever VirusTotal says (brute-force sources are often unknown to it). The IP is the one the alert names (its title or event data): on an aggregated alert it may be the device's own address rather than the client's. Only an external IPv4 address is offered, never a private, loopback, link-local or reserved one; an IPv6 address is checked and searched but never offered for a block. When the address is an internal IPv4 one it says so and points to the device's AAA, TACACS+ or RADIUS logs. Uses the Network tool chosen in this customer's Shuffle; Validate names any input still to set. The block waits for an approval. Change the Search events block's source to this customer's syslog event source if it is named differently. Needs: VirusTotal, SOCFortress Threat Intel, the customer's event source and a Network app in the customer's Shuffle organization.",
+  "tags": [
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "shuffle",
+    "any-tool",
+    "scenario:network"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_ip",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "intel",
+        "type": "socfortress_intel",
+        "position": {
+          "x": 480,
+          "y": 230
+        },
+        "inputs": {
+          "ioc": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "events",
+        "type": "event_search",
+        "position": {
+          "x": 480,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Syslog",
+          "query": "*",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "summary",
+        "type": "format",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Login failures on a network device checked via a playbook; the alert names {{1}}. Events naming it in the last 24 hours: {{2}}. VirusTotal engines flagging it as malicious: {{3}}.",
+          "value1": {
+            "entity": "ip"
+          },
+          "value2": {
+            "node": "events",
+            "path": "total"
+          },
+          "value3": {
+            "node": "vt",
+            "path": "last_analysis_stats.malicious"
+          },
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "summary",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "ipv4",
+        "type": "extract",
+        "position": {
+          "x": 480,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "kind": "external_ipv4"
+        }
+      },
+      {
+        "id": "has_ipv4",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "ipv4",
+            "path": "match"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "anyv4",
+        "type": "extract",
+        "position": {
+          "x": 480,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "kind": "ipv4"
+        }
+      },
+      {
+        "id": "is_v4",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "anyv4",
+            "path": "match"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "internal_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "body": "The address this alert names is internal (it may be the device itself or the client that failed to log in), so it was not offered for a firewall block (noted via a playbook). Check the device's AAA, TACACS+ or RADIUS logs for the accounts tried and the client behind the failed logins."
+        }
+      },
+      {
+        "id": "blk_ask",
+        "type": "prompt",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "question": "Block this source IP on the firewall? It is the address the alert names, which may be the device itself rather than the client that failed to log in: review the login failures and the IP checks in the run first.",
+          "options": "Block IP, Skip"
+        }
+      },
+      {
+        "id": "blk_go",
+        "type": "decision",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "blk_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Block IP"
+        }
+      },
+      {
+        "id": "block",
+        "type": "shuffle_action_change",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "app_id": "category:Network",
+          "action": "label:Block IP",
+          "credential_id": "",
+          "arguments": "{}",
+          "arg._value": {
+            "node": "ipv4",
+            "path": "match"
+          }
+        }
+      },
+      {
+        "id": "blocked",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "body": "Network device login-failure source blocked on the firewall via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_ip",
+        "target": "vt",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "intel",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "events",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "ipv4",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "anyv4",
+        "branch": "true"
+      },
+      {
+        "source": "summary",
+        "target": "note"
+      },
+      {
+        "source": "ipv4",
+        "target": "has_ipv4"
+      },
+      {
+        "source": "anyv4",
+        "target": "is_v4"
+      },
+      {
+        "source": "has_ipv4",
+        "target": "internal_note",
+        "branch": "false"
+      },
+      {
+        "source": "is_v4",
+        "target": "internal_note",
+        "branch": "true"
+      },
+      {
+        "source": "events",
+        "target": "blk_ask"
+      },
+      {
+        "source": "has_ipv4",
+        "target": "blk_ask",
+        "branch": "true"
+      },
+      {
+        "source": "blk_ask",
+        "target": "blk_go"
+      },
+      {
+        "source": "blk_go",
+        "target": "block",
+        "branch": "true"
+      },
+      {
+        "source": "block",
+        "target": "blocked"
+      }
+    ]
+  }
+}

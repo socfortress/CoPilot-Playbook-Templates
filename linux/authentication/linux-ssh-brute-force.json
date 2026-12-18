@@ -1,0 +1,380 @@
+{
+  "schema_version": 1,
+  "slug": "linux-ssh-brute-force",
+  "name": "SSH brute force on a Linux host",
+  "description": "Use it on an SSH brute-force or many-failed-logins alert. It collects the host's SSH logins and last user logins, checks the source IP in VirusTotal and SOCFortress threat intel, searches its last 24 hours of events, then asks whether to block it on the firewall (only an external IPv4 address: a private, loopback, link-local or reserved one is never offered). When the events show an accepted SSH login from that IP in the last 24 hours, it tags the alert ssh-bruteforce-success and opens a case documenting it. Uses the Network tool chosen in this customer's Shuffle; Validate names any input still to set. The block waits for an approval. The collections are Linux artifacts: use it on a Linux host. Change the Search events block's source to this customer's Wazuh event source if it is named differently. Needs: Velociraptor, VirusTotal, SOCFortress Threat Intel, the customer's event source and a Network app in the customer's Shuffle organization.",
+  "tags": [
+    "endpoint",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "shuffle",
+    "any-tool",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "ssh_logins",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Syslog.SSHLogin",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "last_logins",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 230
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LastUserLogin",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "has_ip",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 480,
+          "y": 400
+        },
+        "inputs": {
+          "ioc": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "intel",
+        "type": "socfortress_intel",
+        "position": {
+          "x": 480,
+          "y": 570
+        },
+        "inputs": {
+          "ioc": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "events",
+        "type": "event_search",
+        "position": {
+          "x": 480,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "*",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "accepted",
+        "type": "event_search",
+        "position": {
+          "x": 480,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "sshd AND Accepted",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "got_in",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "accepted",
+            "path": "total"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "success_text",
+        "type": "format",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Successful SSH login from {{1}} after a brute force, via a playbook. Accepted logins in the last 24 hours: {{2}}.",
+          "value1": {
+            "entity": "ip"
+          },
+          "value2": {
+            "node": "accepted",
+            "path": "total"
+          },
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "success_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "ssh-bruteforce-success"
+        }
+      },
+      {
+        "id": "case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "success_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "ipv4",
+        "type": "extract",
+        "position": {
+          "x": 480,
+          "y": 1080
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "kind": "external_ipv4"
+        }
+      },
+      {
+        "id": "has_ipv4",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "ipv4",
+            "path": "match"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "blk_ask",
+        "type": "prompt",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "question": "Block the attacking IP on the firewall?",
+          "options": "Block IP, Skip"
+        }
+      },
+      {
+        "id": "blk_go",
+        "type": "decision",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "blk_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Block IP"
+        }
+      },
+      {
+        "id": "block",
+        "type": "shuffle_action_change",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "app_id": "category:Network",
+          "action": "label:Block IP",
+          "credential_id": "",
+          "arguments": "{}",
+          "arg._value": {
+            "node": "ipv4",
+            "path": "match"
+          }
+        }
+      },
+      {
+        "id": "note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "body": "SSH brute-force source blocked on the firewall via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "ssh_logins",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "last_logins",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "vt",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "intel",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "events",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "accepted",
+        "branch": "true"
+      },
+      {
+        "source": "got_in",
+        "target": "success_tag",
+        "branch": "true"
+      },
+      {
+        "source": "success_tag",
+        "target": "case"
+      },
+      {
+        "source": "case",
+        "target": "case_note"
+      },
+      {
+        "source": "has_ip",
+        "target": "ipv4",
+        "branch": "true"
+      },
+      {
+        "source": "ipv4",
+        "target": "has_ipv4"
+      },
+      {
+        "source": "events",
+        "target": "blk_ask"
+      },
+      {
+        "source": "accepted",
+        "target": "blk_ask"
+      },
+      {
+        "source": "has_ipv4",
+        "target": "blk_ask",
+        "branch": "true"
+      },
+      {
+        "source": "blk_ask",
+        "target": "blk_go"
+      },
+      {
+        "source": "blk_go",
+        "target": "block",
+        "branch": "true"
+      },
+      {
+        "source": "block",
+        "target": "note"
+      }
+    ]
+  }
+}

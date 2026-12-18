@@ -1,0 +1,417 @@
+{
+  "schema_version": 1,
+  "slug": "windows-logon-brute-force",
+  "name": "Windows logon failures, account lockout or RDP brute force",
+  "description": "Use it on a failed logon, account lockout or RDP brute force alert. It collects the host's RDP and alternate logon events and its Security log's events 4625, 4740, 4771 and 4776 (the lockout and Kerberos ones are logged on domain controllers), searches the last 24 hours of failure and lockout events (4625, 4740, 4771) naming the host and naming the source IP, and of successful network or RDP logons (4624, logon types 3 and 10) from the source IP, so you see whether it got in, checks the IP in VirusTotal and SOCFortress threat intel and notes both, then asks whether to block the source on the firewall. Only an external IPv4 address is offered, never a private, loopback, link-local or reserved one: for an internal source, investigate that machine from an alert on it (for example with Lateral movement on a Windows host); this template never blocks or quarantines it. Uses the Network tool chosen in this customer's Shuffle; Validate names any input still to set. The block waits for an approval. The collections are Windows artifacts: use it on a Windows host. Change all three Search events blocks' source to this customer's Wazuh event source if it is named differently. Needs: Velociraptor, the customer's event source, VirusTotal, SOCFortress Threat Intel and a Network app in the customer's Shuffle organization.",
+  "tags": [
+    "endpoint",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "shuffle",
+    "any-tool",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "rdp",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.RDPAuth",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "alternate",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 230
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.AlternateLogon",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "failures",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 400
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(4625|4740|4771|4776)$\"}]}"
+        }
+      },
+      {
+        "id": "host_events",
+        "type": "event_search",
+        "position": {
+          "x": 480,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(4625 OR 4740 OR 4771)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "host_summary",
+        "type": "format",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Logon failures on {{1}} reviewed via a playbook. Failure or lockout events naming the host in the last 24 hours: {{2}}.",
+          "value1": {
+            "entity": "host"
+          },
+          "value2": {
+            "node": "host_events",
+            "path": "total"
+          },
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "host_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "host_summary",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "has_ip",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 480,
+          "y": 740
+        },
+        "inputs": {
+          "ioc": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "intel",
+        "type": "socfortress_intel",
+        "position": {
+          "x": 480,
+          "y": 910
+        },
+        "inputs": {
+          "ioc": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "events",
+        "type": "event_search",
+        "position": {
+          "x": 480,
+          "y": 1080
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(4625 OR 4740 OR 4771)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "success",
+        "type": "event_search",
+        "position": {
+          "x": 480,
+          "y": 1250
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4624 AND data_win_eventdata_logonType:(3 OR 10)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "ip_summary",
+        "type": "format",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Source {{1}} checked via a playbook. Failure or lockout events naming it in the last 24 hours: {{2}}. Successful network or RDP logons (4624, logon type 3 or 10) naming it in the last 24 hours: {{3}}. VirusTotal engines flagging it as malicious: {{4}}.",
+          "value1": {
+            "entity": "ip"
+          },
+          "value2": {
+            "node": "events",
+            "path": "total"
+          },
+          "value3": {
+            "node": "success",
+            "path": "total"
+          },
+          "value4": {
+            "node": "vt",
+            "path": "last_analysis_stats.malicious"
+          },
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "ip_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "ip_summary",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "ipv4",
+        "type": "extract",
+        "position": {
+          "x": 480,
+          "y": 1420
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "kind": "external_ipv4"
+        }
+      },
+      {
+        "id": "has_ipv4",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "ipv4",
+            "path": "match"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "blk_ask",
+        "type": "prompt",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "question": "Block this source IP on the firewall? Review the logon failures, any successful logon from it and the IP checks in the run first.",
+          "options": "Block IP, Skip"
+        }
+      },
+      {
+        "id": "blk_go",
+        "type": "decision",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "blk_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Block IP"
+        }
+      },
+      {
+        "id": "block",
+        "type": "shuffle_action_change",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "app_id": "category:Network",
+          "action": "label:Block IP",
+          "credential_id": "",
+          "arguments": "{}",
+          "arg._value": {
+            "node": "ipv4",
+            "path": "match"
+          }
+        }
+      },
+      {
+        "id": "blocked",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "body": "Brute-force source blocked on the firewall via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "rdp",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "alternate",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "failures",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "host_events",
+        "branch": "true"
+      },
+      {
+        "source": "host_summary",
+        "target": "host_note"
+      },
+      {
+        "source": "has_ip",
+        "target": "vt",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "intel",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "events",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "success",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "ipv4",
+        "branch": "true"
+      },
+      {
+        "source": "ip_summary",
+        "target": "ip_note"
+      },
+      {
+        "source": "ipv4",
+        "target": "has_ipv4"
+      },
+      {
+        "source": "events",
+        "target": "blk_ask"
+      },
+      {
+        "source": "success",
+        "target": "blk_ask"
+      },
+      {
+        "source": "has_ipv4",
+        "target": "blk_ask",
+        "branch": "true"
+      },
+      {
+        "source": "blk_ask",
+        "target": "blk_go"
+      },
+      {
+        "source": "blk_go",
+        "target": "block",
+        "branch": "true"
+      },
+      {
+        "source": "block",
+        "target": "blocked"
+      }
+    ]
+  }
+}

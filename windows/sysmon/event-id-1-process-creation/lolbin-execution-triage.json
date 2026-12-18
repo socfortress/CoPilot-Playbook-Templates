@@ -1,0 +1,509 @@
+{
+  "schema_version": 1,
+  "slug": "lolbin-execution-triage",
+  "name": "Living-off-the-land binary or suspicious process execution",
+  "description": "Use it on an alert about certutil, mshta, rundll32, regsvr32, wmic, bitsadmin, msbuild, installutil or a script host running oddly. It collects the host's system processes with an unexpected parent or path (masquerading), renamed binaries, evidence of downloads and prefetch (the execution evidence), and lists these and other proxy-execution binaries (regasm, msiexec, cmstp and the like) still running (most exit within seconds). It searches the host's last 24 hours of Sysmon events for those binaries by image path or original file name (rundll32 only with a script, URL or user-folder argument; each event names its parent process) and notes the review, then asks whether to quarantine the host. When the alert carries a file hash it checks it in VirusTotal and OpenCTI and, when VirusTotal flags it, asks separately whether to block the hash on the EDR; a URL goes to OpenCTI only (VirusTotal refuses URLs). Quarantine asks you first, then waits for an approval and runs as the approver. Uses the EDR tool chosen in this customer's Shuffle; Validate names any input still to set. The change waits for an approval. The collections are Windows artifacts: use it on a Windows host. Change the Search events block's source to this customer's Wazuh event source if it is named differently. Needs: Velociraptor, the customer's event source, VirusTotal, OpenCTI and an EDR app in the customer's Shuffle organization.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "shuffle",
+    "any-tool",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "parents",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Attack.ParentProcess",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "renamed",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 230
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Detection.BinaryRename",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "image_paths",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 400
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Attack.UnexpectedImagePath",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "processes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 570
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"ProcessRegex\", \"value\": \"(?i)^(certutil|mshta|rundll32|regsvr32|wmic|bitsadmin|msbuild|installutil|cscript|wscript|regasm|regsvcs|msiexec|cmstp|odbcconf|mavinject|forfiles|pcalua|hh|certreq|esentutl|msdt|curl|finger)[.]exe$\"}]}"
+        }
+      },
+      {
+        "id": "downloads",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 740
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Analysis.EvidenceOfDownload",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "prefetch",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 910
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Timeline.Prefetch",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "events",
+        "type": "event_search",
+        "position": {
+          "x": 480,
+          "y": 1080
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_eventdata_image:(*\\\\certutil.exe OR *\\\\mshta.exe OR *\\\\regsvr32.exe OR *\\\\wmic.exe OR *\\\\WMIC.exe OR *\\\\bitsadmin.exe OR *\\\\MSBuild.exe OR *\\\\msbuild.exe OR *\\\\InstallUtil.exe OR *\\\\installutil.exe OR *\\\\cscript.exe OR *\\\\wscript.exe) OR data_win_eventdata_originalFileName:(CertUtil.exe OR MSHTA.EXE OR REGSVR32.EXE OR wmic.exe OR bitsadmin.exe OR MSBuild.exe OR InstallUtil.exe OR cscript.exe OR wscript.exe) OR (data_win_eventdata_image:*\\\\rundll32.exe AND data_win_eventdata_commandLine:(*javascript* OR *JavaScript* OR *http* OR *HTTP* OR *\\\\AppData\\\\* OR *\\\\appdata\\\\* OR *\\\\Temp\\\\* OR *\\\\temp\\\\*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "summary",
+        "type": "format",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Living-off-the-land review on {{1}} via a playbook. Sysmon events naming the host and one of these binaries by image path or original file name in the last 24 hours (rundll32 only with a script, URL or user-folder argument): {{2}}. Prefetch and these events, each naming its parent process, are the execution evidence; the process list shows only what still runs. The masquerading, renamed binary, download and prefetch results are in the playbook run.",
+          "value1": {
+            "entity": "host"
+          },
+          "value2": {
+            "node": "events",
+            "path": "total"
+          },
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "summary",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "iso_ask",
+        "type": "prompt",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "question": "Quarantine this host? Review the events (each with its parent process), prefetch, download and masquerading collections in the run first; the process list shows only what still runs.",
+          "options": "Quarantine, Skip"
+        }
+      },
+      {
+        "id": "iso_go",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "iso_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Quarantine"
+        }
+      },
+      {
+        "id": "quarantine",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "iso_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "Host quarantined after a living-off-the-land binary review, via a playbook."
+        }
+      },
+      {
+        "id": "has_hash",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "entity": "hash"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 480,
+          "y": 1250
+        },
+        "inputs": {
+          "ioc": {
+            "entity": "hash"
+          }
+        }
+      },
+      {
+        "id": "octi",
+        "type": "opencti_ioc",
+        "position": {
+          "x": 480,
+          "y": 1420
+        },
+        "inputs": {
+          "ioc": {
+            "entity": "hash"
+          }
+        }
+      },
+      {
+        "id": "flagged",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "vt",
+            "path": "last_analysis_stats.malicious"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "blkhash_ask",
+        "type": "prompt",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "question": "Block this file hash on the EDR? VirusTotal flags it.",
+          "options": "Block hash, Skip"
+        }
+      },
+      {
+        "id": "blkhash_go",
+        "type": "decision",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "blkhash_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Block hash"
+        }
+      },
+      {
+        "id": "blockhash",
+        "type": "shuffle_action_change",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "app_id": "category:EDR",
+          "action": "label:Block hash",
+          "credential_id": "",
+          "arguments": "{}",
+          "arg._value": {
+            "entity": "hash"
+          }
+        }
+      },
+      {
+        "id": "hash_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "body": "File hash blocked on the EDR after VirusTotal flagged it, via a playbook."
+        }
+      },
+      {
+        "id": "has_url",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "entity": "url"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "octi_url",
+        "type": "opencti_ioc",
+        "position": {
+          "x": 480,
+          "y": 1590
+        },
+        "inputs": {
+          "ioc": {
+            "entity": "url"
+          }
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "parents",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "renamed",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "image_paths",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "processes",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "downloads",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "prefetch",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "events",
+        "branch": "true"
+      },
+      {
+        "source": "parents",
+        "target": "summary"
+      },
+      {
+        "source": "renamed",
+        "target": "summary"
+      },
+      {
+        "source": "image_paths",
+        "target": "summary"
+      },
+      {
+        "source": "processes",
+        "target": "summary"
+      },
+      {
+        "source": "downloads",
+        "target": "summary"
+      },
+      {
+        "source": "prefetch",
+        "target": "summary"
+      },
+      {
+        "source": "summary",
+        "target": "note"
+      },
+      {
+        "source": "parents",
+        "target": "iso_ask"
+      },
+      {
+        "source": "renamed",
+        "target": "iso_ask"
+      },
+      {
+        "source": "image_paths",
+        "target": "iso_ask"
+      },
+      {
+        "source": "processes",
+        "target": "iso_ask"
+      },
+      {
+        "source": "downloads",
+        "target": "iso_ask"
+      },
+      {
+        "source": "prefetch",
+        "target": "iso_ask"
+      },
+      {
+        "source": "events",
+        "target": "iso_ask"
+      },
+      {
+        "source": "iso_ask",
+        "target": "iso_go"
+      },
+      {
+        "source": "iso_go",
+        "target": "quarantine",
+        "branch": "true"
+      },
+      {
+        "source": "quarantine",
+        "target": "iso_note"
+      },
+      {
+        "source": "has_hash",
+        "target": "vt",
+        "branch": "true"
+      },
+      {
+        "source": "has_hash",
+        "target": "octi",
+        "branch": "true"
+      },
+      {
+        "source": "flagged",
+        "target": "blkhash_ask",
+        "branch": "true"
+      },
+      {
+        "source": "blkhash_ask",
+        "target": "blkhash_go"
+      },
+      {
+        "source": "blkhash_go",
+        "target": "blockhash",
+        "branch": "true"
+      },
+      {
+        "source": "blockhash",
+        "target": "hash_note"
+      },
+      {
+        "source": "has_url",
+        "target": "octi_url",
+        "branch": "true"
+      }
+    ]
+  }
+}

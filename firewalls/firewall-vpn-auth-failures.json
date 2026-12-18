@@ -1,0 +1,445 @@
+{
+  "schema_version": 1,
+  "slug": "firewall-vpn-auth-failures",
+  "name": "SonicWall or Fortinet SSL-VPN login failures or spraying",
+  "description": "Use it on a SonicWall or Fortinet SSL-VPN login failure, brute force or password spraying alert. It checks the source IP in VirusTotal, SOCFortress threat intel and OpenCTI, searches its last 24 hours of failed logins and of successful VPN logins (SonicWall by event id, Fortinet by keyword) and notes them, then asks whether to block it on the firewall, whatever VirusTotal says (spraying sources are often unknown to it). Only an external IPv4 address is offered, never a private, loopback, link-local or reserved one. When events also match a successful VPN login from the source together with failed ones in those 24 hours, it asks whether to open a case and documents it: confirm that account and reset its password in the identity provider yourself (this template changes no account). Uses the Network tool chosen in this customer's Shuffle; Validate names any input still to set. The block waits for an approval. Change both Search events blocks' source (failed and successful logins) to this customer's SonicWall or Fortinet event source if it is named differently. Needs: VirusTotal, SOCFortress Threat Intel, OpenCTI, the customer's event source and a Network app in the customer's Shuffle organization.",
+  "tags": [
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "shuffle",
+    "any-tool",
+    "scenario:network",
+    "vendor:sonicwall",
+    "vendor:fortinet"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_ip",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "intel",
+        "type": "socfortress_intel",
+        "position": {
+          "x": 480,
+          "y": 230
+        },
+        "inputs": {
+          "ioc": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "octi",
+        "type": "opencti_ioc",
+        "position": {
+          "x": 480,
+          "y": 400
+        },
+        "inputs": {
+          "ioc": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "events",
+        "type": "event_search",
+        "position": {
+          "x": 480,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "SonicWall",
+          "query": "m:(30 OR 32 OR 33 OR 200) OR (vpn AND (fail OR failed OR denied OR invalid))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "success",
+        "type": "event_search",
+        "position": {
+          "x": 480,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "SonicWall",
+          "query": "m:(237 OR 238 OR 1080) OR (vpn AND ((tunnel AND up) OR ((login OR logon OR auth*) AND (success OR succeeded OR successful OR allowed))))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "summary",
+        "type": "format",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "VPN source {{1}} checked via a playbook. Failed login events naming it in the last 24 hours: {{2}}. Events matching a successful VPN login: {{3}}. VirusTotal engines flagging it as malicious: {{4}}. OpenCTI score: {{5}}.",
+          "value1": {
+            "entity": "ip"
+          },
+          "value2": {
+            "node": "events",
+            "path": "total"
+          },
+          "value3": {
+            "node": "success",
+            "path": "total"
+          },
+          "value4": {
+            "node": "vt",
+            "path": "last_analysis_stats.malicious"
+          },
+          "value5": {
+            "node": "octi",
+            "path": "score"
+          },
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "summary",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "got_in",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "success",
+            "path": "total"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "had_failures",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "events",
+            "path": "total"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "success_text",
+        "type": "format",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Events matching a successful VPN login from {{1}} and {{2}} failed login events from it in the last 24 hours, found via a playbook. Successful login events naming it: {{3}}. Check their order and confirm the account that logged in.",
+          "value1": {
+            "entity": "ip"
+          },
+          "value2": {
+            "node": "events",
+            "path": "total"
+          },
+          "value3": {
+            "node": "success",
+            "path": "total"
+          },
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "case_ask",
+        "type": "prompt",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Open a case for this source? Events matching a successful VPN login from it came with failed logins in the last 24 hours; confirm the account in the run first.",
+          "options": "Open case, Skip"
+        }
+      },
+      {
+        "id": "case_go",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "case_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open case"
+        }
+      },
+      {
+        "id": "case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "success_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "ipv4",
+        "type": "extract",
+        "position": {
+          "x": 480,
+          "y": 910
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "kind": "external_ipv4"
+        }
+      },
+      {
+        "id": "has_ipv4",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "ipv4",
+            "path": "match"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "blk_ask",
+        "type": "prompt",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "question": "Block this source IP on the firewall? Review the VPN login failures, any successful login from it and the IP checks in the run first.",
+          "options": "Block IP, Skip"
+        }
+      },
+      {
+        "id": "blk_go",
+        "type": "decision",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "blk_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Block IP"
+        }
+      },
+      {
+        "id": "block",
+        "type": "shuffle_action_change",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "app_id": "category:Network",
+          "action": "label:Block IP",
+          "credential_id": "",
+          "arguments": "{}",
+          "arg._value": {
+            "node": "ipv4",
+            "path": "match"
+          }
+        }
+      },
+      {
+        "id": "blocked",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "body": "VPN login-failure source blocked on the firewall via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_ip",
+        "target": "vt",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "intel",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "octi",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "events",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "success",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "ipv4",
+        "branch": "true"
+      },
+      {
+        "source": "summary",
+        "target": "note"
+      },
+      {
+        "source": "got_in",
+        "target": "success_text",
+        "branch": "true"
+      },
+      {
+        "source": "had_failures",
+        "target": "success_text",
+        "branch": "true"
+      },
+      {
+        "source": "success_text",
+        "target": "case_ask"
+      },
+      {
+        "source": "case_ask",
+        "target": "case_go"
+      },
+      {
+        "source": "case_go",
+        "target": "case",
+        "branch": "true"
+      },
+      {
+        "source": "case",
+        "target": "case_note"
+      },
+      {
+        "source": "ipv4",
+        "target": "has_ipv4"
+      },
+      {
+        "source": "events",
+        "target": "blk_ask"
+      },
+      {
+        "source": "success",
+        "target": "blk_ask"
+      },
+      {
+        "source": "has_ipv4",
+        "target": "blk_ask",
+        "branch": "true"
+      },
+      {
+        "source": "blk_ask",
+        "target": "blk_go"
+      },
+      {
+        "source": "blk_go",
+        "target": "block",
+        "branch": "true"
+      },
+      {
+        "source": "block",
+        "target": "blocked"
+      }
+    ]
+  }
+}

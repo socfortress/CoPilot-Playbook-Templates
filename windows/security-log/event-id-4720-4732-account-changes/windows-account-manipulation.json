@@ -1,0 +1,195 @@
+{
+  "schema_version": 1,
+  "slug": "windows-account-manipulation",
+  "name": "New local admin or account manipulation",
+  "description": "Use it on an account created, enabled, reset or added to an admin group alert (events 4720, 4722, 4724, 4728, 4732, 4738, 4756). It collects those Security events and the local SAM accounts from the host, searches the user's last 7 days of events, then asks whether to open a case, and documents it. The User in the run inputs, filled from the alert's event data, is the account that made the change (SubjectUserName), never the account created or changed (TargetUserName, or MemberName for a group change), which CoPilot does not read from event data; the collected events name that account. It never disables an account: to disable the account created or changed, run the \"Disable the alert's user in the customer's IAM\" template with that account as its User. The collections are Windows artifacts: use it on a Windows host. Change the Search events block's source to this customer's Wazuh event source if it is named differently. Needs: Velociraptor and the customer's event source.",
+  "tags": [
+    "endpoint",
+    "identity",
+    "response",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "security_events",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"ChannelRegex\", \"value\": \"Security\"}, {\"key\": \"IDRegex\", \"value\": \"^(4720|4722|4724|4728|4732|4738|4756)$\"}]}"
+        }
+      },
+      {
+        "id": "sam",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 480,
+          "y": 230
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.SAM",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "has_user",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "entity": "user"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "events",
+        "type": "event_search",
+        "position": {
+          "x": 480,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "*",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "user"
+          }
+        }
+      },
+      {
+        "id": "esc_ask",
+        "type": "prompt",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Open a case for this account change? The Security events and SAM accounts above name the account that was created, enabled, reset or added; the alert's User is the account that made the change.",
+          "options": "Open a case, Skip"
+        }
+      },
+      {
+        "id": "esc_go",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "esc_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case"
+        }
+      },
+      {
+        "id": "case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "case",
+            "path": "case_id"
+          },
+          "body": "Account manipulation reviewed and escalated to a case, via a playbook."
+        }
+      },
+      {
+        "id": "note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "body": "Account manipulation reviewed and escalated to a case, via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "security_events",
+        "branch": "true"
+      },
+      {
+        "source": "has_host",
+        "target": "sam",
+        "branch": "true"
+      },
+      {
+        "source": "has_user",
+        "target": "events",
+        "branch": "true"
+      },
+      {
+        "source": "events",
+        "target": "esc_ask"
+      },
+      {
+        "source": "esc_ask",
+        "target": "esc_go"
+      },
+      {
+        "source": "esc_go",
+        "target": "case",
+        "branch": "true"
+      },
+      {
+        "source": "case",
+        "target": "case_note"
+      },
+      {
+        "source": "case_note",
+        "target": "note"
+      }
+    ]
+  }
+}
