@@ -94,3 +94,15 @@ endpoints, its artifact rules). A file that fails is **skipped**, never offered,
 4. Once merged, CoPilot picks it up within the hour, or at once with **Library → Template repos → Read again** (admin).
 
 Sub-playbook blocks may name only templates (`"playbook": "template:<slug>"`), never a saved playbook of one deployment.
+
+<!-- windows-attack-playbooks:start -->
+## Windows attack playbooks
+
+19 playbooks, one per attack as a Windows event ID reveals it:
+
+- [`windows/sysmon/event-id-1-process-creation`](windows/sysmon/event-id-1-process-creation/): Sysmon 1: Active Directory and host discovery; Sysmon 1: Defender, firewall and event log tampering; Sysmon 1: Mimikatz and credential tool execution; Sysmon 1: Office application spawning a shell, script or payload; Sysmon 1: UAC bypass through an auto-elevating binary; Sysmon 1: cryptocurrency miner (XMRig and look-alikes); Sysmon 1: data staging and exfiltration (7-Zip/RAR, rclone, MEGA, curl uploads); Sysmon 1: encoded or obfuscated PowerShell; Sysmon 1: impossible process lineage (injection, PPID spoofing, masquerading); Sysmon 1: masquerading binary (wrong folder or renamed); Sysmon 1: remote execution received (PsExec, WMI, WinRM); Sysmon 1: shadow copy deletion and recovery disabled (ransomware precursor); Sysmon 1: signed binary proxy execution (rundll32, regsvr32, mshta, MSBuild); Sysmon 1: unauthorised remote access tool (AnyDesk, ScreenConnect, TeamViewer); Sysmon 1: web shell (a web server starting shells and reconnaissance)
+- [`windows/sysmon/event-id-10-process-access`](windows/sysmon/event-id-10-process-access/): Sysmon 10: LSASS access and credential dumping
+- [`windows/sysmon/event-id-3-network-connection`](windows/sysmon/event-id-3-network-connection/): Sysmon 3: command and control beaconing
+- [`windows/sysmon/event-id-4-16-sysmon-state-and-config`](windows/sysmon/event-id-4-16-sysmon-state-and-config/): Sysmon 4/16: Sysmon tampering (service stopped, driver unloaded, config cleared)
+- [`windows/sysmon/event-id-6-driver-loaded`](windows/sysmon/event-id-6-driver-loaded/): Sysmon 6: vulnerable driver (BYOVD) and rootkit loads
+<!-- windows-attack-playbooks:end -->

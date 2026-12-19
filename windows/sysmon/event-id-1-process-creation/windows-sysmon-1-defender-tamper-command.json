@@ -1,0 +1,3268 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-1-defender-tamper-command",
+  "name": "Sysmon 1: Defender, firewall and event log tampering",
+  "description": "Use it on a Sysmon process creation alert (event 1) for a command line that switches defences off: Set-MpPreference or Add-MpPreference (real-time protection off, a folder excluded), sc stop or config WinDefend, reg add DisableAntiSpyware, netsh advfirewall state off, wevtutil cl. It searches the host's last 24 hours in Wazuh for tamper command lines, Defender reporting real-time protection disabled or a change blocked by Tamper Protection, the firewall disabled and logs cleared; reads the host's own Sysmon, Defender, System and Security logs for the same commands, exclusions of user-writable folders, logs cleared and security services set to Disabled; lists Defender, the firewall and Security Center not running now, and unsigned programs running from user-writable folders, looked up in VirusTotal. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "tamper_commands",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_commandLine:(((*Set-MpPreference* OR *set-mppreference* OR *SET-MPPREFERENCE* OR *Add-MpPreference* OR *add-mppreference* OR *ADD-MPPREFERENCE*) AND (*-Disable* OR *-disable* OR *-DISABLE*) AND NOT (*$false* OR *$False* OR *$FALSE*)) OR ((*Set-MpPreference* OR *set-mppreference* OR *SET-MPPREFERENCE* OR *Add-MpPreference* OR *add-mppreference* OR *ADD-MPPREFERENCE*) AND (*-Exclusion* OR *-exclusion*) AND (*\\\\Users\\\\* OR *\\\\users\\\\* OR *\\\\USERS\\\\* OR *Temp* OR *temp* OR *TEMP* OR *AppData* OR *appdata* OR *APPDATA* OR *Extension* OR *extension*)) OR ((*DisableAntiSpyware* OR *DisableAntiVirus* OR *disableantispyware* OR *DISABLEANTISPYWARE*) AND NOT (*query* OR *QUERY*)) OR ((*WinDefend* OR *windefend* OR *WINDEFEND*) AND (*stop* OR *Stop* OR *STOP* OR *disabled* OR *Disabled* OR *DISABLED* OR *delete* OR *Delete*)) OR *state?off* OR *State?Off* OR *STATE?OFF* OR ((*opmode* OR *OPMODE*) AND (*disable* OR *DISABLE*)) OR ((*Set-NetFirewallProfile* OR *set-netfirewallprofile*) AND (*False* OR *false* OR *FALSE*)) OR ((*wevtutil* OR *Wevtutil* OR *WEVTUTIL*) AND (*util?cl?* OR *exe?cl?* OR *exe???cl?* OR *UTIL?CL?* OR *EXE?CL?* OR *clear-log* OR *Clear-Log*)) OR *Clear-EventLog* OR *clear-eventlog* OR *CLEAR-EVENTLOG* OR ((*RemoveDefinitions* OR *removedefinitions*) AND (*-All* OR *-all*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "defender_off",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_providerName:Microsoft-Windows-Windows?Defender AND data_win_system_eventID:5001",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "firewall_off",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:2003 AND data_win_eventdata_settingType:1 AND data_win_eventdata_settingValue:00000000",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "logs_cleared",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:1102 AND data_win_system_channel:Security) OR (data_win_system_eventID:104 AND data_win_system_channel:System)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "defender_changes",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_providerName:Microsoft-Windows-Windows?Defender AND data_win_system_eventID:(5007 OR 5010 OR 5012 OR 5013)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sysmon_proc",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^1$\"}]}"
+        }
+      },
+      {
+        "id": "mp_disable_named_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-DisableRealtimeMonitoring"
+        }
+      },
+      {
+        "id": "mp_disable_named_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-DisableBehaviorMonitoring"
+        }
+      },
+      {
+        "id": "mp_disable_named_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-DisableIOAVProtection"
+        }
+      },
+      {
+        "id": "mp_disable_named_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-DisableScriptScanning"
+        }
+      },
+      {
+        "id": "mp_disable_named_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-DisableIntrusionPreventionSystem"
+        }
+      },
+      {
+        "id": "mp_disable_named_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-DisableBlockAtFirstSeen"
+        }
+      },
+      {
+        "id": "mp_disable_named_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-DisableArchiveScanning"
+        }
+      },
+      {
+        "id": "mp_disable_named_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-DisableScanningNetworkFiles"
+        }
+      },
+      {
+        "id": "mp_disable_named_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "mp_disable_named_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mp_disable_named_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "mp_disable_named_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "mp_disable_named_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "mp_disable_named_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "mp_disable_named_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mp_disable_named_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "mp_disable_named_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "mp_disable_named_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "mp_disable_named",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "mp_disable_named_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mp_disable_named_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "mp_cmd",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "MpPreference"
+        }
+      },
+      {
+        "id": "mp_cmd_disable",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "mp_cmd",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-Disable"
+        }
+      },
+      {
+        "id": "mp_disable",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "mp_disable_named",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mp_cmd_disable",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "mp_disable_on",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "mp_disable",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "$false"
+        }
+      },
+      {
+        "id": "mp_exclusion",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-Exclusion"
+        }
+      },
+      {
+        "id": "mp_exclusion_add",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "mp_exclusion",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "Remove-MpPreference"
+        }
+      },
+      {
+        "id": "mp_risky_exclusion_1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "mp_exclusion_add",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "\\Users\\"
+        }
+      },
+      {
+        "id": "mp_risky_exclusion_2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "mp_exclusion_add",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Temp"
+        }
+      },
+      {
+        "id": "mp_risky_exclusion_3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "mp_exclusion_add",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "AppData"
+        }
+      },
+      {
+        "id": "mp_risky_exclusion_4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "mp_exclusion_add",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-ExclusionExtension"
+        }
+      },
+      {
+        "id": "mp_risky_exclusion",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "dedup": "on",
+          "source1": {
+            "node": "mp_risky_exclusion_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mp_risky_exclusion_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "mp_risky_exclusion_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "mp_risky_exclusion_4",
+            "path": "items"
+          }
+        }
+      },
+      {
+        "id": "av_policy",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "DisableAnti"
+        }
+      },
+      {
+        "id": "av_policy_set",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "av_policy",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "query"
+        }
+      },
+      {
+        "id": "wd_service",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "WinDefend"
+        }
+      },
+      {
+        "id": "wd_service_verb_1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "wd_service",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "stop"
+        }
+      },
+      {
+        "id": "wd_service_verb_2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "wd_service",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "disabled"
+        }
+      },
+      {
+        "id": "wd_service_verb_3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "wd_service",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "delete"
+        }
+      },
+      {
+        "id": "wd_service_verb",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "dedup": "on",
+          "source1": {
+            "node": "wd_service_verb_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "wd_service_verb_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "wd_service_verb_3",
+            "path": "items"
+          }
+        }
+      },
+      {
+        "id": "wd_service_sc_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "stop WinDefend"
+        }
+      },
+      {
+        "id": "wd_service_sc_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "delete WinDefend"
+        }
+      },
+      {
+        "id": "wd_service_sc_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "WinDefend start= disabled"
+        }
+      },
+      {
+        "id": "wd_service_sc_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "WinDefend start=disabled"
+        }
+      },
+      {
+        "id": "wd_service_sc",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "wd_service_sc_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "wd_service_sc_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "wd_service_sc_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "wd_service_sc_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "wd_service_off",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "wd_service_verb",
+            "path": "items"
+          },
+          "source2": {
+            "node": "wd_service_sc",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "fw_state_off",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "state off"
+        }
+      },
+      {
+        "id": "fw_opmode",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "opmode"
+        }
+      },
+      {
+        "id": "fw_opmode_off",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "fw_opmode",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "disable"
+        }
+      },
+      {
+        "id": "fw_profile",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Set-NetFirewallProfile"
+        }
+      },
+      {
+        "id": "fw_profile_off",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "fw_profile",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "False"
+        }
+      },
+      {
+        "id": "wevtutil_clear_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "wevtutil cl"
+        }
+      },
+      {
+        "id": "wevtutil_clear_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "wevtutil.exe cl"
+        }
+      },
+      {
+        "id": "wevtutil_clear_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "wevtutil.exe\" cl"
+        }
+      },
+      {
+        "id": "wevtutil_clear_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "wevtutil clear-log"
+        }
+      },
+      {
+        "id": "wevtutil_clear_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "wevtutil.exe clear-log"
+        }
+      },
+      {
+        "id": "wevtutil_clear_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "wevtutil.exe\" clear-log"
+        }
+      },
+      {
+        "id": "wevtutil_clear_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "wevtutil_clear_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "wevtutil_clear_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "wevtutil_clear_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "wevtutil_clear_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "wevtutil_clear_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "wevtutil_clear_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "wevtutil_clear_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "wevtutil_clear",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "wevtutil_clear_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "wevtutil_clear_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_clear_log",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Clear-EventLog"
+        }
+      },
+      {
+        "id": "mp_remove_defs",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "RemoveDefinitions"
+        }
+      },
+      {
+        "id": "mp_remove_all",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "mp_remove_defs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-All"
+        }
+      },
+      {
+        "id": "tamper_defender",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "mp_disable_on",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mp_risky_exclusion",
+            "path": "items"
+          },
+          "source3": {
+            "node": "av_policy_set",
+            "path": "items"
+          },
+          "source4": {
+            "node": "mp_remove_all",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tamper_services",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "wd_service_off",
+            "path": "items"
+          },
+          "source2": {
+            "node": "fw_state_off",
+            "path": "items"
+          },
+          "source3": {
+            "node": "fw_opmode_off",
+            "path": "items"
+          },
+          "source4": {
+            "node": "fw_profile_off",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tamper_logs",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "wevtutil_clear",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_clear_log",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tamper_found",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "tamper_defender",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tamper_services",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tamper_logs",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "defender_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Windows Defender%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(5001|5007|5013)$\"}]}"
+        }
+      },
+      {
+        "id": "defender_disabled",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "defender_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "5001"
+        }
+      },
+      {
+        "id": "tamper_blocked",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "defender_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "5013"
+        }
+      },
+      {
+        "id": "exclusions_added",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "defender_log",
+            "path": "results"
+          },
+          "field": "EventData.New Value",
+          "operator": "contains",
+          "compare": "\\Exclusions\\"
+        }
+      },
+      {
+        "id": "risky_exclusions_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "exclusions_added",
+            "path": "items"
+          },
+          "field": "EventData.New Value",
+          "operator": "contains",
+          "compare": "\\Users\\"
+        }
+      },
+      {
+        "id": "risky_exclusions_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "exclusions_added",
+            "path": "items"
+          },
+          "field": "EventData.New Value",
+          "operator": "contains",
+          "compare": "\\Temp"
+        }
+      },
+      {
+        "id": "risky_exclusions_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "exclusions_added",
+            "path": "items"
+          },
+          "field": "EventData.New Value",
+          "operator": "contains",
+          "compare": "\\AppData\\"
+        }
+      },
+      {
+        "id": "risky_exclusions_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "exclusions_added",
+            "path": "items"
+          },
+          "field": "EventData.New Value",
+          "operator": "contains",
+          "compare": "\\Exclusions\\Extensions\\"
+        }
+      },
+      {
+        "id": "risky_exclusions_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "exclusions_added",
+            "path": "items"
+          },
+          "field": "EventData.New Value",
+          "operator": "contains",
+          "compare": ":\\ ="
+        }
+      },
+      {
+        "id": "risky_exclusions_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "risky_exclusions_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "risky_exclusions_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "risky_exclusions_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "risky_exclusions_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "risky_exclusions_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "risky_exclusions_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "risky_exclusions",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "risky_exclusions_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "risky_exclusions_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "system_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/System.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(104|7040)$\"}]}"
+        }
+      },
+      {
+        "id": "system_cleared",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "104"
+        }
+      },
+      {
+        "id": "svc_set_disabled",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventData.param3",
+          "operator": "contains",
+          "compare": "disabled"
+        }
+      },
+      {
+        "id": "security_svc_disabled_1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_set_disabled",
+            "path": "items"
+          },
+          "field": "EventData.param4",
+          "operator": "contains",
+          "compare": "WinDefend"
+        }
+      },
+      {
+        "id": "security_svc_disabled_2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_set_disabled",
+            "path": "items"
+          },
+          "field": "EventData.param4",
+          "operator": "contains",
+          "compare": "MpsSvc"
+        }
+      },
+      {
+        "id": "security_svc_disabled_3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_set_disabled",
+            "path": "items"
+          },
+          "field": "EventData.param4",
+          "operator": "contains",
+          "compare": "Sense"
+        }
+      },
+      {
+        "id": "security_svc_disabled_4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_set_disabled",
+            "path": "items"
+          },
+          "field": "EventData.param4",
+          "operator": "contains",
+          "compare": "wscsvc"
+        }
+      },
+      {
+        "id": "security_svc_disabled",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "dedup": "on",
+          "source1": {
+            "node": "security_svc_disabled_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "security_svc_disabled_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "security_svc_disabled_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "security_svc_disabled_4",
+            "path": "items"
+          }
+        }
+      },
+      {
+        "id": "security_cleared",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^1102$\"}]}"
+        }
+      },
+      {
+        "id": "host_logs_cleared",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source1": {
+            "node": "system_cleared",
+            "path": "items"
+          },
+          "source2": {
+            "node": "security_cleared",
+            "path": "results"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "services_state",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.CriticalServices",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "services_down_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "services_state",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "WinDefend"
+        }
+      },
+      {
+        "id": "services_down_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "services_state",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "MpsSvc"
+        }
+      },
+      {
+        "id": "services_down_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "services_state",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "wscsvc"
+        }
+      },
+      {
+        "id": "services_down",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source1": {
+            "node": "services_down_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "services_down_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "services_down_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "user_folder_programs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"UntrustedAuthenticode\", \"value\": \"Y\"}]}"
+        }
+      },
+      {
+        "id": "user_folder_exe_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "user_folder_programs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\Users\\"
+        }
+      },
+      {
+        "id": "user_folder_exe_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "user_folder_programs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\Windows\\Temp\\"
+        }
+      },
+      {
+        "id": "user_folder_exe_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "user_folder_programs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "user_folder_exe_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "user_folder_programs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\ProgramData\\"
+        }
+      },
+      {
+        "id": "user_folder_exe",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source1": {
+            "node": "user_folder_exe_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "user_folder_exe_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "user_folder_exe_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "user_folder_exe_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "unsigned_programs",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "user_folder_exe",
+            "path": "items"
+          },
+          "field": "Authenticode.Trusted",
+          "operator": "not_equals",
+          "compare": "trusted"
+        }
+      },
+      {
+        "id": "programs_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "unsigned_programs",
+          "path": "items"
+        }
+      },
+      {
+        "id": "programs_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "programs_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Defense tampering review (Sysmon 1, command lines that switch defences off) on this host (Wazuh: last 24 hours; the host's own logs: as far back as they still go):\n- Tamper command lines in Wazuh (Defender off or a user folder excluded, WinDefend stopped, firewall off, logs cleared): {{1}}\n- Defender recording real-time protection disabled (5001), in Wazuh: {{2}}\n- Firewall disabled for a profile (2003), in Wazuh: {{3}}\n- Logs cleared (Security 1102, System 104), in Wazuh: {{4}}\n- Tamper command lines in the host's own Sysmon log: {{5}}\n- Real-time protection disabled (5001), in the host's Defender log: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "tamper_commands",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "defender_off",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "firewall_off",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "logs_cleared",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "tamper_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "defender_disabled",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Defences on this host now:\n- Defender exclusions written (5007), in the host's Defender log: {{1}}\n- Of them, a user-writable folder (Users, Temp, AppData), a whole drive or a whole file extension: {{2}}\n- Logs cleared, in the host's own Security and System logs: {{3}}\n- Defender, the firewall, Defender for Endpoint or Security Center set to Disabled (7040): {{4}}\n- Defender, the firewall or Security Center not running now: {{5}}\n- Defender configuration changes, scanning switched off or changes blocked by Tamper Protection in Wazuh (5007/5010/5012/5013; also logged when another antivirus takes over or a group policy conflicts with Tamper Protection): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "exclusions_added",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "risky_exclusions",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "host_logs_cleared",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "security_svc_disabled",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "services_down",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "defender_changes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What ran after the defences went down, and what to do:\n- Unsigned programs running now from user-writable folders (any user profile, Windows\\Temp, PerfLogs, ProgramData): {{1}}\n- Of them, flagged malicious by VirusTotal engines: {{2}}\n- Changes Tamper Protection blocked (5013), in the host's Defender log (someone or a policy tried to switch Defender off): {{3}}\n- Earlier cases involving this host: {{4}}\nIf tampering is confirmed, treat it as the run-up to ransomware: contain the host; turn real-time protection, the firewall and the cleared logs' auditing back on and remove every exclusion the attacker added (Get-MpPreference lists ExclusionPath, ExclusionExtension and ExclusionProcess; Remove-MpPreference deletes them); run a full scan and collect the files in the excluded folders; find the account that ran the commands (the Sysmon 1 User) and reset it; search every other host for the same command lines and account in the last 7 days; and read the cleared period from Wazuh, since the host's own logs no longer hold it. Turn Tamper Protection on (Intune or the security portal) so a local administrator can't switch Defender off again.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "unsigned_programs",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "programs_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "tamper_blocked",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 6690
+        },
+        "inputs": {
+          "source1": {
+            "node": "tamper_commands",
+            "path": "events"
+          },
+          "source2": {
+            "node": "defender_off",
+            "path": "events"
+          },
+          "source3": {
+            "node": "firewall_off",
+            "path": "events"
+          },
+          "source4": {
+            "node": "logs_cleared",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "tamper_found",
+            "path": "items"
+          },
+          "source2": {
+            "node": "defender_disabled",
+            "path": "items"
+          },
+          "source3": {
+            "node": "risky_exclusions",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_logs_cleared",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "security_svc_disabled",
+            "path": "items"
+          },
+          "source2": {
+            "node": "programs_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "defense-tampering-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1562.001"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1562.004"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1070.001"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5680,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Evidence that this host's defences were switched off (Defender, firewall or event logs) was found (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 910
+        },
+        "inputs": {
+          "tag": "defense-tamper-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 6860
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tamper_commands",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "defender_off",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "firewall_off",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "logs_cleared",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "defender_changes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_proc",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "defender_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "system_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "security_cleared",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "services_state",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "user_folder_programs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "mp_disable_named_w1"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "mp_disable_named_w2"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "mp_disable_named_w3"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "mp_disable_named_w4"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "mp_disable_named_w5"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "mp_disable_named_w6"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "mp_disable_named_w7"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "mp_disable_named_w8"
+      },
+      {
+        "source": "mp_disable_named_w1",
+        "target": "mp_disable_named_m1_1"
+      },
+      {
+        "source": "mp_disable_named_w2",
+        "target": "mp_disable_named_m1_1"
+      },
+      {
+        "source": "mp_disable_named_w3",
+        "target": "mp_disable_named_m1_1"
+      },
+      {
+        "source": "mp_disable_named_w4",
+        "target": "mp_disable_named_m1_1"
+      },
+      {
+        "source": "mp_disable_named_w5",
+        "target": "mp_disable_named_m1_2"
+      },
+      {
+        "source": "mp_disable_named_w6",
+        "target": "mp_disable_named_m1_2"
+      },
+      {
+        "source": "mp_disable_named_w7",
+        "target": "mp_disable_named_m1_2"
+      },
+      {
+        "source": "mp_disable_named_w8",
+        "target": "mp_disable_named_m1_2"
+      },
+      {
+        "source": "mp_disable_named_m1_1",
+        "target": "mp_disable_named"
+      },
+      {
+        "source": "mp_disable_named_m1_2",
+        "target": "mp_disable_named"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "mp_cmd"
+      },
+      {
+        "source": "mp_cmd",
+        "target": "mp_cmd_disable"
+      },
+      {
+        "source": "mp_disable_named",
+        "target": "mp_disable"
+      },
+      {
+        "source": "mp_cmd_disable",
+        "target": "mp_disable"
+      },
+      {
+        "source": "mp_disable",
+        "target": "mp_disable_on"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "mp_exclusion"
+      },
+      {
+        "source": "mp_exclusion",
+        "target": "mp_exclusion_add"
+      },
+      {
+        "source": "mp_exclusion_add",
+        "target": "mp_risky_exclusion_1"
+      },
+      {
+        "source": "mp_risky_exclusion_1",
+        "target": "mp_risky_exclusion"
+      },
+      {
+        "source": "mp_exclusion_add",
+        "target": "mp_risky_exclusion_2"
+      },
+      {
+        "source": "mp_risky_exclusion_2",
+        "target": "mp_risky_exclusion"
+      },
+      {
+        "source": "mp_exclusion_add",
+        "target": "mp_risky_exclusion_3"
+      },
+      {
+        "source": "mp_risky_exclusion_3",
+        "target": "mp_risky_exclusion"
+      },
+      {
+        "source": "mp_exclusion_add",
+        "target": "mp_risky_exclusion_4"
+      },
+      {
+        "source": "mp_risky_exclusion_4",
+        "target": "mp_risky_exclusion"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "av_policy"
+      },
+      {
+        "source": "av_policy",
+        "target": "av_policy_set"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "wd_service"
+      },
+      {
+        "source": "wd_service",
+        "target": "wd_service_verb_1"
+      },
+      {
+        "source": "wd_service_verb_1",
+        "target": "wd_service_verb"
+      },
+      {
+        "source": "wd_service",
+        "target": "wd_service_verb_2"
+      },
+      {
+        "source": "wd_service_verb_2",
+        "target": "wd_service_verb"
+      },
+      {
+        "source": "wd_service",
+        "target": "wd_service_verb_3"
+      },
+      {
+        "source": "wd_service_verb_3",
+        "target": "wd_service_verb"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "wd_service_sc_w1"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "wd_service_sc_w2"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "wd_service_sc_w3"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "wd_service_sc_w4"
+      },
+      {
+        "source": "wd_service_sc_w1",
+        "target": "wd_service_sc"
+      },
+      {
+        "source": "wd_service_sc_w2",
+        "target": "wd_service_sc"
+      },
+      {
+        "source": "wd_service_sc_w3",
+        "target": "wd_service_sc"
+      },
+      {
+        "source": "wd_service_sc_w4",
+        "target": "wd_service_sc"
+      },
+      {
+        "source": "wd_service_verb",
+        "target": "wd_service_off"
+      },
+      {
+        "source": "wd_service_sc",
+        "target": "wd_service_off"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "fw_state_off"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "fw_opmode"
+      },
+      {
+        "source": "fw_opmode",
+        "target": "fw_opmode_off"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "fw_profile"
+      },
+      {
+        "source": "fw_profile",
+        "target": "fw_profile_off"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "wevtutil_clear_w1"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "wevtutil_clear_w2"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "wevtutil_clear_w3"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "wevtutil_clear_w4"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "wevtutil_clear_w5"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "wevtutil_clear_w6"
+      },
+      {
+        "source": "wevtutil_clear_w1",
+        "target": "wevtutil_clear_m1_1"
+      },
+      {
+        "source": "wevtutil_clear_w2",
+        "target": "wevtutil_clear_m1_1"
+      },
+      {
+        "source": "wevtutil_clear_w3",
+        "target": "wevtutil_clear_m1_1"
+      },
+      {
+        "source": "wevtutil_clear_w4",
+        "target": "wevtutil_clear_m1_1"
+      },
+      {
+        "source": "wevtutil_clear_w5",
+        "target": "wevtutil_clear_m1_2"
+      },
+      {
+        "source": "wevtutil_clear_w6",
+        "target": "wevtutil_clear_m1_2"
+      },
+      {
+        "source": "wevtutil_clear_m1_1",
+        "target": "wevtutil_clear"
+      },
+      {
+        "source": "wevtutil_clear_m1_2",
+        "target": "wevtutil_clear"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "ps_clear_log"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "mp_remove_defs"
+      },
+      {
+        "source": "mp_remove_defs",
+        "target": "mp_remove_all"
+      },
+      {
+        "source": "mp_disable_on",
+        "target": "tamper_defender"
+      },
+      {
+        "source": "mp_risky_exclusion",
+        "target": "tamper_defender"
+      },
+      {
+        "source": "av_policy_set",
+        "target": "tamper_defender"
+      },
+      {
+        "source": "mp_remove_all",
+        "target": "tamper_defender"
+      },
+      {
+        "source": "wd_service_off",
+        "target": "tamper_services"
+      },
+      {
+        "source": "fw_state_off",
+        "target": "tamper_services"
+      },
+      {
+        "source": "fw_opmode_off",
+        "target": "tamper_services"
+      },
+      {
+        "source": "fw_profile_off",
+        "target": "tamper_services"
+      },
+      {
+        "source": "wevtutil_clear",
+        "target": "tamper_logs"
+      },
+      {
+        "source": "ps_clear_log",
+        "target": "tamper_logs"
+      },
+      {
+        "source": "tamper_defender",
+        "target": "tamper_found"
+      },
+      {
+        "source": "tamper_services",
+        "target": "tamper_found"
+      },
+      {
+        "source": "tamper_logs",
+        "target": "tamper_found"
+      },
+      {
+        "source": "svc_set_disabled",
+        "target": "security_svc_disabled_1"
+      },
+      {
+        "source": "security_svc_disabled_1",
+        "target": "security_svc_disabled"
+      },
+      {
+        "source": "svc_set_disabled",
+        "target": "security_svc_disabled_2"
+      },
+      {
+        "source": "security_svc_disabled_2",
+        "target": "security_svc_disabled"
+      },
+      {
+        "source": "svc_set_disabled",
+        "target": "security_svc_disabled_3"
+      },
+      {
+        "source": "security_svc_disabled_3",
+        "target": "security_svc_disabled"
+      },
+      {
+        "source": "svc_set_disabled",
+        "target": "security_svc_disabled_4"
+      },
+      {
+        "source": "security_svc_disabled_4",
+        "target": "security_svc_disabled"
+      },
+      {
+        "source": "exclusions_added",
+        "target": "risky_exclusions_w1"
+      },
+      {
+        "source": "exclusions_added",
+        "target": "risky_exclusions_w2"
+      },
+      {
+        "source": "exclusions_added",
+        "target": "risky_exclusions_w3"
+      },
+      {
+        "source": "exclusions_added",
+        "target": "risky_exclusions_w4"
+      },
+      {
+        "source": "exclusions_added",
+        "target": "risky_exclusions_w5"
+      },
+      {
+        "source": "risky_exclusions_w1",
+        "target": "risky_exclusions_m1_1"
+      },
+      {
+        "source": "risky_exclusions_w2",
+        "target": "risky_exclusions_m1_1"
+      },
+      {
+        "source": "risky_exclusions_w3",
+        "target": "risky_exclusions_m1_1"
+      },
+      {
+        "source": "risky_exclusions_w4",
+        "target": "risky_exclusions_m1_1"
+      },
+      {
+        "source": "risky_exclusions_w5",
+        "target": "risky_exclusions_m1_2"
+      },
+      {
+        "source": "risky_exclusions_m1_1",
+        "target": "risky_exclusions"
+      },
+      {
+        "source": "risky_exclusions_m1_2",
+        "target": "risky_exclusions"
+      },
+      {
+        "source": "services_state",
+        "target": "services_down_w1"
+      },
+      {
+        "source": "services_state",
+        "target": "services_down_w2"
+      },
+      {
+        "source": "services_state",
+        "target": "services_down_w3"
+      },
+      {
+        "source": "services_down_w1",
+        "target": "services_down"
+      },
+      {
+        "source": "services_down_w2",
+        "target": "services_down"
+      },
+      {
+        "source": "services_down_w3",
+        "target": "services_down"
+      },
+      {
+        "source": "user_folder_programs",
+        "target": "user_folder_exe_w1"
+      },
+      {
+        "source": "user_folder_programs",
+        "target": "user_folder_exe_w2"
+      },
+      {
+        "source": "user_folder_programs",
+        "target": "user_folder_exe_w3"
+      },
+      {
+        "source": "user_folder_programs",
+        "target": "user_folder_exe_w4"
+      },
+      {
+        "source": "user_folder_exe_w1",
+        "target": "user_folder_exe"
+      },
+      {
+        "source": "user_folder_exe_w2",
+        "target": "user_folder_exe"
+      },
+      {
+        "source": "user_folder_exe_w3",
+        "target": "user_folder_exe"
+      },
+      {
+        "source": "user_folder_exe_w4",
+        "target": "user_folder_exe"
+      },
+      {
+        "source": "defender_log",
+        "target": "defender_disabled"
+      },
+      {
+        "source": "defender_log",
+        "target": "tamper_blocked"
+      },
+      {
+        "source": "defender_log",
+        "target": "exclusions_added"
+      },
+      {
+        "source": "system_log",
+        "target": "system_cleared"
+      },
+      {
+        "source": "system_log",
+        "target": "svc_set_disabled"
+      },
+      {
+        "source": "system_cleared",
+        "target": "host_logs_cleared"
+      },
+      {
+        "source": "security_cleared",
+        "target": "host_logs_cleared"
+      },
+      {
+        "source": "user_folder_exe",
+        "target": "unsigned_programs"
+      },
+      {
+        "source": "unsigned_programs",
+        "target": "programs_vt"
+      },
+      {
+        "source": "programs_vt",
+        "target": "programs_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "tamper_commands",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "defender_off",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "firewall_off",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "logs_cleared",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "defender_changes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "defender_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "system_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "security_cleared",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "services_state",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "user_folder_programs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

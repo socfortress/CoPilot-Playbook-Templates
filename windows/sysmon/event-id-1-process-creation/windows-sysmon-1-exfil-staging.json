@@ -1,0 +1,1877 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-1-exfil-staging",
+  "name": "Sysmon 1: data staging and exfiltration (7-Zip/RAR, rclone, MEGA, curl uploads)",
+  "description": "Use it on a Sysmon process creation alert (event 1) for an archiver, rclone, MEGA's tools or an upload command line. It searches the host's last 24 hours in Wazuh for password-protected archives written to scratch folders and credential files being archived, rclone copying to MEGA or with exfiltration flags (or renamed, or run from a scratch folder), MEGA's command-line tools, curl, PowerShell, BITS and certutil uploads, and file-sharing services resolved by a program that isn't a browser; lists the sync and upload tools running now (and looks their hashes up in VirusTotal), reads transfers from the host's own Sysmon log, and finds 7-Zip and RAR archives created in Public, PerfLogs or the Recycle Bin and split volumes in C:\\Temp in the NTFS change journal; and notes rclone configurations, live connections, Prefetch and earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. A backup job's password archive on a backup volume, an analyst extracting a sample, an administrator's rclone sync to the company's storage and curl or certutil downloads stay quiet. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "archive_staging",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND (data_win_eventdata_originalFileName:(7z.exe OR 7za.exe OR 7zr.exe OR 7zG.exe OR 7zg.exe OR Rar.exe OR rar.exe OR RAR.exe OR WinRAR.exe OR WinRar.exe OR winrar.exe) OR data_win_eventdata_image:(*\\\\7z.exe OR *\\\\7za.exe OR *\\\\7zr.exe OR *\\\\7zG.exe OR *\\\\7Z.EXE OR *\\\\rar.exe OR *\\\\Rar.exe OR *\\\\RAR.exe OR *\\\\RAR.EXE OR *\\\\WinRAR.exe OR *\\\\winrar.exe OR *\\\\WINRAR.EXE)) AND data_win_eventdata_commandLine:*\\ a\\ * AND ((data_win_eventdata_commandLine:(*\\ -p* OR *\\ -P* OR *\\ -hp* OR *\\ -HP* OR *\\ -Hp*) AND data_win_eventdata_commandLine:(*\\\\Public\\\\* OR *\\\\public\\\\* OR *\\\\PUBLIC\\\\* OR *\\\\ProgramData\\\\* OR *\\\\programdata\\\\* OR *\\\\PROGRAMDATA\\\\* OR *\\\\PerfLogs\\\\* OR *\\\\perflogs\\\\* OR *\\\\Temp\\\\* OR *\\\\temp\\\\* OR *\\\\TEMP\\\\* OR *\\\\Tmp\\\\* OR *\\\\tmp\\\\* OR *Recycle.Bin*)) OR data_win_eventdata_commandLine:(*lsass* OR *Lsass* OR *LSASS* OR *ntds.dit* OR *NTDS.dit* OR *NTDS.DIT* OR *\\\\sam.save* OR *\\\\SAM.save* OR *\\\\sam.hiv* OR *\\\\SAM.hiv* OR *\\\\system.save* OR *\\\\SYSTEM.save* OR *\\\\system.hiv* OR *\\\\SYSTEM.hiv*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "cloud_sync",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND (((data_win_eventdata_originalFileName:rclone.exe OR data_win_eventdata_image:(*\\\\rclone.exe OR *\\\\Rclone.exe OR *\\\\RCLONE.EXE) OR data_win_eventdata_commandLine:(*rclone* OR *Rclone* OR *RCLONE*)) AND data_win_eventdata_commandLine:(*\\ copy\\ * OR *\\ sync\\ * OR *\\ move\\ * OR *\\ copyto\\ * OR *\\ moveto\\ *) AND (data_win_eventdata_commandLine:(*mega\\:* OR *Mega\\:* OR *MEGA\\:* OR *--multi-thread-streams* OR *--auto-confirm*) OR (data_win_eventdata_image:(*\\\\Public\\\\* OR *\\\\public\\\\* OR *\\\\PUBLIC\\\\* OR *\\\\ProgramData\\\\* OR *\\\\programdata\\\\* OR *\\\\PROGRAMDATA\\\\* OR *\\\\PerfLogs\\\\* OR *\\\\perflogs\\\\* OR *\\\\Temp\\\\* OR *\\\\temp\\\\* OR *\\\\TEMP\\\\* OR *\\\\Tmp\\\\* OR *\\\\tmp\\\\* OR *Recycle.Bin*) AND NOT data_win_eventdata_image:(*\\\\chocolatey\\\\* OR *\\\\Chocolatey\\\\* OR *\\\\scoop\\\\* OR *\\\\Scoop\\\\*)))) OR (data_win_eventdata_originalFileName:rclone.exe AND NOT data_win_eventdata_image:(*\\\\rclone.exe OR *\\\\Rclone.exe OR *\\\\RCLONE.EXE)) OR data_win_eventdata_commandLine:(*mega-put* OR *mega-sync* OR *mega-backup* OR *megaput* OR *megacopy* OR *MEGAcmd* OR *megacmd*) OR data_win_eventdata_image:(*\\\\MEGAclient.exe OR *\\\\MEGAcmdServer.exe OR *\\\\MEGAcmdShell.exe OR *\\\\megatools.exe))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "upload_commands",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND ((data_win_eventdata_image:(*\\\\curl.exe OR *\\\\Curl.exe OR *\\\\CURL.EXE) AND data_win_eventdata_commandLine:(*--upload-file* OR *\\ -T\\ * OR *=@* OR *--data-binary\\ @* OR *--data\\ @* OR *\\ -d\\ @*)) OR data_win_eventdata_commandLine:(*-InFile* OR *-infile* OR *-INFILE* OR *UploadFile* OR *uploadfile* OR *UploadData* OR *uploaddata* OR *TransferType\\ Upload* OR *transfertype\\ upload* OR *TransferType\\ upload* OR *-TransferType\\ UPLOAD*) OR (data_win_eventdata_image:(*\\\\bitsadmin.exe OR *\\\\BITSADMIN.EXE) AND data_win_eventdata_commandLine:(*\\/upload* OR *\\/Upload* OR *\\/UPLOAD*)) OR (data_win_eventdata_image:(*\\\\certutil.exe OR *\\\\CertUtil.exe OR *\\\\CERTUTIL.EXE) AND data_win_eventdata_commandLine:(*-encode* OR *\\/encode*) AND data_win_eventdata_commandLine:(*.zip* OR *.7z* OR *.rar* OR *.ZIP* OR *.7Z* OR *.RAR*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "exfil_dns",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:22 AND data_win_eventdata_queryName:(mega.nz OR *.mega.nz OR mega.co.nz OR *.mega.co.nz OR mega.io OR *.mega.io OR transfer.sh OR *.transfer.sh OR file.io OR *.file.io OR gofile.io OR *.gofile.io OR anonfiles.com OR *.anonfiles.com OR sendspace.com OR *.sendspace.com OR pcloud.com OR *.pcloud.com OR temp.sh OR *.temp.sh OR bashupload.com OR *.bashupload.com OR filebin.net OR *.filebin.net OR catbox.moe OR *.catbox.moe OR oshi.at OR *.oshi.at OR ufile.io OR *.ufile.io OR pixeldrain.com OR *.pixeldrain.com OR tmpfiles.org OR *.tmpfiles.org OR anonymfile.com OR *.anonymfile.com) AND NOT data_win_eventdata_image:(*\\\\chrome.exe OR *\\\\msedge.exe OR *\\\\firefox.exe OR *\\\\brave.exe OR *\\\\opera.exe OR *\\\\vivaldi.exe OR *\\\\iexplore.exe OR *\\\\msedgewebview2.exe OR *\\\\Teams.exe OR *\\\\ms-teams.exe OR *\\\\slack.exe OR *\\\\OUTLOOK.EXE OR *\\\\olk.exe)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "staging_files",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:11 AND (data_win_eventdata_targetFilename:*rclone.conf OR (data_win_eventdata_targetFilename:(*.7z OR *.7Z OR *.rar OR *.RAR OR *.7z.0* OR *.zip.0* OR *.rar.0* OR *.part1.rar OR *.part01.rar OR *.part001.rar) AND data_win_eventdata_targetFilename:(*\\\\Public\\\\* OR *\\\\public\\\\* OR *\\\\PUBLIC\\\\* OR *\\\\ProgramData\\\\* OR *\\\\programdata\\\\* OR *\\\\PROGRAMDATA\\\\* OR *\\\\PerfLogs\\\\* OR *\\\\perflogs\\\\* OR *\\\\Temp\\\\* OR *\\\\temp\\\\* OR *\\\\TEMP\\\\* OR *\\\\Tmp\\\\* OR *\\\\tmp\\\\* OR *Recycle.Bin*) AND NOT data_win_eventdata_targetFilename:*\\\\$I*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "tools_running",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"ProcessRegex\", \"value\": \"(?i)^(rclone|7z|7za|7zr|7zg|rar|winrar|curl|mega-?cmd(server|shell)?|megaclient|mega-put|megaput|megacopy|megatools)\\\\.exe$\"}]}"
+        }
+      },
+      {
+        "id": "run_mega_remote",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "mega:"
+        }
+      },
+      {
+        "id": "run_mega_cli",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "mega"
+        }
+      },
+      {
+        "id": "run_curl_upload",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "--upload-file"
+        }
+      },
+      {
+        "id": "run_rclone_streams",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "--multi-thread-streams"
+        }
+      },
+      {
+        "id": "tools_found",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_mega_remote",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_mega_cli",
+            "path": "items"
+          },
+          "source3": {
+            "node": "run_curl_upload",
+            "path": "items"
+          },
+          "source4": {
+            "node": "run_rclone_streams",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "tools_found",
+          "path": "items"
+        }
+      },
+      {
+        "id": "tools_malicious",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "sysmon_procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^1$\"}]}"
+        }
+      },
+      {
+        "id": "ep_transfers_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "mega:"
+        }
+      },
+      {
+        "id": "ep_transfers_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "mega-put"
+        }
+      },
+      {
+        "id": "ep_transfers_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "--upload-file"
+        }
+      },
+      {
+        "id": "ep_transfers_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "--multi-thread-streams"
+        }
+      },
+      {
+        "id": "ep_transfers_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-TransferType Upload"
+        }
+      },
+      {
+        "id": "ep_transfers_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_transfers_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_transfers_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_transfers_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_transfers_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_transfers_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_transfers_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_transfers",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_transfers_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_transfers_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "staged_journal",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Usn",
+          "parameters": "{\"env\": [{\"key\": \"FileNameRegex\", \"value\": \"(?i)(\\\\.(7z|rar)|\\\\.(7z|zip|rar)\\\\.[0-9]{3}|\\\\.part[0-9]{1,3}\\\\.rar|^rclone\\\\.conf)$\"}]}"
+        }
+      },
+      {
+        "id": "journal_created",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "staged_journal",
+            "path": "results"
+          },
+          "field": "Reason",
+          "operator": "contains",
+          "compare": "FILE_CREATE"
+        }
+      },
+      {
+        "id": "staged_public",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "journal_created",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "staged_perflogs",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "journal_created",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "recycle_created",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "journal_created",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "$Recycle.Bin"
+        }
+      },
+      {
+        "id": "staged_recycle",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "recycle_created",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "not_contains",
+          "compare": "$I"
+        }
+      },
+      {
+        "id": "root_temp_created",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "journal_created",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": ":\\Temp\\"
+        }
+      },
+      {
+        "id": "staged_temp_volumes_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "root_temp_created",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": ".part"
+        }
+      },
+      {
+        "id": "staged_temp_volumes_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "root_temp_created",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": ".7z.0"
+        }
+      },
+      {
+        "id": "staged_temp_volumes_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "root_temp_created",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": ".zip.0"
+        }
+      },
+      {
+        "id": "staged_temp_volumes_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "root_temp_created",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": ".rar.0"
+        }
+      },
+      {
+        "id": "staged_temp_volumes",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "staged_temp_volumes_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "staged_temp_volumes_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "staged_temp_volumes_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "staged_temp_volumes_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "staged_archives_all",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "staged_public",
+            "path": "items"
+          },
+          "source2": {
+            "node": "staged_perflogs",
+            "path": "items"
+          },
+          "source3": {
+            "node": "staged_recycle",
+            "path": "items"
+          },
+          "source4": {
+            "node": "staged_temp_volumes",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "staged_archives",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "staged_archives_all",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "not_contains",
+          "compare": "rclone.conf"
+        }
+      },
+      {
+        "id": "rclone_conf",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "journal_created",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "equals",
+          "compare": "rclone.conf"
+        }
+      },
+      {
+        "id": "connections",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Network.Netstat",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "conn_rclone",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "connections",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "rclone"
+        }
+      },
+      {
+        "id": "conn_mega",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "connections",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "mega"
+        }
+      },
+      {
+        "id": "conn_tools",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "conn_rclone",
+            "path": "items"
+          },
+          "source2": {
+            "node": "conn_mega",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "conn_established",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "conn_tools",
+            "path": "items"
+          },
+          "field": "Status",
+          "operator": "contains",
+          "compare": "ESTAB"
+        }
+      },
+      {
+        "id": "prefetch",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Prefetch",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "pf_rclone",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "RCLONE"
+        }
+      },
+      {
+        "id": "pf_mega",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "MEGA"
+        }
+      },
+      {
+        "id": "pf_tools",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "pf_rclone",
+            "path": "items"
+          },
+          "source2": {
+            "node": "pf_mega",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Data staging and exfiltration review (Sysmon 1, process creation) on this host, last 24 hours in Wazuh:\n- Password-protected archives written to a scratch folder (Public, ProgramData, PerfLogs, Temp, Recycle Bin) by 7-Zip, RAR or WinRAR, or credential files (LSASS dump, ntds.dit, SAM/SYSTEM hives) added to an archive: {{1}}\n- Cloud sync transfers: rclone copying to MEGA or with exfiltration flags, rclone run from a scratch folder or renamed, MEGA's command-line tools: {{2}}\n- Upload command lines (curl -T / --upload-file / -F @file, PowerShell -InFile or UploadFile, bitsadmin /upload, certutil -encode of an archive): {{3}}\n- File-sharing services (MEGA, transfer.sh, file.io, gofile, anonfiles...) resolved by a program that isn't a browser: {{4}}\nOn the host now:\n- Sync or upload tools running with MEGA remotes, MEGA's tools, curl --upload-file or rclone multi-thread streams: {{5}}\n- Transfers in the host's own Sysmon log (MEGA remotes, mega-put, curl --upload-file, rclone multi-thread streams, Start-BitsTransfer uploads): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "archive_staging",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "cloud_sync",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "upload_commands",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "exfil_dns",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "tools_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "ep_transfers",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Staging context for the exfiltration review:\n- 7-Zip or RAR archives created in Public, PerfLogs or the Recycle Bin, or split archive volumes in C:\\Temp (NTFS change journal): {{1}}\n- rclone configuration files created (change journal; it names the cloud account the data went to): {{2}}\n- Archives and rclone configurations written to scratch folders, seen by Sysmon in Wazuh: {{3}}\n- Network connections held now by rclone or MEGA processes: {{4}}\n- rclone or MEGA tools in Prefetch (they ran here at some point): {{5}}\n- Running sync or upload tools that VirusTotal engines flag as malicious: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "staged_archives",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "rclone_conf",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "staging_files",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "conn_established",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "pf_tools",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "tools_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What to do next if data was staged or sent out (earlier cases involving this host: {{1}}):\n1. Keep the evidence: don't delete the staged archives or rclone.conf yet. The archive names and the folders they were made from say what was taken; rclone.conf (%APPDATA%\\rclone or %USERPROFILE%\\.config\\rclone) names the cloud account and holds its token.\n2. Cut the channel: block the file-sharing service and the destination at the proxy and firewall, and report the account to the provider (MEGA and others take abuse reports for stolen data).\n3. Scope it: which shares and folders the archived paths came from, who ran the tool (the account is compromised: disable it and reset its password), and the same tool names, hashes and destinations on every other host.\n4. Treat it as a ransomware precursor: exfiltration comes days before encryption. Check for shadow copy deletion, security tools being disabled and new remote access, and bring in legal and privacy for breach notification.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source1": {
+            "node": "archive_staging",
+            "path": "events"
+          },
+          "source2": {
+            "node": "cloud_sync",
+            "path": "events"
+          },
+          "source3": {
+            "node": "upload_commands",
+            "path": "events"
+          },
+          "source4": {
+            "node": "exfil_dns",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_found",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_transfers",
+            "path": "items"
+          },
+          "source3": {
+            "node": "staged_archives",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "data-exfiltration-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1560.001"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1567.002"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1048"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5280,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Data staging or exfiltration evidence was found on this host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "exfiltration-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "archive_staging",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "cloud_sync",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "upload_commands",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "exfil_dns",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "staging_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tools_running",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "staged_journal",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "connections",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prefetch",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "tools_running",
+        "target": "run_mega_remote"
+      },
+      {
+        "source": "tools_running",
+        "target": "run_mega_cli"
+      },
+      {
+        "source": "tools_running",
+        "target": "run_curl_upload"
+      },
+      {
+        "source": "tools_running",
+        "target": "run_rclone_streams"
+      },
+      {
+        "source": "run_mega_remote",
+        "target": "tools_found"
+      },
+      {
+        "source": "run_mega_cli",
+        "target": "tools_found"
+      },
+      {
+        "source": "run_curl_upload",
+        "target": "tools_found"
+      },
+      {
+        "source": "run_rclone_streams",
+        "target": "tools_found"
+      },
+      {
+        "source": "tools_found",
+        "target": "tools_vt"
+      },
+      {
+        "source": "tools_vt",
+        "target": "tools_malicious"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "ep_transfers_w1"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "ep_transfers_w2"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "ep_transfers_w3"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "ep_transfers_w4"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "ep_transfers_w5"
+      },
+      {
+        "source": "ep_transfers_w1",
+        "target": "ep_transfers_m1_1"
+      },
+      {
+        "source": "ep_transfers_w2",
+        "target": "ep_transfers_m1_1"
+      },
+      {
+        "source": "ep_transfers_w3",
+        "target": "ep_transfers_m1_1"
+      },
+      {
+        "source": "ep_transfers_w4",
+        "target": "ep_transfers_m1_1"
+      },
+      {
+        "source": "ep_transfers_w5",
+        "target": "ep_transfers_m1_2"
+      },
+      {
+        "source": "ep_transfers_m1_1",
+        "target": "ep_transfers"
+      },
+      {
+        "source": "ep_transfers_m1_2",
+        "target": "ep_transfers"
+      },
+      {
+        "source": "staged_journal",
+        "target": "journal_created"
+      },
+      {
+        "source": "journal_created",
+        "target": "staged_public"
+      },
+      {
+        "source": "journal_created",
+        "target": "staged_perflogs"
+      },
+      {
+        "source": "journal_created",
+        "target": "recycle_created"
+      },
+      {
+        "source": "recycle_created",
+        "target": "staged_recycle"
+      },
+      {
+        "source": "journal_created",
+        "target": "root_temp_created"
+      },
+      {
+        "source": "root_temp_created",
+        "target": "staged_temp_volumes_w1"
+      },
+      {
+        "source": "root_temp_created",
+        "target": "staged_temp_volumes_w2"
+      },
+      {
+        "source": "root_temp_created",
+        "target": "staged_temp_volumes_w3"
+      },
+      {
+        "source": "root_temp_created",
+        "target": "staged_temp_volumes_w4"
+      },
+      {
+        "source": "staged_temp_volumes_w1",
+        "target": "staged_temp_volumes"
+      },
+      {
+        "source": "staged_temp_volumes_w2",
+        "target": "staged_temp_volumes"
+      },
+      {
+        "source": "staged_temp_volumes_w3",
+        "target": "staged_temp_volumes"
+      },
+      {
+        "source": "staged_temp_volumes_w4",
+        "target": "staged_temp_volumes"
+      },
+      {
+        "source": "staged_public",
+        "target": "staged_archives_all"
+      },
+      {
+        "source": "staged_perflogs",
+        "target": "staged_archives_all"
+      },
+      {
+        "source": "staged_recycle",
+        "target": "staged_archives_all"
+      },
+      {
+        "source": "staged_temp_volumes",
+        "target": "staged_archives_all"
+      },
+      {
+        "source": "staged_archives_all",
+        "target": "staged_archives"
+      },
+      {
+        "source": "journal_created",
+        "target": "rclone_conf"
+      },
+      {
+        "source": "connections",
+        "target": "conn_rclone"
+      },
+      {
+        "source": "connections",
+        "target": "conn_mega"
+      },
+      {
+        "source": "conn_rclone",
+        "target": "conn_tools"
+      },
+      {
+        "source": "conn_mega",
+        "target": "conn_tools"
+      },
+      {
+        "source": "conn_tools",
+        "target": "conn_established"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_rclone"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_mega"
+      },
+      {
+        "source": "pf_rclone",
+        "target": "pf_tools"
+      },
+      {
+        "source": "pf_mega",
+        "target": "pf_tools"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "archive_staging",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "cloud_sync",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "upload_commands",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "exfil_dns",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "staging_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tools_running",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "staged_journal",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "connections",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "prefetch",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

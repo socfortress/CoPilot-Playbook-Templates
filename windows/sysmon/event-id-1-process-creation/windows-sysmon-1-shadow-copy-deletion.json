@@ -1,0 +1,2288 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-1-shadow-copy-deletion",
+  "name": "Sysmon 1: shadow copy deletion and recovery disabled (ransomware precursor)",
+  "description": "Use it on a Sysmon process creation alert (event 1) for vssadmin, wmic shadowcopy, wbadmin or bcdedit: the step ransomware takes just before it encrypts. It searches the host's last 24 hours in Wazuh for commands that delete every shadow copy or the backup catalog, switch boot recovery off or disable the shadow copy service, and for ransom notes; reads the same commands from the host's own Sysmon log and its process list; reads the shadow copy service's start mode, ransom notes and encrypted files in the NTFS change journal, and unsigned programs running from user folders (looked up in VirusTotal); and notes backup services stopped, event logs cleared, Defender detections and earlier cases. A maintenance script deleting only the oldest or one named shadow copy is not counted. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "shadow_deletion",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(1 OR 4688) AND (data_win_eventdata_commandLine:((*elete?shadows* OR *elete?Shadows* OR *ELETE?SHADOWS*) AND (*\\/all* OR *\\/All* OR *\\/ALL*)) OR data_win_eventdata_commandLine:(*hadowcopy?delete* OR *hadowcopy?Delete* OR *hadowCopy?delete* OR *hadowCopy?Delete* OR *HADOWCOPY?DELETE* OR *hadowcopy?where*elete* OR *hadowcopy?Where*elete* OR *HADOWCOPY?WHERE*ELETE* OR *in32_ShadowCopy*elete* OR *in32_Shadowcopy*elete* OR *in32_shadowcopy*elete* OR *IN32_SHADOWCOPY*ELETE* OR *in32_ShadowCopy*emove\\-* OR *in32_Shadowcopy*emove\\-* OR *in32_shadowcopy*emove\\-* OR *axsize\\=401MB* OR *axsize\\=401mb* OR *AXSIZE\\=401MB*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "recovery_disabled",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:(*elete?catalog* OR *elete?Catalog* OR *ELETE?CATALOG* OR *eepVersions\\:0* OR *eepversions\\:0* OR *EEPVERSIONS\\:0* OR *ecoveryenabled?no* OR *ecoveryenabled?No* OR *ecoveryenabled?NO* OR *ecoveryEnabled?no* OR *ecoveryEnabled?No* OR *ECOVERYENABLED?NO* OR *ecoveryenabled?off* OR *ecoveryenabled?Off* OR *ecoveryenabled?false* OR *gnoreallfailures* OR *gnoreAllFailures* OR *GNOREALLFAILURES*)) OR (data_win_system_eventID:7040 AND data_win_eventdata_param4:(VSS OR vss OR wbengine OR SDRSVC OR swprv) AND data_win_eventdata_param3:disabled) OR (data_win_system_eventID:13 AND data_win_eventdata_targetObject:(*\\\\Services*\\\\VSS*\\\\Start OR *\\\\Services*\\\\vss*\\\\Start OR *\\\\Services*\\\\wbengine*\\\\Start OR *\\\\Services*\\\\SDRSVC*\\\\Start) AND data_win_eventdata_details:*0x00000004*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ransom_notes",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:11 AND data_win_eventdata_targetFilename:(*OW?TO?DECRYPT* OR *ow?to?decrypt* OR *ow?To?Decrypt* OR *OW?TO?RESTORE* OR *ow?to?restore* OR *ow?To?Restore* OR *OW?TO?RECOVER* OR *ow?to?recover* OR *ow?To?Recover* OR *ESTORE?MY?FILES* OR *estore?My?Files* OR *estore?my?files* OR *ECRYPT?FILES* OR *ecrypt?Files* OR *ecrypt?files* OR *EADME?FOR?DECRYPT* OR *eadme?for?decrypt* OR *yukReadMe* OR *\\\\_readme.txt OR *.lockbit OR *.LOCKBIT OR *.ryk OR *.RYK OR *.conti OR *.CONTI OR *.locky OR *.encrypted OR *.ENCRYPTED)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "precursors",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:(*top?VSS* OR *top?vss* OR *top?Vss* OR *onfig?VSS* OR *onfig?vss* OR *top?wbengine* OR *top?SDRSVC* OR *top?SQLWriter* OR *top?sqlwriter* OR *top?SQLWRITER* OR *top?MSSQL* OR *top?mssql* OR *top?Veeam* OR *top?veeam* OR *top?BackupExec* OR *top?backupexec* OR *top?SQLSERVERAGENT* OR *top?SQLAgent* OR *evtutil?cl* OR *evtutil.exe?cl* OR *EVTUTIL?CL* OR *lear\\-EventLog* OR *LEAR\\-EVENTLOG*)) OR (data_win_system_eventID:1102 AND data_win_system_channel:Security) OR (data_win_system_eventID:104 AND data_win_system_channel:System)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "defender",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(1116 OR 1117 OR 5001) AND data_win_system_providerName:Microsoft\\-Windows\\-Windows?Defender",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sysmon_proc",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^1$\"}]}"
+        }
+      },
+      {
+        "id": "log_processes",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "log_vss",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "delete shadows"
+        }
+      },
+      {
+        "id": "log_vss_all",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "log_vss",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "/all"
+        }
+      },
+      {
+        "id": "log_wmi",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "shadowcopy"
+        }
+      },
+      {
+        "id": "log_wmi_delete_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "log_wmi",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "delete"
+        }
+      },
+      {
+        "id": "log_wmi_delete_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "log_wmi",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "remove-"
+        }
+      },
+      {
+        "id": "log_wmi_delete",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_wmi_delete_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_wmi_delete_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_shrink",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "maxsize=401mb"
+        }
+      },
+      {
+        "id": "log_shadow",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_vss_all",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_wmi_delete",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_shrink",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_recovery_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "delete catalog"
+        }
+      },
+      {
+        "id": "log_recovery_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "keepversions:0"
+        }
+      },
+      {
+        "id": "log_recovery_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "recoveryenabled no"
+        }
+      },
+      {
+        "id": "log_recovery_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "recoveryenabled off"
+        }
+      },
+      {
+        "id": "log_recovery_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "recoveryenabled false"
+        }
+      },
+      {
+        "id": "log_recovery_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "ignoreallfailures"
+        }
+      },
+      {
+        "id": "log_recovery_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_recovery_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_recovery_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_recovery_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_recovery_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_recovery_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_recovery_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_recovery_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_recovery",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_recovery_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_recovery_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_hits",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_shadow",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_recovery",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "processes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "run_vss",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "delete shadows"
+        }
+      },
+      {
+        "id": "run_vss_all",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "run_vss",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "/all"
+        }
+      },
+      {
+        "id": "run_wmi",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "shadowcopy"
+        }
+      },
+      {
+        "id": "run_wmi_delete_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "run_wmi",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "delete"
+        }
+      },
+      {
+        "id": "run_wmi_delete_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "run_wmi",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "remove-"
+        }
+      },
+      {
+        "id": "run_wmi_delete",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_wmi_delete_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_wmi_delete_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "run_shrink",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "maxsize=401mb"
+        }
+      },
+      {
+        "id": "run_shadow",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_vss_all",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_wmi_delete",
+            "path": "items"
+          },
+          "source3": {
+            "node": "run_shrink",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "run_recovery_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "delete catalog"
+        }
+      },
+      {
+        "id": "run_recovery_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "keepversions:0"
+        }
+      },
+      {
+        "id": "run_recovery_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "recoveryenabled no"
+        }
+      },
+      {
+        "id": "run_recovery_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "recoveryenabled off"
+        }
+      },
+      {
+        "id": "run_recovery_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "recoveryenabled false"
+        }
+      },
+      {
+        "id": "run_recovery_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "ignoreallfailures"
+        }
+      },
+      {
+        "id": "run_recovery_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_recovery_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_recovery_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "run_recovery_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "run_recovery_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "run_recovery_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_recovery_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_recovery_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "run_recovery",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_recovery_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_recovery_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_found",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_shadow",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_recovery",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "unsigned",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "Authenticode.Trusted",
+          "operator": "not_equals",
+          "compare": "trusted"
+        }
+      },
+      {
+        "id": "payloads_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\users\\"
+        }
+      },
+      {
+        "id": "payloads_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\programdata\\"
+        }
+      },
+      {
+        "id": "payloads_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\perflogs\\"
+        }
+      },
+      {
+        "id": "payloads_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\windows\\temp\\"
+        }
+      },
+      {
+        "id": "payloads_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\$recycle.bin\\"
+        }
+      },
+      {
+        "id": "payloads_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "payloads_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "payloads_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "payloads_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "payloads_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "payloads_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "payloads_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "payloads",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "payloads_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "payloads_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "payloads_hashed",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "payloads",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "payloads_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "payloads_hashed",
+          "path": "items"
+        }
+      },
+      {
+        "id": "payloads_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "payloads_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "2"
+        }
+      },
+      {
+        "id": "services",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Services",
+          "parameters": "{\"env\": [{\"key\": \"NameRegex\", \"value\": \"(?i)^(vss|swprv|wbengine|sdrsvc)$\"}]}"
+        }
+      },
+      {
+        "id": "services_off",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "services",
+            "path": "results"
+          },
+          "field": "StartMode",
+          "operator": "equals",
+          "compare": "Disabled"
+        }
+      },
+      {
+        "id": "vss_off",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "services_off",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "equals",
+          "compare": "VSS"
+        }
+      },
+      {
+        "id": "journal",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Usn",
+          "parameters": "{\"env\": [{\"key\": \"FileNameRegex\", \"value\": \"(?i)((how.?to.?(decrypt|restore|recover)|(decrypt|restore|recover).?(my|your|all)?.?files|readme.?for.?decrypt|ryukreadme).{0,40}\\\\.(txt|html?|hta|rtf)$|^_readme\\\\.txt$|\\\\.(lockbit|ryk|conti|locky|encrypted)$)\"}, {\"key\": \"AllDrives\", \"value\": \"Y\"}]}"
+        }
+      },
+      {
+        "id": "ransom_files",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "journal",
+            "path": "results"
+          },
+          "field": "Reason",
+          "operator": "contains",
+          "compare": "CLOSE"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Ransomware precursor review (Sysmon 1: shadow copies, backups and recovery) on this host, last 24 hours:\n- Commands deleting every shadow copy (vssadmin delete shadows /all, wmic shadowcopy delete, Win32_ShadowCopy, shadow storage shrunk to 401MB), in Wazuh: {{1}}\n- Backups deleted, boot recovery switched off or the shadow copy service disabled (wbadmin delete catalog, bcdedit recoveryenabled No, VSS start type disabled), in Wazuh: {{2}}\n- Ransom notes or files given a ransomware extension (Sysmon 11), in Wazuh: {{3}}\n- Shadow copy deletions in the host's own Sysmon log: {{4}}\n- Backup deletions or boot recovery switched off in the host's own Sysmon log: {{5}}\n- These commands running now: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "shadow_deletion",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "recovery_disabled",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "ransom_notes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "log_shadow",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "log_recovery",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "running_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "impact_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Impact and payload on this host:\n- Ransom notes or encrypted files written (NTFS change journal): {{1}}\n- Volume Shadow Copy service disabled now: {{2}}\n- Unsigned programs running from user-writable folders (Users, ProgramData, Temp): {{3}}\n- Of them, flagged malicious by 3 or more VirusTotal engines: {{4}}\n- Backup or database services stopped (VSS, SQL writer, Veeam, Backup Exec) or event logs cleared (wevtutil cl, 1102, 104), in Wazuh: {{5}}\n- Defender detections or real-time protection turned off, in Wazuh: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "ransom_files",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "vss_off",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "payloads",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "payloads_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "precursors",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "defender",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "impact",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "impact_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Host context and what to do next:\n- Process creations the host's Sysmon log still holds (0: the log was cleared, or Sysmon isn't logging): {{1}}\n- Shadow copy or backup services (VSS, swprv, wbengine, SDRSVC) disabled now: {{2}}\n- Earlier cases involving this host: {{3}}\nIf any deletion is confirmed, treat it as ransomware about to encrypt (or encrypting): contain this host now, and do not reboot it (recovery is off and memory holds the keys and the payload). Find the account in the events' User field and disable it and reset its password; it is usually a domain admin, so review that account's logons on every server. Search Wazuh across all hosts for the same commands, the payload's name and hash, and ransom note names: the attacker usually pushes them to many hosts at once (PsExec, GPO, WMI). Take the backup servers and repositories offline until it is contained. After eradication, re-enable recovery (bcdedit /set {default} recoveryenabled Yes, VSS back to Manual) and restore from offline backups.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "log_processes",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "services_off",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source1": {
+            "node": "shadow_deletion",
+            "path": "events"
+          },
+          "source2": {
+            "node": "recovery_disabled",
+            "path": "events"
+          },
+          "source3": {
+            "node": "ransom_notes",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_hits",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_found",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ransom_files",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "payloads_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "ransomware-precursor-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1490"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1486"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5680,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Ransomware precursor evidence (shadow copies or backups deleted, recovery disabled, ransom notes) was found on this host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "shadow-copy-deletion-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "shadow_deletion",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "recovery_disabled",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ransom_notes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "precursors",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "defender",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_proc",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "processes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "services",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "journal",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_processes"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_vss"
+      },
+      {
+        "source": "log_vss",
+        "target": "log_vss_all"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_wmi"
+      },
+      {
+        "source": "log_wmi",
+        "target": "log_wmi_delete_w1"
+      },
+      {
+        "source": "log_wmi",
+        "target": "log_wmi_delete_w2"
+      },
+      {
+        "source": "log_wmi_delete_w1",
+        "target": "log_wmi_delete"
+      },
+      {
+        "source": "log_wmi_delete_w2",
+        "target": "log_wmi_delete"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_shrink"
+      },
+      {
+        "source": "log_vss_all",
+        "target": "log_shadow"
+      },
+      {
+        "source": "log_wmi_delete",
+        "target": "log_shadow"
+      },
+      {
+        "source": "log_shrink",
+        "target": "log_shadow"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_recovery_w1"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_recovery_w2"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_recovery_w3"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_recovery_w4"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_recovery_w5"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_recovery_w6"
+      },
+      {
+        "source": "log_recovery_w1",
+        "target": "log_recovery_m1_1"
+      },
+      {
+        "source": "log_recovery_w2",
+        "target": "log_recovery_m1_1"
+      },
+      {
+        "source": "log_recovery_w3",
+        "target": "log_recovery_m1_1"
+      },
+      {
+        "source": "log_recovery_w4",
+        "target": "log_recovery_m1_1"
+      },
+      {
+        "source": "log_recovery_w5",
+        "target": "log_recovery_m1_2"
+      },
+      {
+        "source": "log_recovery_w6",
+        "target": "log_recovery_m1_2"
+      },
+      {
+        "source": "log_recovery_m1_1",
+        "target": "log_recovery"
+      },
+      {
+        "source": "log_recovery_m1_2",
+        "target": "log_recovery"
+      },
+      {
+        "source": "log_shadow",
+        "target": "log_hits"
+      },
+      {
+        "source": "log_recovery",
+        "target": "log_hits"
+      },
+      {
+        "source": "processes",
+        "target": "run_vss"
+      },
+      {
+        "source": "run_vss",
+        "target": "run_vss_all"
+      },
+      {
+        "source": "processes",
+        "target": "run_wmi"
+      },
+      {
+        "source": "run_wmi",
+        "target": "run_wmi_delete_w1"
+      },
+      {
+        "source": "run_wmi",
+        "target": "run_wmi_delete_w2"
+      },
+      {
+        "source": "run_wmi_delete_w1",
+        "target": "run_wmi_delete"
+      },
+      {
+        "source": "run_wmi_delete_w2",
+        "target": "run_wmi_delete"
+      },
+      {
+        "source": "processes",
+        "target": "run_shrink"
+      },
+      {
+        "source": "run_vss_all",
+        "target": "run_shadow"
+      },
+      {
+        "source": "run_wmi_delete",
+        "target": "run_shadow"
+      },
+      {
+        "source": "run_shrink",
+        "target": "run_shadow"
+      },
+      {
+        "source": "processes",
+        "target": "run_recovery_w1"
+      },
+      {
+        "source": "processes",
+        "target": "run_recovery_w2"
+      },
+      {
+        "source": "processes",
+        "target": "run_recovery_w3"
+      },
+      {
+        "source": "processes",
+        "target": "run_recovery_w4"
+      },
+      {
+        "source": "processes",
+        "target": "run_recovery_w5"
+      },
+      {
+        "source": "processes",
+        "target": "run_recovery_w6"
+      },
+      {
+        "source": "run_recovery_w1",
+        "target": "run_recovery_m1_1"
+      },
+      {
+        "source": "run_recovery_w2",
+        "target": "run_recovery_m1_1"
+      },
+      {
+        "source": "run_recovery_w3",
+        "target": "run_recovery_m1_1"
+      },
+      {
+        "source": "run_recovery_w4",
+        "target": "run_recovery_m1_1"
+      },
+      {
+        "source": "run_recovery_w5",
+        "target": "run_recovery_m1_2"
+      },
+      {
+        "source": "run_recovery_w6",
+        "target": "run_recovery_m1_2"
+      },
+      {
+        "source": "run_recovery_m1_1",
+        "target": "run_recovery"
+      },
+      {
+        "source": "run_recovery_m1_2",
+        "target": "run_recovery"
+      },
+      {
+        "source": "run_shadow",
+        "target": "running_found"
+      },
+      {
+        "source": "run_recovery",
+        "target": "running_found"
+      },
+      {
+        "source": "processes",
+        "target": "unsigned"
+      },
+      {
+        "source": "unsigned",
+        "target": "payloads_w1"
+      },
+      {
+        "source": "unsigned",
+        "target": "payloads_w2"
+      },
+      {
+        "source": "unsigned",
+        "target": "payloads_w3"
+      },
+      {
+        "source": "unsigned",
+        "target": "payloads_w4"
+      },
+      {
+        "source": "unsigned",
+        "target": "payloads_w5"
+      },
+      {
+        "source": "payloads_w1",
+        "target": "payloads_m1_1"
+      },
+      {
+        "source": "payloads_w2",
+        "target": "payloads_m1_1"
+      },
+      {
+        "source": "payloads_w3",
+        "target": "payloads_m1_1"
+      },
+      {
+        "source": "payloads_w4",
+        "target": "payloads_m1_1"
+      },
+      {
+        "source": "payloads_w5",
+        "target": "payloads_m1_2"
+      },
+      {
+        "source": "payloads_m1_1",
+        "target": "payloads"
+      },
+      {
+        "source": "payloads_m1_2",
+        "target": "payloads"
+      },
+      {
+        "source": "payloads",
+        "target": "payloads_hashed"
+      },
+      {
+        "source": "payloads_hashed",
+        "target": "payloads_vt"
+      },
+      {
+        "source": "payloads_vt",
+        "target": "payloads_malicious"
+      },
+      {
+        "source": "services",
+        "target": "services_off"
+      },
+      {
+        "source": "services_off",
+        "target": "vss_off"
+      },
+      {
+        "source": "journal",
+        "target": "ransom_files"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "impact_text",
+        "branch": "true"
+      },
+      {
+        "source": "impact_text",
+        "target": "impact"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "shadow_deletion",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "recovery_disabled",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ransom_notes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "precursors",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "defender",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "processes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "services",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "journal",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

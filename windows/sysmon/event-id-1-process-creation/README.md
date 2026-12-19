@@ -1,0 +1,23 @@
+# Event ID 1 process creation
+
+<!-- windows-attack-playbooks:start -->
+## Attack playbooks
+
+One playbook per attack this event reveals. Each one reads the host's Wazuh events and Velociraptor artifacts, posts what it found, and asks before containing the host.
+
+- **Sysmon 1: Active Directory and host discovery** (`windows-sysmon-1-ad-discovery.json`): Use it on a Sysmon process creation alert (event 1) for domain reconnaissance: nltest /domain_trusts, net group Domain Admins, AdFind, SharpHound/BloodHound, dsquery, or a burst of whoami and systeminfo.
+- **Sysmon 1: Defender, firewall and event log tampering** (`windows-sysmon-1-defender-tamper-command.json`): Use it on a Sysmon process creation alert (event 1) for a command line that switches defences off: Set-MpPreference or Add-MpPreference (real-time protection off, a folder excluded), sc stop or config WinDefend, reg add DisableAntiSpyware, netsh advfirewall state off, wevtutil cl.
+- **Sysmon 1: Mimikatz and credential tool execution** (`windows-sysmon-1-mimikatz.json`): Use it on a Sysmon process creation alert (event 1) that names Mimikatz, sekurlsa, lsadump, DCSync or a renamed credential tool.
+- **Sysmon 1: Office application spawning a shell, script or payload** (`windows-sysmon-1-office-child-process.json`): Use it on a Sysmon process creation alert (event 1) whose parent is Word, Excel, PowerPoint, Outlook, Access, Publisher, OneNote or the Equation Editor: a phishing document running a macro or an exploit.
+- **Sysmon 1: UAC bypass through an auto-elevating binary** (`windows-sysmon-1-uac-bypass.json`): Use it on a Sysmon process creation alert (event 1) for a UAC bypass: fodhelper, ComputerDefaults, eventvwr, sdclt, slui or WSReset starting a process.
+- **Sysmon 1: cryptocurrency miner (XMRig and look-alikes)** (`windows-sysmon-1-cryptominer.json`): Use it on a Sysmon process creation alert (event 1) about a coin miner: XMRig or a renamed copy, a stratum pool URL, --donate-level.
+- **Sysmon 1: data staging and exfiltration (7-Zip/RAR, rclone, MEGA, curl uploads)** (`windows-sysmon-1-exfil-staging.json`): Use it on a Sysmon process creation alert (event 1) for an archiver, rclone, MEGA's tools or an upload command line.
+- **Sysmon 1: encoded or obfuscated PowerShell** (`windows-sysmon-1-encoded-powershell.json`): Use it on a Sysmon process creation alert (event 1) about PowerShell with an encoded command (-enc, -EncodedCommand), a hidden window, IEX with a download, or obfuscation.
+- **Sysmon 1: impossible process lineage (injection, PPID spoofing, masquerading)** (`windows-sysmon-1-suspicious-parent-child.json`): Use it on a Sysmon process creation alert (event 1) about an odd parent: a system process with the wrong parent, a shell under lsass or the print spooler, explorer.exe started by something other than userinit.
+- **Sysmon 1: masquerading binary (wrong folder or renamed)** (`windows-sysmon-1-masquerading-binary.json`): Use it on a Sysmon process creation alert (event 1) about masquerading: a Windows system binary's name running from the wrong folder, or a binary whose original file name differs from its name.
+- **Sysmon 1: remote execution received (PsExec, WMI, WinRM)** (`windows-sysmon-1-psexec-remote-execution.json`): Use it on a Sysmon process creation alert (event 1) whose parent is PSEXESVC, PAExec, RemCom, WmiPrvSE or a WinRM host, or on any PsExec, wmiexec, smbexec or remote execution alert.
+- **Sysmon 1: shadow copy deletion and recovery disabled (ransomware precursor)** (`windows-sysmon-1-shadow-copy-deletion.json`): Use it on a Sysmon process creation alert (event 1) for vssadmin, wmic shadowcopy, wbadmin or bcdedit: the step ransomware takes just before it encrypts.
+- **Sysmon 1: signed binary proxy execution (rundll32, regsvr32, mshta, MSBuild)** (`windows-sysmon-1-lolbin-proxy-execution.json`): Use it on a Sysmon process creation alert (event 1) for rundll32, regsvr32, mshta, MSBuild, InstallUtil, RegAsm, RegSvcs, CMSTP, odbcconf or msiexec.
+- **Sysmon 1: unauthorised remote access tool (AnyDesk, ScreenConnect, TeamViewer)** (`windows-sysmon-1-remote-access-tool.json`): Use it on a Sysmon process creation alert (event 1) for a remote access or RMM tool: AnyDesk, ScreenConnect, TeamViewer, Atera, Splashtop, RustDesk or ngrok.
+- **Sysmon 1: web shell (a web server starting shells and reconnaissance)** (`windows-sysmon-1-webshell-child-process.json`): Use it on a Sysmon process creation alert (event 1) whose parent is a web server: IIS (w3wp.exe), Exchange (UMWorkerProcess.exe), Apache (httpd.exe), php-cgi, nginx, Tomcat, ColdFusion or a Java web server starting cmd, PowerShell, whoami, net or certutil.
+<!-- windows-attack-playbooks:end -->

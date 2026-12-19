@@ -1,0 +1,3961 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-1-office-child-process",
+  "name": "Sysmon 1: Office application spawning a shell, script or payload",
+  "description": "Use it on a Sysmon process creation alert (event 1) whose parent is Word, Excel, PowerPoint, Outlook, Access, Publisher, OneNote or the Equation Editor: a phishing document running a macro or an exploit. It searches the host's last 24 hours in Wazuh for shells, script hosts and LOLBins started by Office (by name and by original file name), executables Office started from user-writable folders and executables or scripts Office wrote; reads the host's own Sysmon log for the same children; lists payload files in Outlook's attachment cache and Office's download caches, macros that start or fetch a program in the documents there, and the payload still running (looking up unsigned dropped executables in VirusTotal); and notes every process Office started, script hosts that connected out, the same Office children on the customer's other hosts and earlier cases. Printing, crash reports, links opened in a browser, attachments opened in another Office app or Photo Viewer, and Teams, OneDrive, Zoom, Slack or Webex started from a link don't count. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "phishing",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "office_children",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_parentImage:((*\\\\WINWORD.EXE OR *\\\\winword.exe OR *\\\\Winword.exe OR *\\\\EXCEL.EXE OR *\\\\excel.exe OR *\\\\Excel.exe OR *\\\\POWERPNT.EXE OR *\\\\powerpnt.exe OR *\\\\OUTLOOK.EXE OR *\\\\outlook.exe OR *\\\\Outlook.exe OR *\\\\MSACCESS.EXE OR *\\\\msaccess.exe OR *\\\\MSPUB.EXE OR *\\\\mspub.exe OR *\\\\ONENOTE.EXE OR *\\\\onenote.exe OR *\\\\VISIO.EXE OR *\\\\visio.exe) OR (*\\\\EQNEDT32.EXE OR *\\\\eqnedt32.exe))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "office_shells",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND ((data_win_eventdata_parentImage:(*\\\\WINWORD.EXE OR *\\\\winword.exe OR *\\\\Winword.exe OR *\\\\EXCEL.EXE OR *\\\\excel.exe OR *\\\\Excel.exe OR *\\\\POWERPNT.EXE OR *\\\\powerpnt.exe OR *\\\\OUTLOOK.EXE OR *\\\\outlook.exe OR *\\\\Outlook.exe OR *\\\\MSACCESS.EXE OR *\\\\msaccess.exe OR *\\\\MSPUB.EXE OR *\\\\mspub.exe OR *\\\\ONENOTE.EXE OR *\\\\onenote.exe OR *\\\\VISIO.EXE OR *\\\\visio.exe) AND (data_win_eventdata_image:(*\\\\cmd.exe OR *\\\\CMD.EXE OR *\\\\powershell.exe OR *\\\\POWERSHELL.EXE OR *\\\\pwsh.exe OR *\\\\wscript.exe OR *\\\\WScript.exe OR *\\\\WSCRIPT.EXE OR *\\\\cscript.exe OR *\\\\CSCRIPT.EXE OR *\\\\mshta.exe OR *\\\\MSHTA.EXE OR *\\\\rundll32.exe OR *\\\\RUNDLL32.EXE OR *\\\\regsvr32.exe OR *\\\\REGSVR32.EXE OR *\\\\certutil.exe OR *\\\\CertUtil.exe OR *\\\\bitsadmin.exe OR *\\\\msdt.exe OR *\\\\schtasks.exe OR *\\\\wmic.exe OR *\\\\WMIC.exe OR *\\\\msbuild.exe OR *\\\\MSBuild.exe OR *\\\\installutil.exe OR *\\\\InstallUtil.exe OR *\\\\regasm.exe OR *\\\\RegAsm.exe OR *\\\\regsvcs.exe OR *\\\\RegSvcs.exe OR *\\\\hh.exe OR *\\\\curl.exe OR *\\\\forfiles.exe OR *\\\\cmstp.exe OR *\\\\msiexec.exe) OR data_win_eventdata_originalFileName:(Cmd.Exe OR PowerShell.EXE OR pwsh.dll OR wscript.exe OR cscript.exe OR MSHTA.EXE OR RUNDLL32.EXE OR REGSVR32.EXE OR CertUtil.exe OR bitsadmin.exe OR msdt.exe OR schtasks.exe OR wmic.exe OR MSBuild.exe OR InstallUtil.exe OR RegAsm.exe OR RegSvcs.exe OR HH.exe OR curl.exe OR forfiles.exe OR CMSTP.EXE OR msiexec.exe))) OR data_win_eventdata_parentImage:(*\\\\EQNEDT32.EXE OR *\\\\eqnedt32.exe)) AND NOT (data_win_eventdata_image:(*\\\\rundll32.exe OR *\\\\RUNDLL32.EXE) AND data_win_eventdata_commandLine:(*PhotoViewer.dll* OR *photoviewer.dll* OR *shimgvw.dll* OR *SHIMGVW.DLL* OR *OpenAs_RunDLL*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "office_dropped_exec",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_parentImage:(*\\\\WINWORD.EXE OR *\\\\winword.exe OR *\\\\Winword.exe OR *\\\\EXCEL.EXE OR *\\\\excel.exe OR *\\\\Excel.exe OR *\\\\POWERPNT.EXE OR *\\\\powerpnt.exe OR *\\\\OUTLOOK.EXE OR *\\\\outlook.exe OR *\\\\Outlook.exe OR *\\\\MSACCESS.EXE OR *\\\\msaccess.exe OR *\\\\MSPUB.EXE OR *\\\\mspub.exe OR *\\\\ONENOTE.EXE OR *\\\\onenote.exe OR *\\\\VISIO.EXE OR *\\\\visio.exe) AND data_win_eventdata_image:(*\\\\Users\\\\* OR *\\\\users\\\\* OR *\\\\USERS\\\\* OR *\\\\ProgramData\\\\* OR *\\\\programdata\\\\* OR *\\\\PROGRAMDATA\\\\* OR *\\\\Windows\\\\Temp\\\\* OR *\\\\Windows\\\\\\\\Temp\\\\* OR *\\\\WINDOWS\\\\Temp\\\\* OR *\\\\WINDOWS\\\\\\\\Temp\\\\* OR *\\\\Windows\\\\temp\\\\* OR *\\\\Windows\\\\\\\\temp\\\\* OR *\\\\WINDOWS\\\\TEMP\\\\* OR *\\\\WINDOWS\\\\\\\\TEMP\\\\* OR *\\\\PerfLogs\\\\*) AND NOT data_win_eventdata_image:(*\\\\Microsoft\\\\Teams\\\\* OR *\\\\Microsoft\\\\\\\\Teams\\\\* OR *\\\\Google\\\\Chrome\\\\Application\\\\chrome.exe OR *\\\\Google\\\\\\\\Chrome\\\\\\\\Application\\\\\\\\chrome.exe OR *\\\\Mozilla?Firefox\\\\firefox.exe OR *\\\\Mozilla?Firefox\\\\\\\\firefox.exe OR *\\\\BraveSoftware\\\\Brave-Browser\\\\Application\\\\brave.exe OR *\\\\BraveSoftware\\\\\\\\Brave-Browser\\\\\\\\Application\\\\\\\\brave.exe OR *\\\\Zoom\\\\bin\\\\Zoom.exe OR *\\\\Zoom\\\\\\\\bin\\\\\\\\Zoom.exe OR *\\\\OneDrive\\\\* OR *\\\\slack\\\\* OR *\\\\WebEx\\\\* OR *\\\\Webex\\\\*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "office_payload_files",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:11 AND data_win_eventdata_image:(*\\\\WINWORD.EXE OR *\\\\winword.exe OR *\\\\Winword.exe OR *\\\\EXCEL.EXE OR *\\\\excel.exe OR *\\\\Excel.exe OR *\\\\POWERPNT.EXE OR *\\\\powerpnt.exe OR *\\\\OUTLOOK.EXE OR *\\\\outlook.exe OR *\\\\Outlook.exe OR *\\\\MSACCESS.EXE OR *\\\\msaccess.exe OR *\\\\MSPUB.EXE OR *\\\\mspub.exe OR *\\\\ONENOTE.EXE OR *\\\\onenote.exe OR *\\\\VISIO.EXE OR *\\\\visio.exe) AND (data_win_eventdata_targetFilename:(*.exe OR *.EXE OR *.dll OR *.DLL OR *.ocx OR *.scr OR *.SCR OR *.cpl OR *.hta OR *.HTA OR *.js OR *.JS OR *.jse OR *.vbs OR *.VBS OR *.vbe OR *.wsf OR *.ps1 OR *.PS1 OR *.bat OR *.BAT OR *.cmd OR *.CMD) OR data_win_eventdata_targetFilename:(*\\\\Start?Menu\\\\Programs\\\\Startup\\\\* OR *\\\\Start?Menu\\\\\\\\Programs\\\\\\\\Startup\\\\* OR *\\\\Start?Menu\\\\Programs\\\\StartUp\\\\* OR *\\\\Start?Menu\\\\\\\\Programs\\\\\\\\StartUp\\\\*)) AND NOT data_win_eventdata_targetFilename:(*\\\\Microsoft\\\\Office\\\\* OR *\\\\Microsoft\\\\\\\\Office\\\\* OR *\\\\Microsoft\\\\Outlook\\\\* OR *\\\\Microsoft\\\\\\\\Outlook\\\\* OR *\\\\assembly\\\\dl3\\\\* OR *\\\\assembly\\\\\\\\dl3\\\\*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "follow_on_network",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:3 AND data_win_eventdata_image:(*\\\\mshta.exe OR *\\\\MSHTA.EXE OR *\\\\rundll32.exe OR *\\\\RUNDLL32.EXE OR *\\\\regsvr32.exe OR *\\\\REGSVR32.EXE OR *\\\\wscript.exe OR *\\\\WScript.exe OR *\\\\cscript.exe OR *\\\\certutil.exe OR *\\\\CertUtil.exe OR *\\\\bitsadmin.exe OR *\\\\msbuild.exe OR *\\\\MSBuild.exe OR *\\\\installutil.exe OR *\\\\InstallUtil.exe) AND NOT data_win_eventdata_destinationIp:(10.* OR 127.* OR 192.168.* OR 169.254.* OR 0.0.0.0 OR 172.16.* OR 172.17.* OR 172.18.* OR 172.19.* OR 172.20.* OR 172.21.* OR 172.22.* OR 172.23.* OR 172.24.* OR 172.25.* OR 172.26.* OR 172.27.* OR 172.28.* OR 172.29.* OR 172.30.* OR 172.31.* OR 224.* OR 239.* OR 255.255.255.255 OR 0\\:0\\:0\\:0\\:0\\:0\\:0\\:1 OR \\:\\:1 OR fe80\\:* OR ff0* OR fc* OR fd*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "fleet_office_shells",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:1 AND ((data_win_eventdata_parentImage:(*\\\\WINWORD.EXE OR *\\\\winword.exe OR *\\\\Winword.exe OR *\\\\EXCEL.EXE OR *\\\\excel.exe OR *\\\\Excel.exe OR *\\\\POWERPNT.EXE OR *\\\\powerpnt.exe OR *\\\\OUTLOOK.EXE OR *\\\\outlook.exe OR *\\\\Outlook.exe OR *\\\\MSACCESS.EXE OR *\\\\msaccess.exe OR *\\\\MSPUB.EXE OR *\\\\mspub.exe OR *\\\\ONENOTE.EXE OR *\\\\onenote.exe OR *\\\\VISIO.EXE OR *\\\\visio.exe) AND (data_win_eventdata_image:(*\\\\cmd.exe OR *\\\\CMD.EXE OR *\\\\powershell.exe OR *\\\\POWERSHELL.EXE OR *\\\\pwsh.exe OR *\\\\wscript.exe OR *\\\\WScript.exe OR *\\\\WSCRIPT.EXE OR *\\\\cscript.exe OR *\\\\CSCRIPT.EXE OR *\\\\mshta.exe OR *\\\\MSHTA.EXE OR *\\\\rundll32.exe OR *\\\\RUNDLL32.EXE OR *\\\\regsvr32.exe OR *\\\\REGSVR32.EXE OR *\\\\certutil.exe OR *\\\\CertUtil.exe OR *\\\\bitsadmin.exe OR *\\\\msdt.exe OR *\\\\schtasks.exe OR *\\\\wmic.exe OR *\\\\WMIC.exe OR *\\\\msbuild.exe OR *\\\\MSBuild.exe OR *\\\\installutil.exe OR *\\\\InstallUtil.exe OR *\\\\regasm.exe OR *\\\\RegAsm.exe OR *\\\\regsvcs.exe OR *\\\\RegSvcs.exe OR *\\\\hh.exe OR *\\\\curl.exe OR *\\\\forfiles.exe OR *\\\\cmstp.exe OR *\\\\msiexec.exe) OR data_win_eventdata_originalFileName:(Cmd.Exe OR PowerShell.EXE OR pwsh.dll OR wscript.exe OR cscript.exe OR MSHTA.EXE OR RUNDLL32.EXE OR REGSVR32.EXE OR CertUtil.exe OR bitsadmin.exe OR msdt.exe OR schtasks.exe OR wmic.exe OR MSBuild.exe OR InstallUtil.exe OR RegAsm.exe OR RegSvcs.exe OR HH.exe OR curl.exe OR forfiles.exe OR CMSTP.EXE OR msiexec.exe))) OR data_win_eventdata_parentImage:(*\\\\EQNEDT32.EXE OR *\\\\eqnedt32.exe)) AND NOT (data_win_eventdata_image:(*\\\\rundll32.exe OR *\\\\RUNDLL32.EXE) AND data_win_eventdata_commandLine:(*PhotoViewer.dll* OR *photoviewer.dll* OR *shimgvw.dll* OR *SHIMGVW.DLL* OR *OpenAs_RunDLL*)))",
+          "timerange": "24h"
+        }
+      },
+      {
+        "id": "sysmon_proc",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^1$\"}]}"
+        }
+      },
+      {
+        "id": "cache_files",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Usn",
+          "parameters": "{\"env\": [{\"key\": \"FileNameRegex\", \"value\": \"(?i)\\\\.(exe|scr|com|pif|cpl|hta|js|jse|vbs|vbe|wsf|wsh|ps1|bat|cmd|lnk|iso|img|vhdx?)$\"}]}"
+        }
+      },
+      {
+        "id": "cache_macros",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Applications.OfficeMacros",
+          "parameters": "{\"env\": [{\"key\": \"officeFileSearchGlob\", \"value\": \"C:\\\\Users\\\\*\\\\AppData\\\\Local\\\\Microsoft\\\\Windows\\\\INetCache\\\\Content.{Outlook,MSO,Word}\\\\**\\\\\"}]}"
+        }
+      },
+      {
+        "id": "script_hosts",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"ProcessRegex\", \"value\": \"(?i)^(mshta|wscript|cscript|rundll32|regsvr32)\\\\.exe$\"}]}"
+        }
+      },
+      {
+        "id": "unsigned_running",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"UntrustedAuthenticode\", \"value\": \"Y\"}]}"
+        }
+      },
+      {
+        "id": "office_rows_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\WINWORD.EXE"
+        }
+      },
+      {
+        "id": "office_rows_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\EXCEL.EXE"
+        }
+      },
+      {
+        "id": "office_rows_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\POWERPNT.EXE"
+        }
+      },
+      {
+        "id": "office_rows_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\OUTLOOK.EXE"
+        }
+      },
+      {
+        "id": "office_rows_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\MSACCESS.EXE"
+        }
+      },
+      {
+        "id": "office_rows_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\MSPUB.EXE"
+        }
+      },
+      {
+        "id": "office_rows_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\ONENOTE.EXE"
+        }
+      },
+      {
+        "id": "office_rows_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\VISIO.EXE"
+        }
+      },
+      {
+        "id": "office_rows_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "office_rows_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "office_rows_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "office_rows_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "office_rows_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "office_rows_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "office_rows_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "office_rows_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "office_rows_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "office_rows_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "office_rows",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "office_rows_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "office_rows_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "eqnedt_children",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "EQNEDT32"
+        }
+      },
+      {
+        "id": "child_shells_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\cmd.exe"
+        }
+      },
+      {
+        "id": "child_shells_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\powershell.exe"
+        }
+      },
+      {
+        "id": "child_shells_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\pwsh.exe"
+        }
+      },
+      {
+        "id": "child_shells_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "script.exe"
+        }
+      },
+      {
+        "id": "child_shells",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "child_shells_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "child_shells_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "child_shells_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "child_shells_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "child_lolbins_named_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\mshta.exe"
+        }
+      },
+      {
+        "id": "child_lolbins_named_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\regsvr32.exe"
+        }
+      },
+      {
+        "id": "child_lolbins_named_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\certutil.exe"
+        }
+      },
+      {
+        "id": "child_lolbins_named_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\cmstp.exe"
+        }
+      },
+      {
+        "id": "child_lolbins_named_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\bitsadmin.exe"
+        }
+      },
+      {
+        "id": "child_lolbins_named_w6",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\msdt.exe"
+        }
+      },
+      {
+        "id": "child_lolbins_named_w7",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\schtasks.exe"
+        }
+      },
+      {
+        "id": "child_lolbins_named_w8",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\wmic.exe"
+        }
+      },
+      {
+        "id": "child_lolbins_named_w9",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\msbuild.exe"
+        }
+      },
+      {
+        "id": "child_lolbins_named_w10",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\installutil.exe"
+        }
+      },
+      {
+        "id": "child_lolbins_named_w11",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\regasm.exe"
+        }
+      },
+      {
+        "id": "child_lolbins_named_w12",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\regsvcs.exe"
+        }
+      },
+      {
+        "id": "child_lolbins_named_w13",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\hh.exe"
+        }
+      },
+      {
+        "id": "child_lolbins_named_w14",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\curl.exe"
+        }
+      },
+      {
+        "id": "child_lolbins_named_w15",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\forfiles.exe"
+        }
+      },
+      {
+        "id": "child_lolbins_named_w16",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\msiexec.exe"
+        }
+      },
+      {
+        "id": "child_lolbins_named_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "child_lolbins_named_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "child_lolbins_named_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "child_lolbins_named_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "child_lolbins_named_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "child_lolbins_named_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "child_lolbins_named_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "child_lolbins_named_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "child_lolbins_named_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "child_lolbins_named_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "child_lolbins_named_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "child_lolbins_named_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "child_lolbins_named_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "child_lolbins_named_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "child_lolbins_named_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "child_lolbins_named_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "child_lolbins_named_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "child_lolbins_named_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "child_lolbins_named_w15",
+            "path": "items"
+          },
+          "source4": {
+            "node": "child_lolbins_named_w16",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "child_lolbins_named",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "child_lolbins_named_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "child_lolbins_named_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "child_lolbins_named_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "child_lolbins_named_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "child_rundll32_all",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\rundll32.exe"
+        }
+      },
+      {
+        "id": "child_rundll32_1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "child_rundll32_all",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "PhotoViewer.dll"
+        }
+      },
+      {
+        "id": "child_rundll32_2",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "child_rundll32_1",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "shimgvw.dll"
+        }
+      },
+      {
+        "id": "child_rundll32",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "child_rundll32_2",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "OpenAs_RunDLL"
+        }
+      },
+      {
+        "id": "child_users_exec_all",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\Users\\"
+        }
+      },
+      {
+        "id": "child_users_exec_1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "child_users_exec_all",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\Microsoft\\Teams\\"
+        }
+      },
+      {
+        "id": "child_users_exec_2",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "child_users_exec_1",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\OneDrive\\"
+        }
+      },
+      {
+        "id": "child_users_exec_3",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "child_users_exec_2",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\Google\\Chrome\\Application\\"
+        }
+      },
+      {
+        "id": "child_users_exec_4",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "child_users_exec_3",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\Mozilla Firefox\\"
+        }
+      },
+      {
+        "id": "child_users_exec_5",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "child_users_exec_4",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\Brave-Browser\\"
+        }
+      },
+      {
+        "id": "child_users_exec_6",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "child_users_exec_5",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\Zoom\\bin\\"
+        }
+      },
+      {
+        "id": "child_users_exec_7",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "child_users_exec_6",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\slack\\"
+        }
+      },
+      {
+        "id": "child_users_exec",
+        "type": "filter",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "child_users_exec_7",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\WebEx\\"
+        }
+      },
+      {
+        "id": "child_lolbins",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "child_lolbins_named",
+            "path": "items"
+          },
+          "source2": {
+            "node": "child_rundll32",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "child_programdata",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\ProgramData\\"
+        }
+      },
+      {
+        "id": "child_windows_temp",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "office_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\Windows\\Temp\\"
+        }
+      },
+      {
+        "id": "child_dropped",
+        "type": "merge",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "child_users_exec",
+            "path": "items"
+          },
+          "source2": {
+            "node": "child_programdata",
+            "path": "items"
+          },
+          "source3": {
+            "node": "child_windows_temp",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "child_suspicious",
+        "type": "merge",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "child_shells",
+            "path": "items"
+          },
+          "source2": {
+            "node": "child_lolbins",
+            "path": "items"
+          },
+          "source3": {
+            "node": "child_dropped",
+            "path": "items"
+          },
+          "source4": {
+            "node": "eqnedt_children",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cache_payloads_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "cache_files",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\Content.Outlook\\"
+        }
+      },
+      {
+        "id": "cache_payloads_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "cache_files",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\Content.MSO\\"
+        }
+      },
+      {
+        "id": "cache_payloads_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "cache_files",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\Content.Word\\"
+        }
+      },
+      {
+        "id": "cache_payloads",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "cache_payloads_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cache_payloads_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cache_payloads_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cache_created",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "cache_payloads",
+            "path": "items"
+          },
+          "field": "Reason",
+          "operator": "contains",
+          "compare": "FILE_CREATE"
+        }
+      },
+      {
+        "id": "macro_shell_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "cache_macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "Shell"
+        }
+      },
+      {
+        "id": "macro_shell_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "cache_macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "Win32_Process"
+        }
+      },
+      {
+        "id": "macro_shell_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "cache_macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "URLDownloadToFile"
+        }
+      },
+      {
+        "id": "macro_shell_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "cache_macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "Schedule.Service"
+        }
+      },
+      {
+        "id": "macro_shell",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "macro_shell_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "macro_shell_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "macro_shell_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "macro_shell_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "mshta_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "script_hosts",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "mshta"
+        }
+      },
+      {
+        "id": "wsh_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "script_hosts",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "script.exe"
+        }
+      },
+      {
+        "id": "dll_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "script_hosts",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "32.exe"
+        }
+      },
+      {
+        "id": "unsigned_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned_running",
+            "path": "results"
+          },
+          "field": "Authenticode.Trusted",
+          "operator": "not_equals",
+          "compare": "trusted"
+        }
+      },
+      {
+        "id": "mshta_payload_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "mshta_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "http:"
+        }
+      },
+      {
+        "id": "mshta_payload_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "mshta_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "https:"
+        }
+      },
+      {
+        "id": "mshta_payload_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "mshta_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "javascript:"
+        }
+      },
+      {
+        "id": "mshta_payload_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "mshta_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "vbscript:"
+        }
+      },
+      {
+        "id": "mshta_payload_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "mshta_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\AppData\\"
+        }
+      },
+      {
+        "id": "mshta_payload_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "mshta_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\Temp\\"
+        }
+      },
+      {
+        "id": "mshta_payload_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "mshta_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "mshta_payload_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "mshta_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\ProgramData\\"
+        }
+      },
+      {
+        "id": "mshta_payload_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "mshta_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\Downloads\\"
+        }
+      },
+      {
+        "id": "mshta_payload_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "mshta_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\INetCache\\"
+        }
+      },
+      {
+        "id": "mshta_payload_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "mshta_payload_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mshta_payload_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "mshta_payload_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "mshta_payload_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "mshta_payload_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "mshta_payload_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mshta_payload_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "mshta_payload_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "mshta_payload_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "mshta_payload_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "mshta_payload_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mshta_payload_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "mshta_payload",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 4140
+        },
+        "inputs": {
+          "source1": {
+            "node": "mshta_payload_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mshta_payload_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "mshta_payload_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "wsh_payload_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "wsh_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\AppData\\"
+        }
+      },
+      {
+        "id": "wsh_payload_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "wsh_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\Temp\\"
+        }
+      },
+      {
+        "id": "wsh_payload_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "wsh_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "wsh_payload_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "wsh_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\ProgramData\\"
+        }
+      },
+      {
+        "id": "wsh_payload_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "wsh_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\Downloads\\"
+        }
+      },
+      {
+        "id": "wsh_payload_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "wsh_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\INetCache\\"
+        }
+      },
+      {
+        "id": "wsh_payload_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "wsh_payload_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "wsh_payload_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "wsh_payload_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "wsh_payload_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "wsh_payload_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "wsh_payload_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "wsh_payload_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "wsh_payload",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 4310
+        },
+        "inputs": {
+          "source1": {
+            "node": "wsh_payload_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "wsh_payload_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dll_payload_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "dll_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "dll_payload_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "dll_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\ProgramData\\"
+        }
+      },
+      {
+        "id": "dll_payload_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "dll_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\AppData\\Local\\Temp\\"
+        }
+      },
+      {
+        "id": "dll_payload_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "dll_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\AppData\\Roaming\\"
+        }
+      },
+      {
+        "id": "dll_payload_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "dll_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\Windows\\Temp\\"
+        }
+      },
+      {
+        "id": "dll_payload_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "dll_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\INetCache\\"
+        }
+      },
+      {
+        "id": "dll_payload_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "dll_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "/i:http"
+        }
+      },
+      {
+        "id": "dll_payload_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "dll_rows",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "javascript:"
+        }
+      },
+      {
+        "id": "dll_payload_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "dll_payload_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dll_payload_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "dll_payload_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "dll_payload_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dll_payload_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "dll_payload_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dll_payload_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "dll_payload_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "dll_payload_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dll_payload",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 4480
+        },
+        "inputs": {
+          "source1": {
+            "node": "dll_payload_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dll_payload_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dropped_any_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned_rows",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "dropped_any_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned_rows",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\ProgramData\\"
+        }
+      },
+      {
+        "id": "dropped_any_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned_rows",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\Windows\\Temp\\"
+        }
+      },
+      {
+        "id": "dropped_any_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned_rows",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "dropped_any_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned_rows",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\INetCache\\"
+        }
+      },
+      {
+        "id": "dropped_any_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "dropped_any_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dropped_any_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "dropped_any_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "dropped_any_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dropped_any_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "dropped_any_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dropped_any",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 4650
+        },
+        "inputs": {
+          "source1": {
+            "node": "dropped_any_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dropped_any_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dropped_running",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "dropped_any",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "\\chocolatey\\"
+        }
+      },
+      {
+        "id": "payload_found",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "mshta_payload",
+            "path": "items"
+          },
+          "source2": {
+            "node": "wsh_payload",
+            "path": "items"
+          },
+          "source3": {
+            "node": "dll_payload",
+            "path": "items"
+          },
+          "source4": {
+            "node": "dropped_running",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "payload_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "dropped_running",
+          "path": "items"
+        }
+      },
+      {
+        "id": "payload_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "payload_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Office child process review (Sysmon 1: a document running code) on this host, last 24 hours, from Wazuh:\n- Processes started by an Office application or the Equation Editor: {{1}}\n- Of them, a shell, script host or LOLBin (cmd, PowerShell, wscript, mshta, rundll32, regsvr32, certutil, msdt, msiexec...), or any child of the Equation Editor: {{2}}\n- Executables Office started from a user-writable folder (profile, ProgramData, Windows\\Temp; Teams, OneDrive, browsers, Zoom, Slack and Webex left out): {{3}}\n- Executables or scripts Office wrote to disk, or files it wrote into a Startup folder: {{4}}\n- Script hosts and LOLBins that connected to an address outside the private ranges (a next stage being fetched): {{5}}\n- Office starting a shell, script host or LOLBin on any of this customer's hosts, this one included (a campaign reaches several mailboxes; open that search block to see which hosts): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "office_children",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "office_shells",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "office_dropped_exec",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "office_payload_files",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "follow_on_network",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "fleet_office_shells",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 5670
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Office child process review, from the host itself:\n- Shells and script hosts started by Office, in the host's Sysmon log: {{1}}\n- LOLBins started by Office (mshta, rundll32 other than Photo Viewer and Open with, regsvr32, certutil, cmstp, bitsadmin, msdt, schtasks, wmic, msbuild, installutil, regasm, regsvcs, hh, curl, forfiles, msiexec): {{2}}\n- Executables Office started from a user-writable folder: {{3}}\n- Processes started by the Equation Editor (EQNEDT32, exploited by CVE-2017-11882): {{4}}\n- Executables, scripts, shortcuts or disk images created in Outlook's attachment cache or Office's download caches (NTFS change journal): {{5}}\n- Macro code that starts or fetches a program (Shell, WScript.Shell, WMI Win32_Process, URLDownloadToFile, a scheduled task) in documents in those caches: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "child_shells",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "child_lolbins",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "child_dropped",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "eqnedt_children",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "cache_created",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "macro_shell",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Payload and next steps for the Office child process review:\n- Payload processes running now (mshta on a URL, inline script or a dropped file, a script or DLL run from a temporary, public, user or cache folder, regsvr32 /i:http, an unsigned executable running from Users\\Public, ProgramData, Windows\\Temp or a cache): {{1}}\n- Of them, unsigned executables: {{2}}; flagged malicious by VirusTotal engines: {{3}}\n- Earlier cases involving this host: {{4}}\nIf the document ran code: find the message and its attachment (the user, the sender, the subject) and purge it from every mailbox that received it; block the sender and any URL or address the payload fetched; check the other hosts the customer-wide search names; check the user's Startup folder, Run keys and scheduled tasks for persistence; reset the user's password and revoke their sessions, since macro droppers commonly steal browser and mail credentials; and set Office to block macros in files from the internet for this user's group.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "payload_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "dropped_running",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "payload_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source1": {
+            "node": "office_shells",
+            "path": "events"
+          },
+          "source2": {
+            "node": "office_dropped_exec",
+            "path": "events"
+          },
+          "source3": {
+            "node": "office_payload_files",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 5840
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 6010
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "child_suspicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "cache_created",
+            "path": "items"
+          },
+          "source2": {
+            "node": "macro_shell",
+            "path": "items"
+          },
+          "source3": {
+            "node": "payload_found",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "office-macro-execution-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1204.002"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1566.001"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 8480,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {
+          "question": "An Office document appears to have run code on this host (macro or exploit; see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 9280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 9280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 9680,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 10080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 10480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 10880,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 9680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 10080,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "office-child-process-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 6180
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "office_children",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "office_shells",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "office_dropped_exec",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "office_payload_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "follow_on_network",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "fleet_office_shells",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_proc",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "cache_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "cache_macros",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "script_hosts",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "unsigned_running",
+        "branch": "true"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "office_rows_w1"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "office_rows_w2"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "office_rows_w3"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "office_rows_w4"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "office_rows_w5"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "office_rows_w6"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "office_rows_w7"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "office_rows_w8"
+      },
+      {
+        "source": "office_rows_w1",
+        "target": "office_rows_m1_1"
+      },
+      {
+        "source": "office_rows_w2",
+        "target": "office_rows_m1_1"
+      },
+      {
+        "source": "office_rows_w3",
+        "target": "office_rows_m1_1"
+      },
+      {
+        "source": "office_rows_w4",
+        "target": "office_rows_m1_1"
+      },
+      {
+        "source": "office_rows_w5",
+        "target": "office_rows_m1_2"
+      },
+      {
+        "source": "office_rows_w6",
+        "target": "office_rows_m1_2"
+      },
+      {
+        "source": "office_rows_w7",
+        "target": "office_rows_m1_2"
+      },
+      {
+        "source": "office_rows_w8",
+        "target": "office_rows_m1_2"
+      },
+      {
+        "source": "office_rows_m1_1",
+        "target": "office_rows"
+      },
+      {
+        "source": "office_rows_m1_2",
+        "target": "office_rows"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "eqnedt_children"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_shells_w1"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_shells_w2"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_shells_w3"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_shells_w4"
+      },
+      {
+        "source": "child_shells_w1",
+        "target": "child_shells"
+      },
+      {
+        "source": "child_shells_w2",
+        "target": "child_shells"
+      },
+      {
+        "source": "child_shells_w3",
+        "target": "child_shells"
+      },
+      {
+        "source": "child_shells_w4",
+        "target": "child_shells"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_lolbins_named_w1"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_lolbins_named_w2"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_lolbins_named_w3"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_lolbins_named_w4"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_lolbins_named_w5"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_lolbins_named_w6"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_lolbins_named_w7"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_lolbins_named_w8"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_lolbins_named_w9"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_lolbins_named_w10"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_lolbins_named_w11"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_lolbins_named_w12"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_lolbins_named_w13"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_lolbins_named_w14"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_lolbins_named_w15"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_lolbins_named_w16"
+      },
+      {
+        "source": "child_lolbins_named_w1",
+        "target": "child_lolbins_named_m1_1"
+      },
+      {
+        "source": "child_lolbins_named_w2",
+        "target": "child_lolbins_named_m1_1"
+      },
+      {
+        "source": "child_lolbins_named_w3",
+        "target": "child_lolbins_named_m1_1"
+      },
+      {
+        "source": "child_lolbins_named_w4",
+        "target": "child_lolbins_named_m1_1"
+      },
+      {
+        "source": "child_lolbins_named_w5",
+        "target": "child_lolbins_named_m1_2"
+      },
+      {
+        "source": "child_lolbins_named_w6",
+        "target": "child_lolbins_named_m1_2"
+      },
+      {
+        "source": "child_lolbins_named_w7",
+        "target": "child_lolbins_named_m1_2"
+      },
+      {
+        "source": "child_lolbins_named_w8",
+        "target": "child_lolbins_named_m1_2"
+      },
+      {
+        "source": "child_lolbins_named_w9",
+        "target": "child_lolbins_named_m1_3"
+      },
+      {
+        "source": "child_lolbins_named_w10",
+        "target": "child_lolbins_named_m1_3"
+      },
+      {
+        "source": "child_lolbins_named_w11",
+        "target": "child_lolbins_named_m1_3"
+      },
+      {
+        "source": "child_lolbins_named_w12",
+        "target": "child_lolbins_named_m1_3"
+      },
+      {
+        "source": "child_lolbins_named_w13",
+        "target": "child_lolbins_named_m1_4"
+      },
+      {
+        "source": "child_lolbins_named_w14",
+        "target": "child_lolbins_named_m1_4"
+      },
+      {
+        "source": "child_lolbins_named_w15",
+        "target": "child_lolbins_named_m1_4"
+      },
+      {
+        "source": "child_lolbins_named_w16",
+        "target": "child_lolbins_named_m1_4"
+      },
+      {
+        "source": "child_lolbins_named_m1_1",
+        "target": "child_lolbins_named"
+      },
+      {
+        "source": "child_lolbins_named_m1_2",
+        "target": "child_lolbins_named"
+      },
+      {
+        "source": "child_lolbins_named_m1_3",
+        "target": "child_lolbins_named"
+      },
+      {
+        "source": "child_lolbins_named_m1_4",
+        "target": "child_lolbins_named"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_rundll32_all"
+      },
+      {
+        "source": "child_rundll32_all",
+        "target": "child_rundll32_1"
+      },
+      {
+        "source": "child_rundll32_1",
+        "target": "child_rundll32_2"
+      },
+      {
+        "source": "child_rundll32_2",
+        "target": "child_rundll32"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_users_exec_all"
+      },
+      {
+        "source": "child_users_exec_all",
+        "target": "child_users_exec_1"
+      },
+      {
+        "source": "child_users_exec_1",
+        "target": "child_users_exec_2"
+      },
+      {
+        "source": "child_users_exec_2",
+        "target": "child_users_exec_3"
+      },
+      {
+        "source": "child_users_exec_3",
+        "target": "child_users_exec_4"
+      },
+      {
+        "source": "child_users_exec_4",
+        "target": "child_users_exec_5"
+      },
+      {
+        "source": "child_users_exec_5",
+        "target": "child_users_exec_6"
+      },
+      {
+        "source": "child_users_exec_6",
+        "target": "child_users_exec_7"
+      },
+      {
+        "source": "child_users_exec_7",
+        "target": "child_users_exec"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_programdata"
+      },
+      {
+        "source": "office_rows",
+        "target": "child_windows_temp"
+      },
+      {
+        "source": "cache_files",
+        "target": "cache_payloads_w1"
+      },
+      {
+        "source": "cache_files",
+        "target": "cache_payloads_w2"
+      },
+      {
+        "source": "cache_files",
+        "target": "cache_payloads_w3"
+      },
+      {
+        "source": "cache_payloads_w1",
+        "target": "cache_payloads"
+      },
+      {
+        "source": "cache_payloads_w2",
+        "target": "cache_payloads"
+      },
+      {
+        "source": "cache_payloads_w3",
+        "target": "cache_payloads"
+      },
+      {
+        "source": "cache_macros",
+        "target": "macro_shell_w1"
+      },
+      {
+        "source": "cache_macros",
+        "target": "macro_shell_w2"
+      },
+      {
+        "source": "cache_macros",
+        "target": "macro_shell_w3"
+      },
+      {
+        "source": "cache_macros",
+        "target": "macro_shell_w4"
+      },
+      {
+        "source": "macro_shell_w1",
+        "target": "macro_shell"
+      },
+      {
+        "source": "macro_shell_w2",
+        "target": "macro_shell"
+      },
+      {
+        "source": "macro_shell_w3",
+        "target": "macro_shell"
+      },
+      {
+        "source": "macro_shell_w4",
+        "target": "macro_shell"
+      },
+      {
+        "source": "cache_payloads",
+        "target": "cache_created"
+      },
+      {
+        "source": "script_hosts",
+        "target": "mshta_rows"
+      },
+      {
+        "source": "script_hosts",
+        "target": "wsh_rows"
+      },
+      {
+        "source": "script_hosts",
+        "target": "dll_rows"
+      },
+      {
+        "source": "unsigned_running",
+        "target": "unsigned_rows"
+      },
+      {
+        "source": "mshta_rows",
+        "target": "mshta_payload_w1"
+      },
+      {
+        "source": "mshta_rows",
+        "target": "mshta_payload_w2"
+      },
+      {
+        "source": "mshta_rows",
+        "target": "mshta_payload_w3"
+      },
+      {
+        "source": "mshta_rows",
+        "target": "mshta_payload_w4"
+      },
+      {
+        "source": "mshta_rows",
+        "target": "mshta_payload_w5"
+      },
+      {
+        "source": "mshta_rows",
+        "target": "mshta_payload_w6"
+      },
+      {
+        "source": "mshta_rows",
+        "target": "mshta_payload_w7"
+      },
+      {
+        "source": "mshta_rows",
+        "target": "mshta_payload_w8"
+      },
+      {
+        "source": "mshta_rows",
+        "target": "mshta_payload_w9"
+      },
+      {
+        "source": "mshta_rows",
+        "target": "mshta_payload_w10"
+      },
+      {
+        "source": "mshta_payload_w1",
+        "target": "mshta_payload_m1_1"
+      },
+      {
+        "source": "mshta_payload_w2",
+        "target": "mshta_payload_m1_1"
+      },
+      {
+        "source": "mshta_payload_w3",
+        "target": "mshta_payload_m1_1"
+      },
+      {
+        "source": "mshta_payload_w4",
+        "target": "mshta_payload_m1_1"
+      },
+      {
+        "source": "mshta_payload_w5",
+        "target": "mshta_payload_m1_2"
+      },
+      {
+        "source": "mshta_payload_w6",
+        "target": "mshta_payload_m1_2"
+      },
+      {
+        "source": "mshta_payload_w7",
+        "target": "mshta_payload_m1_2"
+      },
+      {
+        "source": "mshta_payload_w8",
+        "target": "mshta_payload_m1_2"
+      },
+      {
+        "source": "mshta_payload_w9",
+        "target": "mshta_payload_m1_3"
+      },
+      {
+        "source": "mshta_payload_w10",
+        "target": "mshta_payload_m1_3"
+      },
+      {
+        "source": "mshta_payload_m1_1",
+        "target": "mshta_payload"
+      },
+      {
+        "source": "mshta_payload_m1_2",
+        "target": "mshta_payload"
+      },
+      {
+        "source": "mshta_payload_m1_3",
+        "target": "mshta_payload"
+      },
+      {
+        "source": "wsh_rows",
+        "target": "wsh_payload_w1"
+      },
+      {
+        "source": "wsh_rows",
+        "target": "wsh_payload_w2"
+      },
+      {
+        "source": "wsh_rows",
+        "target": "wsh_payload_w3"
+      },
+      {
+        "source": "wsh_rows",
+        "target": "wsh_payload_w4"
+      },
+      {
+        "source": "wsh_rows",
+        "target": "wsh_payload_w5"
+      },
+      {
+        "source": "wsh_rows",
+        "target": "wsh_payload_w6"
+      },
+      {
+        "source": "wsh_payload_w1",
+        "target": "wsh_payload_m1_1"
+      },
+      {
+        "source": "wsh_payload_w2",
+        "target": "wsh_payload_m1_1"
+      },
+      {
+        "source": "wsh_payload_w3",
+        "target": "wsh_payload_m1_1"
+      },
+      {
+        "source": "wsh_payload_w4",
+        "target": "wsh_payload_m1_1"
+      },
+      {
+        "source": "wsh_payload_w5",
+        "target": "wsh_payload_m1_2"
+      },
+      {
+        "source": "wsh_payload_w6",
+        "target": "wsh_payload_m1_2"
+      },
+      {
+        "source": "wsh_payload_m1_1",
+        "target": "wsh_payload"
+      },
+      {
+        "source": "wsh_payload_m1_2",
+        "target": "wsh_payload"
+      },
+      {
+        "source": "dll_rows",
+        "target": "dll_payload_w1"
+      },
+      {
+        "source": "dll_rows",
+        "target": "dll_payload_w2"
+      },
+      {
+        "source": "dll_rows",
+        "target": "dll_payload_w3"
+      },
+      {
+        "source": "dll_rows",
+        "target": "dll_payload_w4"
+      },
+      {
+        "source": "dll_rows",
+        "target": "dll_payload_w5"
+      },
+      {
+        "source": "dll_rows",
+        "target": "dll_payload_w6"
+      },
+      {
+        "source": "dll_rows",
+        "target": "dll_payload_w7"
+      },
+      {
+        "source": "dll_rows",
+        "target": "dll_payload_w8"
+      },
+      {
+        "source": "dll_payload_w1",
+        "target": "dll_payload_m1_1"
+      },
+      {
+        "source": "dll_payload_w2",
+        "target": "dll_payload_m1_1"
+      },
+      {
+        "source": "dll_payload_w3",
+        "target": "dll_payload_m1_1"
+      },
+      {
+        "source": "dll_payload_w4",
+        "target": "dll_payload_m1_1"
+      },
+      {
+        "source": "dll_payload_w5",
+        "target": "dll_payload_m1_2"
+      },
+      {
+        "source": "dll_payload_w6",
+        "target": "dll_payload_m1_2"
+      },
+      {
+        "source": "dll_payload_w7",
+        "target": "dll_payload_m1_2"
+      },
+      {
+        "source": "dll_payload_w8",
+        "target": "dll_payload_m1_2"
+      },
+      {
+        "source": "dll_payload_m1_1",
+        "target": "dll_payload"
+      },
+      {
+        "source": "dll_payload_m1_2",
+        "target": "dll_payload"
+      },
+      {
+        "source": "unsigned_rows",
+        "target": "dropped_any_w1"
+      },
+      {
+        "source": "unsigned_rows",
+        "target": "dropped_any_w2"
+      },
+      {
+        "source": "unsigned_rows",
+        "target": "dropped_any_w3"
+      },
+      {
+        "source": "unsigned_rows",
+        "target": "dropped_any_w4"
+      },
+      {
+        "source": "unsigned_rows",
+        "target": "dropped_any_w5"
+      },
+      {
+        "source": "dropped_any_w1",
+        "target": "dropped_any_m1_1"
+      },
+      {
+        "source": "dropped_any_w2",
+        "target": "dropped_any_m1_1"
+      },
+      {
+        "source": "dropped_any_w3",
+        "target": "dropped_any_m1_1"
+      },
+      {
+        "source": "dropped_any_w4",
+        "target": "dropped_any_m1_1"
+      },
+      {
+        "source": "dropped_any_w5",
+        "target": "dropped_any_m1_2"
+      },
+      {
+        "source": "dropped_any_m1_1",
+        "target": "dropped_any"
+      },
+      {
+        "source": "dropped_any_m1_2",
+        "target": "dropped_any"
+      },
+      {
+        "source": "dropped_any",
+        "target": "dropped_running"
+      },
+      {
+        "source": "mshta_payload",
+        "target": "payload_found"
+      },
+      {
+        "source": "wsh_payload",
+        "target": "payload_found"
+      },
+      {
+        "source": "dll_payload",
+        "target": "payload_found"
+      },
+      {
+        "source": "dropped_running",
+        "target": "payload_found"
+      },
+      {
+        "source": "dropped_running",
+        "target": "payload_vt"
+      },
+      {
+        "source": "payload_vt",
+        "target": "payload_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "office_children",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "office_shells",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "office_dropped_exec",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "office_payload_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "follow_on_network",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "fleet_office_shells",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "cache_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "cache_macros",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "script_hosts",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unsigned_running",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

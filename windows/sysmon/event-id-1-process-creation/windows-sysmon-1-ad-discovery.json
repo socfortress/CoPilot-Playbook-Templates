@@ -1,0 +1,2449 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-1-ad-discovery",
+  "name": "Sysmon 1: Active Directory and host discovery",
+  "description": "Use it on a Sysmon process creation alert (event 1) for domain reconnaissance: nltest /domain_trusts, net group Domain Admins, AdFind, SharpHound/BloodHound, dsquery, or a burst of whoami and systeminfo. It searches the host's last 24 hours in Wazuh for directory-mapping tools, trust and privileged-group enumeration and discovery launched by an implant, a document, WMI or a remote shell; reads the host's own Sysmon log for the same; lists recon tools running now, executed (Prefetch) or recorded (Amcache, looked up in VirusTotal), PowerView in its PowerShell script blocks, and their output files (BloodHound zip, AdFind results); and counts the whole discovery burst, domain queries, LDAP clients and earlier cases. Built-in commands an administrator also runs (whoami, systeminfo, nltest /dsgetdc, net user /domain) are counted, never decisive. It posts the findings, then: any decisive evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "discovery_burst",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND (data_win_eventdata_originalFileName:(nltestrk.exe OR whoami.exe OR sysinfo.exe OR dsquery.exe OR AdFind.exe OR quser.exe) OR (data_win_eventdata_originalFileName:(net.exe OR net1.exe) AND NOT data_win_eventdata_parentImage:(*\\\\net.exe OR *\\\\NET.EXE) AND data_win_eventdata_commandLine:(*group* OR *Group* OR *GROUP* OR *user* OR *User* OR *USER* OR *view* OR *View* OR *VIEW* OR *accounts* OR *Accounts* OR *ACCOUNTS*) AND NOT data_win_eventdata_commandLine:(*\\/add* OR *\\/ADD* OR *\\/delete* OR *\\/DELETE* OR *\\/del* OR *\\/DEL*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ad_recon",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:1 AND (data_win_eventdata_originalFileName:AdFind.exe OR data_win_eventdata_commandLine:(*domain_trusts* OR *DOMAIN_TRUSTS* OR *Domain_Trusts* OR *all_trusts* OR *ALL_TRUSTS* OR *trusted_domains* OR *dclist* OR *DCLIST* OR *DcList* OR *SharpHound* OR *sharphound* OR *SHARPHOUND* OR *BloodHound* OR *bloodhound* OR *CollectionMethod* OR *collectionmethod* OR *adfind* OR *AdFind* OR *ADFIND* OR *trustdmp* OR *dcmodes* OR *objectcategory* OR *objectCategory* OR *ObjectCategory* OR *trustedDomain* OR *trusteddomain* OR *Get-DomainTrust* OR *Get-NetDomainTrust* OR *Get-ForestTrust* OR *Get-DomainGroupMember* OR *Invoke-BloodHound*) OR (data_win_eventdata_originalFileName:(net.exe OR net1.exe) AND NOT data_win_eventdata_parentImage:(*\\\\net.exe OR *\\\\NET.EXE) AND (data_win_eventdata_commandLine:(*domain?admins* OR *Domain?Admins* OR *Domain?admins* OR *DOMAIN?ADMINS* OR *enterprise?admins* OR *Enterprise?Admins* OR *ENTERPRISE?ADMINS* OR *schema?admins* OR *Schema?Admins* OR *domain?controllers* OR *Domain?Controllers* OR *DOMAIN?CONTROLLERS* OR *Exchange?Trusted?Subsystem* OR *Exchange?Windows?Permissions*) OR (data_win_eventdata_commandLine:(*view* OR *View* OR *VIEW*) AND data_win_eventdata_commandLine:(*\\/domain* OR *\\/DOMAIN* OR *\\/Domain*)))) OR (data_win_eventdata_originalFileName:dsquery.exe AND data_win_eventdata_commandLine:(*-limit?0* OR *-LIMIT?0*)))) OR (data_win_system_eventID:4104 AND data_win_eventdata_scriptBlockText:(*Get-DomainTrust* OR *get-domaintrust* OR *Get-NetDomainTrust* OR *Get-ForestTrust* OR *Get-DomainGroupMember* OR *Get-DomainController* OR *Find-LocalAdminAccess* OR *Invoke-ShareFinder* OR *Invoke-UserHunter* OR *Invoke-BloodHound*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "odd_parent",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND (data_win_eventdata_originalFileName:(nltestrk.exe OR whoami.exe OR sysinfo.exe OR dsquery.exe OR AdFind.exe) OR (data_win_eventdata_originalFileName:(net.exe OR net1.exe) AND NOT data_win_eventdata_parentImage:(*\\\\net.exe OR *\\\\NET.EXE) AND (data_win_eventdata_commandLine:(*\\/domain* OR *\\/DOMAIN* OR *\\/Domain*) OR data_win_eventdata_commandLine:(*view* OR *View* OR *VIEW*)))) AND (data_win_eventdata_parentImage:(*\\\\Users\\\\Public\\\\* OR *\\\\users\\\\public\\\\* OR *\\\\AppData\\\\* OR *\\\\appdata\\\\* OR *\\\\Temp\\\\* OR *\\\\temp\\\\* OR *\\\\TEMP\\\\* OR *\\\\Downloads\\\\* OR *\\\\PerfLogs\\\\* OR *\\\\WINWORD.EXE OR *\\\\winword.exe OR *\\\\EXCEL.EXE OR *\\\\excel.exe OR *\\\\POWERPNT.EXE OR *\\\\OUTLOOK.EXE OR *\\\\wscript.exe OR *\\\\WScript.exe OR *\\\\cscript.exe OR *\\\\CScript.exe OR *\\\\mshta.exe OR *\\\\MSHTA.EXE OR *\\\\rundll32.exe OR *\\\\RUNDLL32.EXE OR *\\\\regsvr32.exe OR *\\\\REGSVR32.EXE OR *\\\\WmiPrvSE.exe OR *\\\\wmiprvse.exe) OR data_win_eventdata_parentCommandLine:(*ADMIN$\\\\__* OR *__output*)) AND NOT data_win_eventdata_parentCommandLine:(*NETLOGON* OR *netlogon* OR *Netlogon* OR *SYSVOL* OR *sysvol* OR *SysVol* OR *ossec-agent*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "domain_queries",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND ((data_win_eventdata_originalFileName:(net.exe OR net1.exe) AND NOT data_win_eventdata_parentImage:(*\\\\net.exe OR *\\\\NET.EXE) AND data_win_eventdata_commandLine:(*\\/domain* OR *\\/DOMAIN* OR *\\/Domain*) AND NOT data_win_eventdata_commandLine:(*domain?admins* OR *Domain?Admins* OR *Domain?admins* OR *DOMAIN?ADMINS* OR *enterprise?admins* OR *Enterprise?Admins* OR *ENTERPRISE?ADMINS* OR *schema?admins* OR *Schema?Admins* OR *domain?controllers* OR *Domain?Controllers* OR *DOMAIN?CONTROLLERS* OR *Exchange?Trusted?Subsystem* OR *Exchange?Windows?Permissions*) AND NOT data_win_eventdata_commandLine:(*view* OR *View* OR *VIEW*)) OR (data_win_eventdata_originalFileName:nltestrk.exe AND data_win_eventdata_commandLine:(*dsgetdc* OR *DSGETDC* OR *DsGetDC*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ldap_clients",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:3 AND data_win_eventdata_destinationPort:(389 OR 636 OR 3268 OR 3269) AND NOT data_win_eventdata_image:(System OR *\\\\lsass.exe OR *\\\\svchost.exe OR *\\\\Microsoft.ActiveDirectory.WebServices.exe OR *\\\\dsac.exe OR *\\\\mmc.exe OR *\\\\dns.exe OR *\\\\dfsrs.exe OR *\\\\ntfrs.exe OR *\\\\ismserv.exe OR *\\\\wazuh-agent.exe OR *\\\\MsMpEng.exe OR *\\\\MsSense.exe)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sysmon_proc",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^1$\"}]}"
+        }
+      },
+      {
+        "id": "log_tools_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "_trusts"
+        }
+      },
+      {
+        "id": "log_tools_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "dclist"
+        }
+      },
+      {
+        "id": "log_tools_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "hound"
+        }
+      },
+      {
+        "id": "log_tools_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "objectcategory"
+        }
+      },
+      {
+        "id": "log_tools_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "trusteddomain"
+        }
+      },
+      {
+        "id": "log_tools_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "collectionmethod"
+        }
+      },
+      {
+        "id": "log_tools_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "trustdmp"
+        }
+      },
+      {
+        "id": "log_tools_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "get-domaintrust"
+        }
+      },
+      {
+        "id": "log_tools_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_tools_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_tools_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_tools_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_tools_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_tools_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_tools_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_tools_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_tools_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_tools_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_tools",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_tools_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_tools_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_adfind",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.OriginalFileName",
+          "operator": "contains",
+          "compare": "adfind"
+        }
+      },
+      {
+        "id": "log_admins_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "domain admins"
+        }
+      },
+      {
+        "id": "log_admins_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "enterprise admins"
+        }
+      },
+      {
+        "id": "log_admins_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "schema admins"
+        }
+      },
+      {
+        "id": "log_admins_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "domain controllers"
+        }
+      },
+      {
+        "id": "log_admins",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_admins_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_admins_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_admins_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_admins_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_admins_net",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "log_admins",
+            "path": "items"
+          },
+          "field": "EventData.OriginalFileName",
+          "operator": "contains",
+          "compare": "net"
+        }
+      },
+      {
+        "id": "log_priv",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "log_admins_net",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "not_contains",
+          "compare": "\\net.exe"
+        }
+      },
+      {
+        "id": "log_recon",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_tools",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_adfind",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_priv",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-PowerShell%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^4104$\"}]}"
+        }
+      },
+      {
+        "id": "ps_recon_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_log",
+            "path": "results"
+          },
+          "field": "EventData.ScriptBlockText",
+          "operator": "contains",
+          "compare": "get-domaintrust"
+        }
+      },
+      {
+        "id": "ps_recon_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_log",
+            "path": "results"
+          },
+          "field": "EventData.ScriptBlockText",
+          "operator": "contains",
+          "compare": "get-netdomaintrust"
+        }
+      },
+      {
+        "id": "ps_recon_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_log",
+            "path": "results"
+          },
+          "field": "EventData.ScriptBlockText",
+          "operator": "contains",
+          "compare": "get-foresttrust"
+        }
+      },
+      {
+        "id": "ps_recon_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_log",
+            "path": "results"
+          },
+          "field": "EventData.ScriptBlockText",
+          "operator": "contains",
+          "compare": "get-domaingroupmember"
+        }
+      },
+      {
+        "id": "ps_recon_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_log",
+            "path": "results"
+          },
+          "field": "EventData.ScriptBlockText",
+          "operator": "contains",
+          "compare": "get-domaincontroller"
+        }
+      },
+      {
+        "id": "ps_recon_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_log",
+            "path": "results"
+          },
+          "field": "EventData.ScriptBlockText",
+          "operator": "contains",
+          "compare": "find-localadminaccess"
+        }
+      },
+      {
+        "id": "ps_recon_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_log",
+            "path": "results"
+          },
+          "field": "EventData.ScriptBlockText",
+          "operator": "contains",
+          "compare": "invoke-sharefinder"
+        }
+      },
+      {
+        "id": "ps_recon_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_log",
+            "path": "results"
+          },
+          "field": "EventData.ScriptBlockText",
+          "operator": "contains",
+          "compare": "invoke-bloodhound"
+        }
+      },
+      {
+        "id": "ps_recon_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_recon_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_recon_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ps_recon_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ps_recon_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_recon_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_recon_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_recon_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ps_recon_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ps_recon_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_recon",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_recon_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_recon_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_running",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "tools_found_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "_trusts"
+        }
+      },
+      {
+        "id": "tools_found_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "dclist"
+        }
+      },
+      {
+        "id": "tools_found_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "hound"
+        }
+      },
+      {
+        "id": "tools_found_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "objectcategory"
+        }
+      },
+      {
+        "id": "tools_found_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "trusteddomain"
+        }
+      },
+      {
+        "id": "tools_found_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "collectionmethod"
+        }
+      },
+      {
+        "id": "tools_found_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "trustdmp"
+        }
+      },
+      {
+        "id": "tools_found_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "get-domaintrust"
+        }
+      },
+      {
+        "id": "tools_found_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_found_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_found_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_found_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_found_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_found_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_found_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_found_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_found_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_found_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_found",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_found_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_found_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "tools_found",
+          "path": "items"
+        }
+      },
+      {
+        "id": "tools_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prefetch",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Prefetch",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "prefetch_found_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "adfind"
+        }
+      },
+      {
+        "id": "prefetch_found_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "sharphound"
+        }
+      },
+      {
+        "id": "prefetch_found_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "bloodhound"
+        }
+      },
+      {
+        "id": "prefetch_found_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "azurehound"
+        }
+      },
+      {
+        "id": "prefetch_found",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "prefetch_found_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "prefetch_found_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "prefetch_found_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "prefetch_found_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "amcache",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Detection.Amcache",
+          "parameters": "{\"env\": [{\"key\": \"NameRegex\", \"value\": \"(?i)^(adfind|sharphound|bloodhound|azurehound)\"}]}"
+        }
+      },
+      {
+        "id": "amcache_found",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "amcache",
+            "path": "results"
+          },
+          "field": "SHA1",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "amcache_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "ioc": {
+            "item": "SHA1"
+          }
+        },
+        "foreach": {
+          "node": "amcache_found",
+          "path": "items"
+        }
+      },
+      {
+        "id": "amcache_malicious",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "amcache_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "recon_files",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Usn",
+          "parameters": "{\"env\": [{\"key\": \"FileNameRegex\", \"value\": \"(?i)(_bloodhound\\\\.zip$|^\\\\d{14}_(computers|users|groups|domains|gpos|ous|containers|sessions)\\\\.json$|^(ad_users|ad_computers|ad_ous|ad_group|ad_groups|ad_subnets|trustdmp)\\\\.txt$)\"}]}"
+        }
+      },
+      {
+        "id": "recon_output",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "recon_files",
+            "path": "results"
+          },
+          "field": "Filename",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Active Directory discovery review (Sysmon 1, process creation) on this host, last 24 hours:\n- Discovery commands in Wazuh (whoami, systeminfo, nltest, dsquery, AdFind, quser, net user/group/view/accounts): {{1}}\n- Decisive: directory-mapping tools and domain trust or privileged-group enumeration (AdFind, SharpHound/BloodHound, nltest /domain_trusts or /dclist, net group on Domain Admins or Domain Controllers, net view /domain, and PowerView functions in PowerShell script blocks): {{2}}\n- Discovery launched by an implant, a document, a script host, WMI or a remote shell rather than a person at a console: {{3}}\n- The same decisive commands (nltest trusts or /dclist, SharpHound/BloodHound, AdFind, LDAP object filters, net group on Domain/Enterprise/Schema Admins or Domain Controllers) in the host's own Sysmon log: {{4}}\n- Recon tools running now: {{5}}\n- Change-journal entries for recon output written to disk (BloodHound zip or JSON, AdFind result files; a file usually leaves several): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "discovery_burst",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "ad_recon",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "odd_parent",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "log_recon",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "tools_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "recon_output",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "tools_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Recon tools on this host, and what threat intel says of them:\n- AdFind, SharpHound, BloodHound or AzureHound executed (Prefetch; Windows Server keeps none by default): {{1}}\n- The same tools recorded in Amcache (installed or run on this host, at any date): {{2}}\n- Of those Amcache entries, binaries VirusTotal engines flag as malicious (by SHA-1): {{3}}\n- Of the recon tools running now, binaries VirusTotal engines flag as malicious (by SHA-256): {{4}}\n- PowerView or SharpHound's PowerShell collector in the host's own PowerShell script blocks (4104): {{5}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "prefetch_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "amcache_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "amcache_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "tools_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "ps_recon",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "tools",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "tools_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Context and next steps for the Active Directory discovery review:\n- Domain account and DC-locator queries (net user/group/accounts /domain, nltest /dsgetdc), which administrators run too: {{1}}\n- LDAP connections to a directory (389, 636, 3268, 3269) from a process that is neither Windows' own nor a directory console: {{2}}\n- Earlier cases involving this host: {{3}}\nIf the discovery is confirmed, the account that ran it (the user in the events) is in the attacker's hands: disable it, reset its password and review every host it logged on to in the last days. Treat the directory as mapped: watch for Kerberoasting (Security 4769 with RC4 tickets), DCSync and lateral movement towards the Domain Admins and servers that were enumerated. Hunt the same tools and output file names on every other host, recover the BloodHound zip or AdFind output from this one to see what was taken, then remove the tools.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "domain_queries",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "ldap_clients",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 6180
+        },
+        "inputs": {
+          "source1": {
+            "node": "ad_recon",
+            "path": "events"
+          },
+          "source2": {
+            "node": "odd_parent",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_recon",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_recon",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_found",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "prefetch_found",
+            "path": "items"
+          },
+          "source2": {
+            "node": "amcache_found",
+            "path": "items"
+          },
+          "source3": {
+            "node": "recon_output",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "ad-discovery-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1087.002"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1482"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1069.002"
+        }
+      },
+      {
+        "id": "v_technique_4",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "attack.t1018"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 4880,
+          "y": 910
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Active Directory reconnaissance evidence was found on this host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 1080
+        },
+        "inputs": {
+          "tag": "ad-discovery-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 6350
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "discovery_burst",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ad_recon",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "odd_parent",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "domain_queries",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ldap_clients",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_proc",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ps_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tools_running",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prefetch",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "amcache",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "recon_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_tools_w1"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_tools_w2"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_tools_w3"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_tools_w4"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_tools_w5"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_tools_w6"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_tools_w7"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_tools_w8"
+      },
+      {
+        "source": "log_tools_w1",
+        "target": "log_tools_m1_1"
+      },
+      {
+        "source": "log_tools_w2",
+        "target": "log_tools_m1_1"
+      },
+      {
+        "source": "log_tools_w3",
+        "target": "log_tools_m1_1"
+      },
+      {
+        "source": "log_tools_w4",
+        "target": "log_tools_m1_1"
+      },
+      {
+        "source": "log_tools_w5",
+        "target": "log_tools_m1_2"
+      },
+      {
+        "source": "log_tools_w6",
+        "target": "log_tools_m1_2"
+      },
+      {
+        "source": "log_tools_w7",
+        "target": "log_tools_m1_2"
+      },
+      {
+        "source": "log_tools_w8",
+        "target": "log_tools_m1_2"
+      },
+      {
+        "source": "log_tools_m1_1",
+        "target": "log_tools"
+      },
+      {
+        "source": "log_tools_m1_2",
+        "target": "log_tools"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_admins_w1"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_admins_w2"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_admins_w3"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_admins_w4"
+      },
+      {
+        "source": "log_admins_w1",
+        "target": "log_admins"
+      },
+      {
+        "source": "log_admins_w2",
+        "target": "log_admins"
+      },
+      {
+        "source": "log_admins_w3",
+        "target": "log_admins"
+      },
+      {
+        "source": "log_admins_w4",
+        "target": "log_admins"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_found_w1"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_found_w2"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_found_w3"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_found_w4"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_found_w5"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_found_w6"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_found_w7"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_found_w8"
+      },
+      {
+        "source": "tools_found_w1",
+        "target": "tools_found_m1_1"
+      },
+      {
+        "source": "tools_found_w2",
+        "target": "tools_found_m1_1"
+      },
+      {
+        "source": "tools_found_w3",
+        "target": "tools_found_m1_1"
+      },
+      {
+        "source": "tools_found_w4",
+        "target": "tools_found_m1_1"
+      },
+      {
+        "source": "tools_found_w5",
+        "target": "tools_found_m1_2"
+      },
+      {
+        "source": "tools_found_w6",
+        "target": "tools_found_m1_2"
+      },
+      {
+        "source": "tools_found_w7",
+        "target": "tools_found_m1_2"
+      },
+      {
+        "source": "tools_found_w8",
+        "target": "tools_found_m1_2"
+      },
+      {
+        "source": "tools_found_m1_1",
+        "target": "tools_found"
+      },
+      {
+        "source": "tools_found_m1_2",
+        "target": "tools_found"
+      },
+      {
+        "source": "prefetch",
+        "target": "prefetch_found_w1"
+      },
+      {
+        "source": "prefetch",
+        "target": "prefetch_found_w2"
+      },
+      {
+        "source": "prefetch",
+        "target": "prefetch_found_w3"
+      },
+      {
+        "source": "prefetch",
+        "target": "prefetch_found_w4"
+      },
+      {
+        "source": "prefetch_found_w1",
+        "target": "prefetch_found"
+      },
+      {
+        "source": "prefetch_found_w2",
+        "target": "prefetch_found"
+      },
+      {
+        "source": "prefetch_found_w3",
+        "target": "prefetch_found"
+      },
+      {
+        "source": "prefetch_found_w4",
+        "target": "prefetch_found"
+      },
+      {
+        "source": "ps_log",
+        "target": "ps_recon_w1"
+      },
+      {
+        "source": "ps_log",
+        "target": "ps_recon_w2"
+      },
+      {
+        "source": "ps_log",
+        "target": "ps_recon_w3"
+      },
+      {
+        "source": "ps_log",
+        "target": "ps_recon_w4"
+      },
+      {
+        "source": "ps_log",
+        "target": "ps_recon_w5"
+      },
+      {
+        "source": "ps_log",
+        "target": "ps_recon_w6"
+      },
+      {
+        "source": "ps_log",
+        "target": "ps_recon_w7"
+      },
+      {
+        "source": "ps_log",
+        "target": "ps_recon_w8"
+      },
+      {
+        "source": "ps_recon_w1",
+        "target": "ps_recon_m1_1"
+      },
+      {
+        "source": "ps_recon_w2",
+        "target": "ps_recon_m1_1"
+      },
+      {
+        "source": "ps_recon_w3",
+        "target": "ps_recon_m1_1"
+      },
+      {
+        "source": "ps_recon_w4",
+        "target": "ps_recon_m1_1"
+      },
+      {
+        "source": "ps_recon_w5",
+        "target": "ps_recon_m1_2"
+      },
+      {
+        "source": "ps_recon_w6",
+        "target": "ps_recon_m1_2"
+      },
+      {
+        "source": "ps_recon_w7",
+        "target": "ps_recon_m1_2"
+      },
+      {
+        "source": "ps_recon_w8",
+        "target": "ps_recon_m1_2"
+      },
+      {
+        "source": "ps_recon_m1_1",
+        "target": "ps_recon"
+      },
+      {
+        "source": "ps_recon_m1_2",
+        "target": "ps_recon"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "log_adfind"
+      },
+      {
+        "source": "log_admins",
+        "target": "log_admins_net"
+      },
+      {
+        "source": "log_admins_net",
+        "target": "log_priv"
+      },
+      {
+        "source": "log_tools",
+        "target": "log_recon"
+      },
+      {
+        "source": "log_adfind",
+        "target": "log_recon"
+      },
+      {
+        "source": "log_priv",
+        "target": "log_recon"
+      },
+      {
+        "source": "tools_found",
+        "target": "tools_vt"
+      },
+      {
+        "source": "tools_vt",
+        "target": "tools_malicious"
+      },
+      {
+        "source": "amcache",
+        "target": "amcache_found"
+      },
+      {
+        "source": "amcache_found",
+        "target": "amcache_vt"
+      },
+      {
+        "source": "amcache_vt",
+        "target": "amcache_malicious"
+      },
+      {
+        "source": "recon_files",
+        "target": "recon_output"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "tools_text",
+        "branch": "true"
+      },
+      {
+        "source": "tools_text",
+        "target": "tools"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_4"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "discovery_burst",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ad_recon",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "odd_parent",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "domain_queries",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ldap_clients",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ps_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tools_running",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "prefetch",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "amcache",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "recon_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

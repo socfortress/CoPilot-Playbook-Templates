@@ -1,0 +1,3089 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-3-c2-beaconing",
+  "name": "Sysmon 3: command and control beaconing",
+  "description": "Use it on a Sysmon network connection alert (event 3) from a process that isn't a web browser. It searches the host's last 24 hours in Wazuh for public connections from binaries in staging folders or from Windows binaries that never need the internet, connections to C2 frameworks' default ports, PowerShell on unusual ports, and DNS lookups by staged binaries or of tunnelling services; looks the addresses and domains up in VirusTotal and SOCFortress Threat Intel; reads the host's own Sysmon log, its live connections, binaries running from staging folders (each in VirusTotal) and its DNS cache. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "public_conns",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:3 AND data_win_eventdata_initiated:true AND data_win_eventdata_destinationIsIpv6:false AND NOT data_win_eventdata_destinationIp:(0.* OR 10.* OR 127.* OR 169.254.* OR 192.168.* OR 172.16.* OR 172.17.* OR 172.18.* OR 172.19.* OR 172.2?.* OR 172.30.* OR 172.31.* OR 224.* OR 225.* OR 226.* OR 227.* OR 228.* OR 229.* OR 23?.* OR 24?.* OR 25?.*) AND NOT data_win_eventdata_image:(*\\\\\\\\chrome.exe OR *\\\\\\\\CHROME.EXE OR *\\\\\\\\msedge.exe OR *\\\\\\\\MSEDGE.EXE OR *\\\\\\\\firefox.exe OR *\\\\\\\\FIREFOX.EXE OR *\\\\\\\\iexplore.exe OR *\\\\\\\\IEXPLORE.EXE OR *\\\\\\\\brave.exe OR *\\\\\\\\BRAVE.EXE OR *\\\\\\\\opera.exe OR *\\\\\\\\OPERA.EXE OR *\\\\\\\\msedgewebview2.exe OR *\\\\\\\\MSEDGEWEBVIEW2.EXE) AND NOT data_win_eventdata_image:System",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "unusual_process_c2",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:3 AND data_win_eventdata_initiated:true AND data_win_eventdata_destinationIsIpv6:false AND NOT data_win_eventdata_destinationIp:(0.* OR 10.* OR 127.* OR 169.254.* OR 192.168.* OR 172.16.* OR 172.17.* OR 172.18.* OR 172.19.* OR 172.2?.* OR 172.30.* OR 172.31.* OR 224.* OR 225.* OR 226.* OR 227.* OR 228.* OR 229.* OR 23?.* OR 24?.* OR 25?.*) AND (data_win_eventdata_image:(*\\\\\\\\Users\\\\\\\\Public\\\\\\\\* OR *\\\\\\\\users\\\\\\\\public\\\\\\\\* OR *\\\\\\\\USERS\\\\\\\\PUBLIC\\\\\\\\* OR *\\\\\\\\PerfLogs\\\\\\\\* OR *\\\\\\\\perflogs\\\\\\\\* OR *\\\\\\\\PERFLOGS\\\\\\\\* OR *\\\\\\\\$Recycle.Bin\\\\\\\\* OR *\\\\\\\\$recycle.bin\\\\\\\\* OR *\\\\\\\\$RECYCLE.BIN\\\\\\\\* OR *\\\\\\\\Windows\\\\\\\\Tasks\\\\\\\\* OR *\\\\\\\\windows\\\\\\\\tasks\\\\\\\\* OR *\\\\\\\\WINDOWS\\\\\\\\TASKS\\\\\\\\* OR /.*\\\\\\\\(ProgramData|programdata|PROGRAMDATA|AppData\\\\\\\\Roaming|appdata\\\\\\\\roaming|APPDATA\\\\\\\\ROAMING|AppData\\\\\\\\Local\\\\\\\\Temp|appdata\\\\\\\\local\\\\\\\\temp|APPDATA\\\\\\\\LOCAL\\\\\\\\TEMP|Windows\\\\\\\\Temp|windows\\\\\\\\temp|WINDOWS\\\\\\\\TEMP|WINDOWS\\\\\\\\Temp|Users\\\\\\\\[^\\\\\\\\]+|users\\\\\\\\[^\\\\\\\\]+|USERS\\\\\\\\[^\\\\\\\\]+)(\\\\\\\\[0-9]+)?\\\\\\\\[^\\\\\\\\]+/) OR (data_win_eventdata_image:(*\\\\\\\\rundll32.exe OR *\\\\\\\\RUNDLL32.EXE OR *\\\\\\\\regsvr32.exe OR *\\\\\\\\REGSVR32.EXE OR *\\\\\\\\mshta.exe OR *\\\\\\\\MSHTA.EXE OR *\\\\\\\\wscript.exe OR *\\\\\\\\WSCRIPT.EXE OR *\\\\\\\\cscript.exe OR *\\\\\\\\CSCRIPT.EXE OR *\\\\\\\\certutil.exe OR *\\\\\\\\CERTUTIL.EXE OR *\\\\\\\\MSBuild.exe OR *\\\\\\\\msbuild.exe OR *\\\\\\\\MSBUILD.EXE OR *\\\\\\\\InstallUtil.exe OR *\\\\\\\\installutil.exe OR *\\\\\\\\INSTALLUTIL.EXE OR *\\\\\\\\RegAsm.exe OR *\\\\\\\\regasm.exe OR *\\\\\\\\REGASM.EXE OR *\\\\\\\\RegSvcs.exe OR *\\\\\\\\regsvcs.exe OR *\\\\\\\\REGSVCS.EXE OR *\\\\\\\\cmstp.exe OR *\\\\\\\\CMSTP.EXE OR *\\\\\\\\odbcconf.exe OR *\\\\\\\\ODBCCONF.EXE OR *\\\\\\\\msxsl.exe OR *\\\\\\\\MSXSL.EXE OR *\\\\\\\\System32\\\\\\\\notepad.exe OR *\\\\\\\\system32\\\\\\\\notepad.exe OR *\\\\\\\\SysWOW64\\\\\\\\notepad.exe) AND NOT data_win_eventdata_image:(*Program?Files* OR *program?files* OR *PROGRAM?FILES*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "c2_port_conns",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:3 AND data_win_eventdata_initiated:true AND data_win_eventdata_destinationIsIpv6:false AND NOT data_win_eventdata_destinationIp:(0.* OR 10.* OR 127.* OR 169.254.* OR 192.168.* OR 172.16.* OR 172.17.* OR 172.18.* OR 172.19.* OR 172.2?.* OR 172.30.* OR 172.31.* OR 224.* OR 225.* OR 226.* OR 227.* OR 228.* OR 229.* OR 23?.* OR 24?.* OR 25?.*) AND data_win_eventdata_destinationPort:(1337 OR 4444 OR 4445 OR 6666 OR 6667 OR 8888 OR 9001 OR 9030 OR 9050 OR 9150 OR 31337 OR 40056 OR 50050) AND NOT data_win_eventdata_image:(*\\\\\\\\chrome.exe OR *\\\\\\\\CHROME.EXE OR *\\\\\\\\msedge.exe OR *\\\\\\\\MSEDGE.EXE OR *\\\\\\\\firefox.exe OR *\\\\\\\\FIREFOX.EXE OR *\\\\\\\\iexplore.exe OR *\\\\\\\\IEXPLORE.EXE OR *\\\\\\\\brave.exe OR *\\\\\\\\BRAVE.EXE OR *\\\\\\\\opera.exe OR *\\\\\\\\OPERA.EXE OR *\\\\\\\\msedgewebview2.exe OR *\\\\\\\\MSEDGEWEBVIEW2.EXE) AND NOT data_win_eventdata_image:(*Program?Files* OR *program?files* OR *PROGRAM?FILES* OR *Windows?Defender*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "powershell_odd_port",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:3 AND data_win_eventdata_initiated:true AND data_win_eventdata_destinationIsIpv6:false AND NOT data_win_eventdata_destinationIp:(0.* OR 10.* OR 127.* OR 169.254.* OR 192.168.* OR 172.16.* OR 172.17.* OR 172.18.* OR 172.19.* OR 172.2?.* OR 172.30.* OR 172.31.* OR 224.* OR 225.* OR 226.* OR 227.* OR 228.* OR 229.* OR 23?.* OR 24?.* OR 25?.*) AND data_win_eventdata_image:(*\\\\\\\\powershell.exe OR *\\\\\\\\POWERSHELL.EXE OR *\\\\\\\\pwsh.exe OR *\\\\\\\\PWSH.EXE OR *\\\\\\\\powershell_ise.exe OR *\\\\\\\\POWERSHELL_ISE.EXE) AND NOT data_win_eventdata_destinationPort:(80 OR 443 OR 25 OR 465 OR 587 OR 53 OR 123 OR 21 OR 22 OR 5985 OR 5986)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "beacon_dns",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:22 AND (data_win_eventdata_image:(*\\\\\\\\Users\\\\\\\\Public\\\\\\\\* OR *\\\\\\\\users\\\\\\\\public\\\\\\\\* OR *\\\\\\\\USERS\\\\\\\\PUBLIC\\\\\\\\* OR *\\\\\\\\PerfLogs\\\\\\\\* OR *\\\\\\\\perflogs\\\\\\\\* OR *\\\\\\\\PERFLOGS\\\\\\\\* OR *\\\\\\\\$Recycle.Bin\\\\\\\\* OR *\\\\\\\\$recycle.bin\\\\\\\\* OR *\\\\\\\\$RECYCLE.BIN\\\\\\\\* OR *\\\\\\\\Windows\\\\\\\\Tasks\\\\\\\\* OR *\\\\\\\\windows\\\\\\\\tasks\\\\\\\\* OR *\\\\\\\\WINDOWS\\\\\\\\TASKS\\\\\\\\* OR /.*\\\\\\\\(ProgramData|programdata|PROGRAMDATA|AppData\\\\\\\\Roaming|appdata\\\\\\\\roaming|APPDATA\\\\\\\\ROAMING|AppData\\\\\\\\Local\\\\\\\\Temp|appdata\\\\\\\\local\\\\\\\\temp|APPDATA\\\\\\\\LOCAL\\\\\\\\TEMP|Windows\\\\\\\\Temp|windows\\\\\\\\temp|WINDOWS\\\\\\\\TEMP|WINDOWS\\\\\\\\Temp|Users\\\\\\\\[^\\\\\\\\]+|users\\\\\\\\[^\\\\\\\\]+|USERS\\\\\\\\[^\\\\\\\\]+)(\\\\\\\\[0-9]+)?\\\\\\\\[^\\\\\\\\]+/) OR (data_win_eventdata_queryName:(*ngrok.io OR *ngrok.app OR *ngrok-free.app OR *ngrok-free.dev OR *trycloudflare.com OR *duckdns.org OR *ddns.net OR *hopto.org OR *zapto.org OR *sytes.net OR *no-ip.org OR *no-ip.biz OR *serveo.net OR *loca.lt OR *localtunnel.me OR *pinggy.link OR *pinggy.io OR *portmap.io OR *playit.gg OR *.onion) AND NOT data_win_eventdata_image:(*\\\\\\\\chrome.exe OR *\\\\\\\\CHROME.EXE OR *\\\\\\\\msedge.exe OR *\\\\\\\\MSEDGE.EXE OR *\\\\\\\\firefox.exe OR *\\\\\\\\FIREFOX.EXE OR *\\\\\\\\iexplore.exe OR *\\\\\\\\IEXPLORE.EXE OR *\\\\\\\\brave.exe OR *\\\\\\\\BRAVE.EXE OR *\\\\\\\\opera.exe OR *\\\\\\\\OPERA.EXE OR *\\\\\\\\msedgewebview2.exe OR *\\\\\\\\MSEDGEWEBVIEW2.EXE)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "public_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "public_conns",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_destinationIp",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "public_ips_x",
+        "type": "extract",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "data_win_eventdata_destinationIp"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "public_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "public_ips_unique",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "public_ips_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "public_ips",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "public_ips_unique",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "public_ips_sf",
+        "type": "socfortress_intel",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "public_ips",
+          "path": "items"
+        }
+      },
+      {
+        "id": "public_ips_known",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "public_ips_sf",
+            "path": "items"
+          },
+          "field": "data.value",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "c2_rows",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "unusual_process_c2",
+            "path": "events"
+          },
+          "source2": {
+            "node": "c2_port_conns",
+            "path": "events"
+          },
+          "source3": {
+            "node": "powershell_odd_port",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "c2_rows_ip",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "c2_rows",
+            "path": "items"
+          },
+          "field": "data_win_eventdata_destinationIp",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "c2_ips_x",
+        "type": "extract",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "item": "data_win_eventdata_destinationIp"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "c2_rows_ip",
+          "path": "items"
+        }
+      },
+      {
+        "id": "c2_ips_unique",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "c2_ips_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "c2_ips",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "c2_ips_unique",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "c2_ips_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "c2_ips",
+          "path": "items"
+        }
+      },
+      {
+        "id": "c2_ips_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "c2_ips_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "2"
+        }
+      },
+      {
+        "id": "dns_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "beacon_dns",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_queryName",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "dns_names_x",
+        "type": "extract",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "item": "data_win_eventdata_queryName"
+          },
+          "kind": "domain"
+        },
+        "foreach": {
+          "node": "dns_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "dns_names_unique",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "dns_names_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dns_names",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "dns_names_unique",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "dns_names_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "dns_names",
+          "path": "items"
+        }
+      },
+      {
+        "id": "dns_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "dns_names_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "sysmon_net",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(3|22)$\"}]}"
+        }
+      },
+      {
+        "id": "ep_staged_0",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "ep_staged_1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "ep_staged_2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\$Recycle.Bin\\"
+        }
+      },
+      {
+        "id": "ep_staged_3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\Windows\\Tasks\\"
+        }
+      },
+      {
+        "id": "ep_staged",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_staged_0",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_staged_1",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_staged_2",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_staged_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_host_rows_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "rundll32.exe"
+        }
+      },
+      {
+        "id": "ep_host_rows_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "regsvr32.exe"
+        }
+      },
+      {
+        "id": "ep_host_rows_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "mshta.exe"
+        }
+      },
+      {
+        "id": "ep_host_rows_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "wscript.exe"
+        }
+      },
+      {
+        "id": "ep_host_rows_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "cscript.exe"
+        }
+      },
+      {
+        "id": "ep_host_rows_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "certutil.exe"
+        }
+      },
+      {
+        "id": "ep_host_rows_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "installutil.exe"
+        }
+      },
+      {
+        "id": "ep_host_rows_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "regasm.exe"
+        }
+      },
+      {
+        "id": "ep_host_rows_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "regsvcs.exe"
+        }
+      },
+      {
+        "id": "ep_host_rows_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_host_rows_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_host_rows_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_host_rows_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_host_rows_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_host_rows_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_host_rows_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_host_rows_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_host_rows_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_host_rows_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_host_rows_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_host_rows_w9",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_host_rows",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_host_rows_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_host_rows_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_host_rows_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_host_conns",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_host_rows",
+            "path": "items"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "3"
+        }
+      },
+      {
+        "id": "ep_host_ips",
+        "type": "extract",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "item": "EventData.DestinationIp"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "ep_host_conns",
+          "path": "items"
+        }
+      },
+      {
+        "id": "ep_host_public",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_host_ips",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "netstat",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Network.Netstat",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "live_established",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "netstat",
+            "path": "results"
+          },
+          "field": "Status",
+          "operator": "equals",
+          "compare": "ESTAB"
+        }
+      },
+      {
+        "id": "live_host_rows_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "live_established",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "rundll32.exe"
+        }
+      },
+      {
+        "id": "live_host_rows_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "live_established",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "regsvr32.exe"
+        }
+      },
+      {
+        "id": "live_host_rows_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "live_established",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "mshta.exe"
+        }
+      },
+      {
+        "id": "live_host_rows_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "live_established",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "wscript.exe"
+        }
+      },
+      {
+        "id": "live_host_rows_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "live_established",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "cscript.exe"
+        }
+      },
+      {
+        "id": "live_host_rows_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "live_established",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "certutil.exe"
+        }
+      },
+      {
+        "id": "live_host_rows_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "live_established",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "installutil.exe"
+        }
+      },
+      {
+        "id": "live_host_rows_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "live_established",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "regasm.exe"
+        }
+      },
+      {
+        "id": "live_host_rows_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "live_established",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "regsvcs.exe"
+        }
+      },
+      {
+        "id": "live_host_rows_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "live_host_rows_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "live_host_rows_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "live_host_rows_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "live_host_rows_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "live_host_rows_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "live_host_rows_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "live_host_rows_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "live_host_rows_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "live_host_rows_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "live_host_rows_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "live_host_rows_w9",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "live_host_rows",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "live_host_rows_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "live_host_rows_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "live_host_rows_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "live_host_ips",
+        "type": "extract",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "item": ""
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "live_host_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "live_host_public",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "live_host_ips",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "processes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "running_staged_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "running_staged_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "running_staged_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\$Recycle.Bin\\"
+        }
+      },
+      {
+        "id": "running_staged_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\Windows\\Tasks\\"
+        }
+      },
+      {
+        "id": "running_staged",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_staged_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_staged_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "running_staged_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "running_staged_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_roots_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\AppData\\Roaming\\"
+        }
+      },
+      {
+        "id": "running_roots_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\AppData\\Local\\Temp\\"
+        }
+      },
+      {
+        "id": "running_roots_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\Windows\\Temp\\"
+        }
+      },
+      {
+        "id": "running_roots_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\ProgramData\\"
+        }
+      },
+      {
+        "id": "running_roots",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_roots_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_roots_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "running_roots_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "running_roots_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_unsigned",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "running_roots",
+            "path": "items"
+          },
+          "field": "Authenticode.Trusted",
+          "operator": "not_equals",
+          "compare": "trusted"
+        }
+      },
+      {
+        "id": "running_check",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_staged",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_unsigned",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_hashed",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "running_check",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "running_hash_x",
+        "type": "extract",
+        "position": {
+          "x": 3680,
+          "y": 910
+        },
+        "inputs": {
+          "value": {
+            "item": "Hash.SHA256"
+          },
+          "kind": "sha256"
+        },
+        "foreach": {
+          "node": "running_hashed",
+          "path": "items"
+        }
+      },
+      {
+        "id": "running_hashes_unique",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_hash_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_hashes",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "running_hashes_unique",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "running_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "running_hashes",
+          "path": "items"
+        }
+      },
+      {
+        "id": "running_malicious",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "running_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "staged_binaries",
+        "type": "merge",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_staged",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dns_cache",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.DNSCache",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "cache_0",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "dns_cache",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "ngrok"
+        }
+      },
+      {
+        "id": "cache_1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "dns_cache",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "trycloudflare"
+        }
+      },
+      {
+        "id": "cache_2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "dns_cache",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "duckdns"
+        }
+      },
+      {
+        "id": "cache_3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "dns_cache",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "serveo"
+        }
+      },
+      {
+        "id": "cache_tunnels",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source1": {
+            "node": "cache_0",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cache_1",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cache_2",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cache_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "alert_ip",
+        "type": "extract",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "kind": "external_ipv4"
+        }
+      },
+      {
+        "id": "alert_ip_public",
+        "type": "decision",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "value": {
+            "node": "alert_ip",
+            "path": "match"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "alert_ip_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "ioc": {
+            "node": "alert_ip",
+            "path": "match"
+          }
+        }
+      },
+      {
+        "id": "alert_ip_sf",
+        "type": "socfortress_intel",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "ioc": {
+            "node": "alert_ip",
+            "path": "match"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Command and control review (Sysmon 3, network connections) on this host, last 24 hours, in Wazuh:\n- Outbound connections to public IPv4 addresses by processes other than web browsers: {{1}}\n- Of them, from a binary in a staging folder (Users\\Public, PerfLogs, ProgramData, AppData\\Roaming or a Temp folder itself) or from a Windows binary that never needs the internet (rundll32, regsvr32, mshta, wscript, certutil, MSBuild...): {{2}}\n- To a port C2 frameworks listen on (4444, 8888, 50050, Tor's...), from a process outside Program Files: {{3}}\n- PowerShell to a public address on a port that is neither web, mail, DNS, NTP, FTP nor SSH: {{4}}\n- DNS lookups by a staging-folder binary, or of a tunnelling or dynamic DNS service (ngrok, trycloudflare, DuckDNS, No-IP, Tor) by anything but a browser: {{5}}\n- Public addresses those processes reached that more than 2 VirusTotal engines call malicious: {{6}}\nA count in the tens or hundreds from one process is a beacon calling home on a timer; one or two is a download.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "public_conns",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "unusual_process_c2",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "c2_port_conns",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "powershell_odd_port",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "beacon_dns",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "c2_ips_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What the host itself shows:\n- Network connections and DNS lookups by a binary in Users\\Public, PerfLogs, the recycle bin or Windows\\Tasks, in the host's own Sysmon log: {{1}}\n- Connections by rundll32, regsvr32, mshta, wscript, cscript, certutil, InstallUtil, RegAsm or RegSvcs to public addresses, in the host's own Sysmon log: {{2}}\n- Established connections by one of those binaries to a public address right now: {{3}}\n- Processes running now from Users\\Public, PerfLogs, the recycle bin or Windows\\Tasks: {{4}}\n- Binaries running now from those folders, or unsigned ones running from ProgramData, AppData\\Roaming or a Temp folder, that 2 or more VirusTotal engines call malicious: {{5}}\n- Tunnelling or dynamic DNS names (ngrok, trycloudflare, DuckDNS, serveo) in the host's DNS cache: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "ep_staged",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "ep_host_public",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "live_host_public",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "running_staged",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "running_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "cache_tunnels",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "intel_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Threat intel and next steps:\n- Public addresses non-browser processes connected to that SOCFortress Threat Intel lists as indicators: {{1}}\n- Domains looked up by a staging-folder binary or a tunnelling lookup that VirusTotal engines call malicious: {{2}}\n- The alert's own address: VirusTotal engines calling it malicious: {{3}}; its SOCFortress Threat Intel score: {{4}} (\"not available\" when SOCFortress has no record of it)\n- Earlier cases involving this host: {{5}}\nIf this is a beacon: block its address and domain at the firewall and the web proxy, search the SIEM for every other host connecting to them (the implant rarely stops at one host), collect the binary and its persistence (Run keys, scheduled tasks, services) before the host is rebuilt, and treat every account that logged on to the host since the first connection as exposed.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "public_ips_known",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "dns_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "alert_ip_vt",
+            "optional": true,
+            "default": "(no public address on the alert)",
+            "path": "last_analysis_stats.malicious"
+          },
+          "value4": {
+            "node": "alert_ip_sf",
+            "optional": true,
+            "default": "(no public address on the alert)",
+            "path": "data.score"
+          },
+          "value5": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "intel",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "intel_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source1": {
+            "node": "unusual_process_c2",
+            "path": "events"
+          },
+          "source2": {
+            "node": "c2_port_conns",
+            "path": "events"
+          },
+          "source3": {
+            "node": "powershell_odd_port",
+            "path": "events"
+          },
+          "source4": {
+            "node": "beacon_dns",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_staged",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_host_public",
+            "path": "items"
+          },
+          "source3": {
+            "node": "live_host_public",
+            "path": "items"
+          },
+          "source4": {
+            "node": "staged_binaries",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "public_ips_known",
+            "path": "items"
+          },
+          "source2": {
+            "node": "c2_ips_malicious",
+            "path": "items"
+          },
+          "source3": {
+            "node": "dns_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "c2-beaconing-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1071.001"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1573"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 7280,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Command and control beaconing evidence was found on this host (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 9680,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 8880,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "c2-beaconing-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "public_conns",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "unusual_process_c2",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "c2_port_conns",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "powershell_odd_port",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "beacon_dns",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_net",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "netstat",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "processes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "dns_cache",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "alert_ip",
+        "branch": "true"
+      },
+      {
+        "source": "alert_ip",
+        "target": "alert_ip_public"
+      },
+      {
+        "source": "alert_ip_public",
+        "target": "alert_ip_vt",
+        "branch": "true"
+      },
+      {
+        "source": "alert_ip_public",
+        "target": "alert_ip_sf",
+        "branch": "true"
+      },
+      {
+        "source": "public_conns",
+        "target": "public_rows"
+      },
+      {
+        "source": "public_rows",
+        "target": "public_ips_x"
+      },
+      {
+        "source": "public_ips_x",
+        "target": "public_ips_unique"
+      },
+      {
+        "source": "public_ips_unique",
+        "target": "public_ips"
+      },
+      {
+        "source": "public_ips",
+        "target": "public_ips_sf"
+      },
+      {
+        "source": "public_ips_sf",
+        "target": "public_ips_known"
+      },
+      {
+        "source": "unusual_process_c2",
+        "target": "c2_rows"
+      },
+      {
+        "source": "c2_port_conns",
+        "target": "c2_rows"
+      },
+      {
+        "source": "powershell_odd_port",
+        "target": "c2_rows"
+      },
+      {
+        "source": "c2_rows",
+        "target": "c2_rows_ip"
+      },
+      {
+        "source": "c2_rows_ip",
+        "target": "c2_ips_x"
+      },
+      {
+        "source": "c2_ips_x",
+        "target": "c2_ips_unique"
+      },
+      {
+        "source": "c2_ips_unique",
+        "target": "c2_ips"
+      },
+      {
+        "source": "c2_ips",
+        "target": "c2_ips_vt"
+      },
+      {
+        "source": "c2_ips_vt",
+        "target": "c2_ips_malicious"
+      },
+      {
+        "source": "beacon_dns",
+        "target": "dns_rows"
+      },
+      {
+        "source": "dns_rows",
+        "target": "dns_names_x"
+      },
+      {
+        "source": "dns_names_x",
+        "target": "dns_names_unique"
+      },
+      {
+        "source": "dns_names_unique",
+        "target": "dns_names"
+      },
+      {
+        "source": "dns_names",
+        "target": "dns_names_vt"
+      },
+      {
+        "source": "dns_names_vt",
+        "target": "dns_malicious"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ep_staged_0"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ep_staged_1"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ep_staged_2"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ep_staged_3"
+      },
+      {
+        "source": "ep_staged_0",
+        "target": "ep_staged"
+      },
+      {
+        "source": "ep_staged_1",
+        "target": "ep_staged"
+      },
+      {
+        "source": "ep_staged_2",
+        "target": "ep_staged"
+      },
+      {
+        "source": "ep_staged_3",
+        "target": "ep_staged"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ep_host_rows_w1"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ep_host_rows_w2"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ep_host_rows_w3"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ep_host_rows_w4"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ep_host_rows_w5"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ep_host_rows_w6"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ep_host_rows_w7"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ep_host_rows_w8"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ep_host_rows_w9"
+      },
+      {
+        "source": "ep_host_rows_w1",
+        "target": "ep_host_rows_m1_1"
+      },
+      {
+        "source": "ep_host_rows_w2",
+        "target": "ep_host_rows_m1_1"
+      },
+      {
+        "source": "ep_host_rows_w3",
+        "target": "ep_host_rows_m1_1"
+      },
+      {
+        "source": "ep_host_rows_w4",
+        "target": "ep_host_rows_m1_1"
+      },
+      {
+        "source": "ep_host_rows_w5",
+        "target": "ep_host_rows_m1_2"
+      },
+      {
+        "source": "ep_host_rows_w6",
+        "target": "ep_host_rows_m1_2"
+      },
+      {
+        "source": "ep_host_rows_w7",
+        "target": "ep_host_rows_m1_2"
+      },
+      {
+        "source": "ep_host_rows_w8",
+        "target": "ep_host_rows_m1_2"
+      },
+      {
+        "source": "ep_host_rows_w9",
+        "target": "ep_host_rows_m1_3"
+      },
+      {
+        "source": "ep_host_rows_m1_1",
+        "target": "ep_host_rows"
+      },
+      {
+        "source": "ep_host_rows_m1_2",
+        "target": "ep_host_rows"
+      },
+      {
+        "source": "ep_host_rows_m1_3",
+        "target": "ep_host_rows"
+      },
+      {
+        "source": "ep_host_rows",
+        "target": "ep_host_conns"
+      },
+      {
+        "source": "ep_host_conns",
+        "target": "ep_host_ips"
+      },
+      {
+        "source": "ep_host_ips",
+        "target": "ep_host_public"
+      },
+      {
+        "source": "netstat",
+        "target": "live_established"
+      },
+      {
+        "source": "live_established",
+        "target": "live_host_rows_w1"
+      },
+      {
+        "source": "live_established",
+        "target": "live_host_rows_w2"
+      },
+      {
+        "source": "live_established",
+        "target": "live_host_rows_w3"
+      },
+      {
+        "source": "live_established",
+        "target": "live_host_rows_w4"
+      },
+      {
+        "source": "live_established",
+        "target": "live_host_rows_w5"
+      },
+      {
+        "source": "live_established",
+        "target": "live_host_rows_w6"
+      },
+      {
+        "source": "live_established",
+        "target": "live_host_rows_w7"
+      },
+      {
+        "source": "live_established",
+        "target": "live_host_rows_w8"
+      },
+      {
+        "source": "live_established",
+        "target": "live_host_rows_w9"
+      },
+      {
+        "source": "live_host_rows_w1",
+        "target": "live_host_rows_m1_1"
+      },
+      {
+        "source": "live_host_rows_w2",
+        "target": "live_host_rows_m1_1"
+      },
+      {
+        "source": "live_host_rows_w3",
+        "target": "live_host_rows_m1_1"
+      },
+      {
+        "source": "live_host_rows_w4",
+        "target": "live_host_rows_m1_1"
+      },
+      {
+        "source": "live_host_rows_w5",
+        "target": "live_host_rows_m1_2"
+      },
+      {
+        "source": "live_host_rows_w6",
+        "target": "live_host_rows_m1_2"
+      },
+      {
+        "source": "live_host_rows_w7",
+        "target": "live_host_rows_m1_2"
+      },
+      {
+        "source": "live_host_rows_w8",
+        "target": "live_host_rows_m1_2"
+      },
+      {
+        "source": "live_host_rows_w9",
+        "target": "live_host_rows_m1_3"
+      },
+      {
+        "source": "live_host_rows_m1_1",
+        "target": "live_host_rows"
+      },
+      {
+        "source": "live_host_rows_m1_2",
+        "target": "live_host_rows"
+      },
+      {
+        "source": "live_host_rows_m1_3",
+        "target": "live_host_rows"
+      },
+      {
+        "source": "live_host_rows",
+        "target": "live_host_ips"
+      },
+      {
+        "source": "live_host_ips",
+        "target": "live_host_public"
+      },
+      {
+        "source": "processes",
+        "target": "running_staged_w1"
+      },
+      {
+        "source": "processes",
+        "target": "running_staged_w2"
+      },
+      {
+        "source": "processes",
+        "target": "running_staged_w3"
+      },
+      {
+        "source": "processes",
+        "target": "running_staged_w4"
+      },
+      {
+        "source": "running_staged_w1",
+        "target": "running_staged"
+      },
+      {
+        "source": "running_staged_w2",
+        "target": "running_staged"
+      },
+      {
+        "source": "running_staged_w3",
+        "target": "running_staged"
+      },
+      {
+        "source": "running_staged_w4",
+        "target": "running_staged"
+      },
+      {
+        "source": "processes",
+        "target": "running_roots_w1"
+      },
+      {
+        "source": "processes",
+        "target": "running_roots_w2"
+      },
+      {
+        "source": "processes",
+        "target": "running_roots_w3"
+      },
+      {
+        "source": "processes",
+        "target": "running_roots_w4"
+      },
+      {
+        "source": "running_roots_w1",
+        "target": "running_roots"
+      },
+      {
+        "source": "running_roots_w2",
+        "target": "running_roots"
+      },
+      {
+        "source": "running_roots_w3",
+        "target": "running_roots"
+      },
+      {
+        "source": "running_roots_w4",
+        "target": "running_roots"
+      },
+      {
+        "source": "running_roots",
+        "target": "running_unsigned"
+      },
+      {
+        "source": "running_staged",
+        "target": "running_check"
+      },
+      {
+        "source": "running_unsigned",
+        "target": "running_check"
+      },
+      {
+        "source": "running_check",
+        "target": "running_hashed"
+      },
+      {
+        "source": "running_hashed",
+        "target": "running_hash_x"
+      },
+      {
+        "source": "running_hash_x",
+        "target": "running_hashes_unique"
+      },
+      {
+        "source": "running_hashes_unique",
+        "target": "running_hashes"
+      },
+      {
+        "source": "running_hashes",
+        "target": "running_vt"
+      },
+      {
+        "source": "running_vt",
+        "target": "running_malicious"
+      },
+      {
+        "source": "running_staged",
+        "target": "staged_binaries"
+      },
+      {
+        "source": "running_malicious",
+        "target": "staged_binaries"
+      },
+      {
+        "source": "dns_cache",
+        "target": "cache_0"
+      },
+      {
+        "source": "dns_cache",
+        "target": "cache_1"
+      },
+      {
+        "source": "dns_cache",
+        "target": "cache_2"
+      },
+      {
+        "source": "dns_cache",
+        "target": "cache_3"
+      },
+      {
+        "source": "cache_0",
+        "target": "cache_tunnels"
+      },
+      {
+        "source": "cache_1",
+        "target": "cache_tunnels"
+      },
+      {
+        "source": "cache_2",
+        "target": "cache_tunnels"
+      },
+      {
+        "source": "cache_3",
+        "target": "cache_tunnels"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "intel_text",
+        "branch": "true"
+      },
+      {
+        "source": "intel_text",
+        "target": "intel"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "public_conns",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unusual_process_c2",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "c2_port_conns",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "powershell_odd_port",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "beacon_dns",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "public_ips_sf",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "c2_ips_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "dns_names_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "netstat",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "processes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "running_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "dns_cache",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "alert_ip_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "alert_ip_sf",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

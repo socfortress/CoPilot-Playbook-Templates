@@ -1,0 +1,1970 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-1-uac-bypass",
+  "name": "Sysmon 1: UAC bypass through an auto-elevating binary",
+  "description": "Use it on a Sysmon process creation alert (event 1) for a UAC bypass: fodhelper, ComputerDefaults, eventvwr, sdclt, slui or WSReset starting a process. It searches the host's last 24 hours in Wazuh for processes those auto-elevating binaries started that they never start themselves, the registry hijacks the bypasses write in the user's classes (ms-settings, Launcher.SystemSettings, mscfile, exefile, Folder, the WSReset app, App Paths\\control.exe), command lines that set them up or run a bypass tool, and UAC switched off; reads the host's own Sysmon log for the same children and keys; lists elevated processes running from user-writable folders and looks their hashes up in VirusTotal; and notes the prefetch, Wazuh's T1548.002 alerts and earlier cases. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "foreign_child",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_parentImage:(*\\\\fodhelper.exe OR *\\\\FodHelper.exe OR *\\\\Fodhelper.exe OR *\\\\FODHELPER.EXE OR *\\\\ComputerDefaults.exe OR *\\\\computerdefaults.exe OR *\\\\Computerdefaults.exe OR *\\\\COMPUTERDEFAULTS.EXE OR *\\\\eventvwr.exe OR *\\\\EventVwr.exe OR *\\\\Eventvwr.exe OR *\\\\EVENTVWR.EXE OR *\\\\sdclt.exe OR *\\\\Sdclt.exe OR *\\\\SDCLT.EXE OR *\\\\slui.exe OR *\\\\Slui.exe OR *\\\\SLUI.EXE OR *\\\\WSReset.exe OR *\\\\wsreset.exe OR *\\\\WsReset.exe OR *\\\\WSRESET.EXE) AND NOT data_win_eventdata_image:(*ystem32*mmc.exe OR *ystem32*MMC.EXE OR *SysWOW64*mmc.exe OR *ystem32*control.exe OR *ystem32*CONTROL.EXE OR *ystem32*sdclt.exe OR *ystem32*SDCLT.EXE OR *ystem32*slui.exe OR *ystem32*SLUI.EXE OR *ystem32*WerFault.exe OR *ystem32*werfault.exe OR *ystem32*WERFAULT.EXE OR *SysWOW64*WerFault.exe)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "hijack_keys",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(12 OR 13 OR 14) AND (data_win_eventdata_targetObject:(*Classes*ms-settings*hell*ommand* OR *Classes*MS-SETTINGS*hell*ommand* OR *Classes*ms-settings*CurVer* OR *Classes*Launcher.SystemSettings*hell*ommand* OR *Classes*mscfile*hell*ommand* OR *Classes*MSCFile*hell*ommand* OR *Classes*exefile*hell*ommand* OR *Classes*AppX82a6gwre4fdg3bt635tn5ctqjf8msdd2*hell*ommand* OR *App?Paths*control.exe*) OR (data_win_eventdata_targetObject:*Classes*older*hell*pen*ommand*DelegateExecute AND data_win_eventdata_details:*Empty*)) AND NOT data_win_eventdata_targetObject:HKLM*",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "bypass_commands",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_commandLine:(*DelegateExecute* OR *delegateexecute* OR *IsolatedCommand* OR *isolatedCommand* OR *isolatedcommand* OR *ms-settings*hell*pen* OR *ms-settings*CurVer* OR *Launcher.SystemSettings*hell* OR *mscfile*hell*pen* OR *exefile*hell*unas* OR *exefile*hell*pen* OR *AppX82a6gwre4fdg3bt635tn5ctqjf8msdd2* OR *App?Paths*control.exe* OR *Akagi* OR *akagi* OR *UACME* OR *Invoke-EventVwrBypass* OR *Invoke-FodhelperBypass* OR *Bypass-UAC* OR *BypassUAC* OR *UACBypass* OR *uacbypass*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "uac_off",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:13 AND data_win_eventdata_targetObject:(*Policies*System*EnableLUA OR *Policies*System*ConsentPromptBehaviorAdmin) AND data_win_eventdata_details:DWORD*x00000000* AND NOT data_win_eventdata_image:(*\\\\svchost.exe)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "uac_rules",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_mitre_id:*T1548.002*",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sysmon_procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^1$\"}]}"
+        }
+      },
+      {
+        "id": "sysmon_registry",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(12|13|14)$\"}]}"
+        }
+      },
+      {
+        "id": "elevator_children_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\fodhelper.exe"
+        }
+      },
+      {
+        "id": "elevator_children_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\computerdefaults.exe"
+        }
+      },
+      {
+        "id": "elevator_children_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\eventvwr.exe"
+        }
+      },
+      {
+        "id": "elevator_children_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\sdclt.exe"
+        }
+      },
+      {
+        "id": "elevator_children_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\slui.exe"
+        }
+      },
+      {
+        "id": "elevator_children_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\wsreset.exe"
+        }
+      },
+      {
+        "id": "elevator_children_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "elevator_children_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "elevator_children_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "elevator_children_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "elevator_children_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "elevator_children_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "elevator_children_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "elevator_children_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "elevator_children",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "elevator_children_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "elevator_children_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "not_own_1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "elevator_children",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "system32\\mmc.exe"
+        }
+      },
+      {
+        "id": "not_own_2",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "not_own_1",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "syswow64\\mmc.exe"
+        }
+      },
+      {
+        "id": "not_own_3",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "not_own_2",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "system32\\control.exe"
+        }
+      },
+      {
+        "id": "not_own_4",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "not_own_3",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "system32\\sdclt.exe"
+        }
+      },
+      {
+        "id": "not_own_5",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "not_own_4",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "system32\\slui.exe"
+        }
+      },
+      {
+        "id": "not_own_6",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "not_own_5",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "system32\\werfault.exe"
+        }
+      },
+      {
+        "id": "foreign_children",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "not_own_6",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "syswow64\\werfault.exe"
+        }
+      },
+      {
+        "id": "foreign_high",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "foreign_children",
+            "path": "items"
+          },
+          "field": "EventData.IntegrityLevel",
+          "operator": "equals",
+          "compare": "High"
+        }
+      },
+      {
+        "id": "hijack_keyed_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "\\ms-settings\\shell\\open\\command"
+        }
+      },
+      {
+        "id": "hijack_keyed_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "\\ms-settings\\CurVer"
+        }
+      },
+      {
+        "id": "hijack_keyed_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "\\Launcher.SystemSettings\\shell\\open\\command"
+        }
+      },
+      {
+        "id": "hijack_keyed_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "\\mscfile\\shell\\open\\command"
+        }
+      },
+      {
+        "id": "hijack_keyed_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "\\exefile\\shell\\"
+        }
+      },
+      {
+        "id": "hijack_keyed_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "\\AppX82a6gwre4fdg3bt635tn5ctqjf8msdd2\\shell\\open\\command"
+        }
+      },
+      {
+        "id": "hijack_keyed_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "\\App Paths\\control.exe"
+        }
+      },
+      {
+        "id": "hijack_keyed_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "hijack_keyed_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hijack_keyed_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hijack_keyed_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hijack_keyed_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hijack_keyed_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "hijack_keyed_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hijack_keyed_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hijack_keyed_w7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hijack_keyed",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "hijack_keyed_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hijack_keyed_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "folder_delegate",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "\\Folder\\shell\\open\\command\\DelegateExecute"
+        }
+      },
+      {
+        "id": "folder_delegate_empty",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "folder_delegate",
+            "path": "items"
+          },
+          "field": "EventData.Details",
+          "operator": "equals",
+          "compare": "(Empty)"
+        }
+      },
+      {
+        "id": "hijack_writes_all",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "hijack_keyed",
+            "path": "items"
+          },
+          "source2": {
+            "node": "folder_delegate_empty",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hijack_writes",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "hijack_writes_all",
+            "path": "items"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "not_contains",
+          "compare": "HKLM\\"
+        }
+      },
+      {
+        "id": "elevated_procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "elevated_all",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "elevated_procs",
+            "path": "results"
+          },
+          "field": "TokenIsElevated",
+          "operator": "contains",
+          "compare": "true"
+        }
+      },
+      {
+        "id": "elevated_user_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "elevated_all",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": ":\\Users\\"
+        }
+      },
+      {
+        "id": "elevated_user_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "elevated_all",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": ":\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "elevated_user_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "elevated_all",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": ":\\Windows\\Temp\\"
+        }
+      },
+      {
+        "id": "elevated_user_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "elevated_all",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": ":\\$Recycle.Bin\\"
+        }
+      },
+      {
+        "id": "elevated_user",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "elevated_user_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "elevated_user_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "elevated_user_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "elevated_user_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "elevated_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "elevated_user",
+          "path": "items"
+        }
+      },
+      {
+        "id": "elevated_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "elevated_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "elevator_runs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Prefetch",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "elevator_ran_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "elevator_runs",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "FODHELPER.EXE"
+        }
+      },
+      {
+        "id": "elevator_ran_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "elevator_runs",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "COMPUTERDEFAULTS.EXE"
+        }
+      },
+      {
+        "id": "elevator_ran_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "elevator_runs",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "WSRESET.EXE"
+        }
+      },
+      {
+        "id": "elevator_ran_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "elevator_runs",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "SDCLT.EXE"
+        }
+      },
+      {
+        "id": "elevator_ran",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "elevator_ran_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "elevator_ran_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "elevator_ran_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "elevator_ran_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "UAC bypass review (Sysmon 1, process creation) on this host, last 24 hours:\n- Processes started by an auto-elevating binary (fodhelper, ComputerDefaults, eventvwr, sdclt, slui, WSReset) that it never starts itself, in Wazuh: {{1}}\n- UAC bypass hijack keys written or deleted in the user's classes (ms-settings, Launcher.SystemSettings, mscfile, exefile, the WSReset app, an empty Folder DelegateExecute, App Paths\\control.exe), in Wazuh: {{2}}\n- Command lines setting up a hijack (DelegateExecute, IsolatedCommand) or running a bypass tool (Akagi/UACME), in Wazuh: {{3}}\n- UAC switched off or elevation without a prompt (EnableLUA or ConsentPromptBehaviorAdmin set to 0) by anything but Group Policy, in Wazuh: {{4}}\n- Foreign children of auto-elevating binaries, in the host's own Sysmon log: {{5}}\n- Hijack keys written or deleted, in the host's own Sysmon log: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "foreign_child",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "hijack_keys",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "bypass_commands",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "uac_off",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "foreign_children",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "hijack_writes",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Host context for the UAC bypass review:\n- Of the foreign children in the host's Sysmon log, started at high integrity (the bypass worked): {{1}}\n- Elevated processes running now from a user-writable folder (Users, PerfLogs, Windows\\Temp, the recycle bin): {{2}}\n- Of them, flagged malicious by VirusTotal engines: {{3}}\n- Prefetch files of fodhelper, ComputerDefaults, WSReset or sdclt (each a binary that has run; people rarely start them, and Windows Server keeps no prefetch by default): {{4}}\n- Wazuh alerts mapped to T1548.002 in 24 hours: {{5}}\n- Earlier cases involving this host: {{6}}\nIf the bypass is confirmed: the user who ran it is a local administrator whose session is compromised. Remove the hijack keys (HKCU\\Software\\Classes\\ms-settings, Launcher.SystemSettings, mscfile, exefile, Folder\\shell\\open\\command, the WSReset app's key, App Paths\\control.exe), find and remove the elevated payload and what it installed (services, tasks, Run keys), reset that user's password and take local administrator rights away from it, set UAC to Always notify (ConsentPromptBehaviorAdmin 2), which stops the auto-elevation these bypasses rely on, and search the other hosts for the same keys.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "foreign_high",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "elevated_user",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "elevated_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "elevator_ran",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "uac_rules",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source1": {
+            "node": "foreign_child",
+            "path": "events"
+          },
+          "source2": {
+            "node": "hijack_keys",
+            "path": "events"
+          },
+          "source3": {
+            "node": "bypass_commands",
+            "path": "events"
+          },
+          "source4": {
+            "node": "uac_off",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "foreign_children",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hijack_writes",
+            "path": "items"
+          },
+          "source3": {
+            "node": "elevated_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "uac-bypass-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1548.002"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "question": "UAC bypass evidence was found on this host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "uac-bypass-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "foreign_child",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "hijack_keys",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "bypass_commands",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "uac_off",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "uac_rules",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_registry",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "elevated_procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "elevator_runs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "elevator_children_w1"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "elevator_children_w2"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "elevator_children_w3"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "elevator_children_w4"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "elevator_children_w5"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "elevator_children_w6"
+      },
+      {
+        "source": "elevator_children_w1",
+        "target": "elevator_children_m1_1"
+      },
+      {
+        "source": "elevator_children_w2",
+        "target": "elevator_children_m1_1"
+      },
+      {
+        "source": "elevator_children_w3",
+        "target": "elevator_children_m1_1"
+      },
+      {
+        "source": "elevator_children_w4",
+        "target": "elevator_children_m1_1"
+      },
+      {
+        "source": "elevator_children_w5",
+        "target": "elevator_children_m1_2"
+      },
+      {
+        "source": "elevator_children_w6",
+        "target": "elevator_children_m1_2"
+      },
+      {
+        "source": "elevator_children_m1_1",
+        "target": "elevator_children"
+      },
+      {
+        "source": "elevator_children_m1_2",
+        "target": "elevator_children"
+      },
+      {
+        "source": "elevator_children",
+        "target": "not_own_1"
+      },
+      {
+        "source": "not_own_1",
+        "target": "not_own_2"
+      },
+      {
+        "source": "not_own_2",
+        "target": "not_own_3"
+      },
+      {
+        "source": "not_own_3",
+        "target": "not_own_4"
+      },
+      {
+        "source": "not_own_4",
+        "target": "not_own_5"
+      },
+      {
+        "source": "not_own_5",
+        "target": "not_own_6"
+      },
+      {
+        "source": "not_own_6",
+        "target": "foreign_children"
+      },
+      {
+        "source": "foreign_children",
+        "target": "foreign_high"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "hijack_keyed_w1"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "hijack_keyed_w2"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "hijack_keyed_w3"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "hijack_keyed_w4"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "hijack_keyed_w5"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "hijack_keyed_w6"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "hijack_keyed_w7"
+      },
+      {
+        "source": "hijack_keyed_w1",
+        "target": "hijack_keyed_m1_1"
+      },
+      {
+        "source": "hijack_keyed_w2",
+        "target": "hijack_keyed_m1_1"
+      },
+      {
+        "source": "hijack_keyed_w3",
+        "target": "hijack_keyed_m1_1"
+      },
+      {
+        "source": "hijack_keyed_w4",
+        "target": "hijack_keyed_m1_1"
+      },
+      {
+        "source": "hijack_keyed_w5",
+        "target": "hijack_keyed_m1_2"
+      },
+      {
+        "source": "hijack_keyed_w6",
+        "target": "hijack_keyed_m1_2"
+      },
+      {
+        "source": "hijack_keyed_w7",
+        "target": "hijack_keyed_m1_2"
+      },
+      {
+        "source": "hijack_keyed_m1_1",
+        "target": "hijack_keyed"
+      },
+      {
+        "source": "hijack_keyed_m1_2",
+        "target": "hijack_keyed"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "folder_delegate"
+      },
+      {
+        "source": "folder_delegate",
+        "target": "folder_delegate_empty"
+      },
+      {
+        "source": "hijack_keyed",
+        "target": "hijack_writes_all"
+      },
+      {
+        "source": "folder_delegate_empty",
+        "target": "hijack_writes_all"
+      },
+      {
+        "source": "hijack_writes_all",
+        "target": "hijack_writes"
+      },
+      {
+        "source": "elevated_all",
+        "target": "elevated_user_w1"
+      },
+      {
+        "source": "elevated_all",
+        "target": "elevated_user_w2"
+      },
+      {
+        "source": "elevated_all",
+        "target": "elevated_user_w3"
+      },
+      {
+        "source": "elevated_all",
+        "target": "elevated_user_w4"
+      },
+      {
+        "source": "elevated_user_w1",
+        "target": "elevated_user"
+      },
+      {
+        "source": "elevated_user_w2",
+        "target": "elevated_user"
+      },
+      {
+        "source": "elevated_user_w3",
+        "target": "elevated_user"
+      },
+      {
+        "source": "elevated_user_w4",
+        "target": "elevated_user"
+      },
+      {
+        "source": "elevator_runs",
+        "target": "elevator_ran_w1"
+      },
+      {
+        "source": "elevator_runs",
+        "target": "elevator_ran_w2"
+      },
+      {
+        "source": "elevator_runs",
+        "target": "elevator_ran_w3"
+      },
+      {
+        "source": "elevator_runs",
+        "target": "elevator_ran_w4"
+      },
+      {
+        "source": "elevator_ran_w1",
+        "target": "elevator_ran"
+      },
+      {
+        "source": "elevator_ran_w2",
+        "target": "elevator_ran"
+      },
+      {
+        "source": "elevator_ran_w3",
+        "target": "elevator_ran"
+      },
+      {
+        "source": "elevator_ran_w4",
+        "target": "elevator_ran"
+      },
+      {
+        "source": "elevated_procs",
+        "target": "elevated_all"
+      },
+      {
+        "source": "elevated_user",
+        "target": "elevated_vt"
+      },
+      {
+        "source": "elevated_vt",
+        "target": "elevated_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "foreign_child",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "hijack_keys",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "bypass_commands",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "uac_off",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "uac_rules",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "elevated_procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "elevator_runs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

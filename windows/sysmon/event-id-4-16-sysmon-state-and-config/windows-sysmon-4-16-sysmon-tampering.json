@@ -1,0 +1,1785 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-4-16-sysmon-tampering",
+  "name": "Sysmon 4/16: Sysmon tampering (service stopped, driver unloaded, config cleared)",
+  "description": "Use it on a Sysmon service state (event 4) or configuration state (event 16) alert, or any alert that Sysmon was stopped, unloaded or uninstalled. It searches the host's last 24 hours in Wazuh for command lines that blind Sysmon (fltmc unload, sysmon -u or -c --, sc stop or delete, taskkill, wevtutil cl), the Sysmon service killed or disabled, and registry tampering with SysmonDrv; counts Sysmon's state events and what Wazuh received from it in the last hour; reads Sysmon's own log for driver communication errors and the System log for the service killed, disabled or its log cleared; checks whether Sysmon's service, its driver and its event channel are running now and whether Sysmon-killing tools are running (looked up in VirusTotal). A configuration reload with a file (SOCFortress's scheduled reload) or a reboot is not tampering. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "tamper_commands",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(1 OR 4688) AND (data_win_eventdata_commandLine:((*fltmc* OR *fltMC* OR *FLTMC* OR *FltMC* OR *Fltmc*) AND (*unload* OR *Unload* OR *UNLOAD* OR *detach* OR *Detach* OR *DETACH*)) OR ((data_win_eventdata_originalFileName:(Sysmon.exe OR Sysmon64.exe OR Sysmon64a.exe) OR data_win_eventdata_image:(*\\\\Sysmon.exe OR *\\\\Sysmon64.exe OR *\\\\Sysmon64a.exe OR *\\\\sysmon.exe OR *\\\\sysmon64.exe OR *\\\\SYSMON.EXE OR *\\\\SYSMON64.EXE) OR data_win_eventdata_newProcessName:(*\\\\Sysmon.exe OR *\\\\Sysmon64.exe OR *\\\\Sysmon64a.exe OR *\\\\sysmon.exe OR *\\\\sysmon64.exe OR *\\\\SYSMON.EXE OR *\\\\SYSMON64.EXE)) AND data_win_eventdata_commandLine:(*?-u OR *?/u OR *?-U OR *?/U OR *?-u?force* OR *?/u?force* OR *?-u?FORCE* OR *?-c?--* OR *?/c?--* OR *?-c?--)) OR data_win_eventdata_commandLine:(*stop?Sysmon* OR *stop?sysmon* OR *Stop?Sysmon* OR *STOP?SYSMON* OR *stop??Sysmon* OR *stop??sysmon* OR *Stop-Service*ysmon* OR *stop-service*ysmon* OR *delete?Sysmon* OR *delete?sysmon* OR *DELETE?SYSMON* OR *delete??Sysmon* OR *delete??sysmon* OR *Remove-Service*ysmon* OR *ysmon*start?*disabled* OR *YSMON*START?*DISABLED* OR *Set-Service*ysmon*isabled* OR *askkill*ysmon* OR *askKill*ysmon* OR *TASKKILL*YSMON* OR *pskill*ysmon* OR *Stop-Process*ysmon* OR *?cl?Microsoft-Windows-Sysmon* OR *clear-log?Microsoft-Windows-Sysmon* OR *ClearLog*Sysmon* OR *Sysmon?Operational??e?false* OR *Sysmon?Operational??enabled?false* OR *SysmonDrv*Altitude* OR *sysmondrv*altitude* OR *SysmonDrv*Rules* OR *sysmondrv*rules* OR *ysmon*?v?Start*?d?4*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "service_events",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_eventdata_param1:(Sysmon* OR sysmon* OR SYSMON*) AND (data_win_system_eventID:(7031 OR 7034) OR (data_win_system_eventID:7040 AND data_win_eventdata_param3:(*isabled* OR *ISABLED*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "registry_tamper",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(12 OR 13 OR 14) AND ((data_win_eventdata_targetObject:(*SysmonDrv* OR *sysmondrv* OR *SYSMONDRV*) AND NOT data_win_eventdata_image:(*\\\\Sysmon64.exe OR *\\\\Sysmon.exe OR *\\\\sysmon64.exe OR *\\\\sysmon.exe OR *\\\\SYSMON64.EXE OR *\\\\SYSMON.EXE OR *\\\\Sysmon64a.exe OR *\\\\services.exe OR *\\\\SERVICES.EXE)) OR (data_win_eventdata_targetObject:(*ysmon*Start OR *YSMON*START) AND data_win_eventdata_details:*0x00000004*) OR (data_win_eventdata_targetObject:*Microsoft-Windows-Sysmon?Operational*Enabled AND data_win_eventdata_details:*0x00000000*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sysmon_state",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_providerName:Microsoft-Windows-Sysmon AND data_win_system_eventID:(4 OR 16 OR 255)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sysmon_recent",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_providerName:Microsoft-Windows-Sysmon",
+          "timerange": "1h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sysmon_own",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(4|16|255)$\"}]}"
+        }
+      },
+      {
+        "id": "own_state",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_own",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "4"
+        }
+      },
+      {
+        "id": "own_stopped",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "own_state",
+            "path": "items"
+          },
+          "field": "EventData.State",
+          "operator": "equals",
+          "compare": "Stopped"
+        }
+      },
+      {
+        "id": "own_config",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_own",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "16"
+        }
+      },
+      {
+        "id": "own_errors",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_own",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "255"
+        }
+      },
+      {
+        "id": "driver_errors",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "own_errors",
+            "path": "items"
+          },
+          "field": "EventData.ID",
+          "operator": "contains",
+          "compare": "DriverCommunication"
+        }
+      },
+      {
+        "id": "system_svc",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/System.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(104|7031|7034|7040)$\"}]}"
+        }
+      },
+      {
+        "id": "system_sysmon",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "system_svc",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "sysmon"
+        }
+      },
+      {
+        "id": "svc_crash",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "system_sysmon",
+            "path": "items"
+          },
+          "field": "EventID",
+          "operator": "greater_than",
+          "compare": "7030"
+        }
+      },
+      {
+        "id": "svc_killed",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_crash",
+            "path": "items"
+          },
+          "field": "EventID",
+          "operator": "less_than",
+          "compare": "7035"
+        }
+      },
+      {
+        "id": "svc_starttype",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "system_sysmon",
+            "path": "items"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "7040"
+        }
+      },
+      {
+        "id": "svc_disabled",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_starttype",
+            "path": "items"
+          },
+          "field": "EventData.param3",
+          "operator": "contains",
+          "compare": "disabled"
+        }
+      },
+      {
+        "id": "log_cleared",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "system_sysmon",
+            "path": "items"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "104"
+        }
+      },
+      {
+        "id": "services_now",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Services",
+          "parameters": "{\"env\": [{\"key\": \"NameRegex\", \"value\": \"(?i)^sysmon\"}]}"
+        }
+      },
+      {
+        "id": "sysmon_services",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "sysmon_not_running",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_services",
+            "path": "items"
+          },
+          "field": "State",
+          "operator": "not_equals",
+          "compare": "Running"
+        }
+      },
+      {
+        "id": "drivers_now",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Sys.Drivers",
+          "parameters": "{\"env\": [{\"key\": \"AlsoCheckAuthenticode\", \"value\": \"N\"}]}"
+        }
+      },
+      {
+        "id": "sysmon_driver",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "drivers_now",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "sysmondrv"
+        }
+      },
+      {
+        "id": "driver_not_running",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_driver",
+            "path": "items"
+          },
+          "field": "State",
+          "operator": "not_equals",
+          "compare": "Running"
+        }
+      },
+      {
+        "id": "log_channels",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Modifications",
+          "parameters": "{\"env\": [{\"key\": \"ProviderRegex\", \"value\": \"(?i)sysmon\"}]}"
+        }
+      },
+      {
+        "id": "sysmon_channels",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "log_channels",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "sysmon"
+        }
+      },
+      {
+        "id": "channel_disabled",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_channels",
+            "path": "items"
+          },
+          "field": "Enabled",
+          "operator": "equals",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "tools_running",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "tools_found_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "shhmon"
+        }
+      },
+      {
+        "id": "tools_found_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "sysmonente"
+        }
+      },
+      {
+        "id": "tools_found_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "phant0m"
+        }
+      },
+      {
+        "id": "tools_found_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "edrsandblast"
+        }
+      },
+      {
+        "id": "tools_found_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "backstab"
+        }
+      },
+      {
+        "id": "tools_found_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "evtmute"
+        }
+      },
+      {
+        "id": "tools_found_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "sysmondrv"
+        }
+      },
+      {
+        "id": "tools_found_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_found_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_found_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_found_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_found_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_found_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_found_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_found_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_found_w7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_found",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_found_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_found_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "tools_found",
+          "path": "items"
+        }
+      },
+      {
+        "id": "tools_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Sysmon tampering review (Sysmon 4/16, service and configuration state) on this host, Wazuh, last 24 hours:\n- Command lines that blind Sysmon (fltmc unload, sysmon -u or -c --, sc/net stop, taskkill, wevtutil cl, SysmonDrv registry edits): {{1}}\n- Sysmon service terminated unexpectedly (System 7034/7031) or set to disabled (7040): {{2}}\n- Registry tampering with SysmonDrv, Sysmon's Start or its event channel, by a process other than Sysmon: {{3}}\n- Sysmon state, configuration and error events (4, 16, 255), maintenance included: {{4}}\n- Sysmon events Wazuh received from this host in the last hour: {{5}} (0 from an online host: Sysmon is blind)\n- Earlier cases involving this host: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "tamper_commands",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "service_events",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "registry_tamper",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "sysmon_state",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "sysmon_recent",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "host_logs_text",
+        "type": "format",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "The host's own event logs (they keep what Wazuh may never have received):\n- Sysmon driver communication errors (event 255, DriverCommunication: the driver was unloaded under the service): {{1}}\n- Sysmon service stops in its own log (event 4, Stopped; a reboot or an upgrade writes these too): {{2}}\n- Sysmon configuration loads (event 16; the scheduled reload writes these too): {{3}}\n- Sysmon service terminated unexpectedly (System 7034/7031): {{4}}\n- Sysmon start type set to disabled (System 7040): {{5}}\n- Sysmon log cleared (System 104): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "driver_errors",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "own_stopped",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "own_config",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "svc_killed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "svc_disabled",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "log_cleared",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "host_logs",
+        "type": "alert_comment",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "host_logs_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "host_now_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Sysmon on the host now:\n- Sysmon services installed (0: Sysmon was uninstalled): {{1}}\n- Of them, not running: {{2}}\n- SysmonDrv driver not running (unloaded or stopped: the service can read Running while it sees nothing): {{3}}\n- Sysmon event channel disabled (WINEVT Enabled = 0): {{4}}\n- Sysmon-killing tools running (Shhmon, SysmonEnte, Phant0m, EDRSandblast, Backstab, EvtMute, or a command naming SysmonDrv): {{5}}, of them flagged malicious by VirusTotal engines: {{6}}\nIf tampering is confirmed: restore Sysmon (reinstall, or reload the approved configuration with -c and check fltmc lists SysmonDrv at its altitude), re-enable its channel; treat the time Sysmon was blind as unmonitored and hunt it in the Security log (4688, 4624, 4672, 7045), Defender and Wazuh FIM; reset the account that ran the tampering command; search every other host for the same command line (blinding is often pushed fleet-wide before ransomware).\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "sysmon_services",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "sysmon_not_running",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "driver_not_running",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "channel_disabled",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "tools_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "tools_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "host_now",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "host_now_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source1": {
+            "node": "tamper_commands",
+            "path": "events"
+          },
+          "source2": {
+            "node": "service_events",
+            "path": "events"
+          },
+          "source3": {
+            "node": "registry_tamper",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "driver_errors",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_killed",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_disabled",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_cleared",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "sysmon_not_running",
+            "path": "items"
+          },
+          "source2": {
+            "node": "driver_not_running",
+            "path": "items"
+          },
+          "source3": {
+            "node": "channel_disabled",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_found",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "sysmon-tampering-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1562.001"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1562.006"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 4080,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Evidence that Sysmon was stopped, unloaded, uninstalled or blinded on this host was found (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4080,
+          "y": 910
+        },
+        "inputs": {
+          "tag": "sysmon-state-change-reviewed-no-tampering"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tamper_commands",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "service_events",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "registry_tamper",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_state",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_recent",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_own",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "system_svc",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "services_now",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "drivers_now",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "log_channels",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tools_running",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sysmon_own",
+        "target": "own_state"
+      },
+      {
+        "source": "own_state",
+        "target": "own_stopped"
+      },
+      {
+        "source": "sysmon_own",
+        "target": "own_config"
+      },
+      {
+        "source": "sysmon_own",
+        "target": "own_errors"
+      },
+      {
+        "source": "own_errors",
+        "target": "driver_errors"
+      },
+      {
+        "source": "system_svc",
+        "target": "system_sysmon"
+      },
+      {
+        "source": "system_sysmon",
+        "target": "svc_crash"
+      },
+      {
+        "source": "svc_crash",
+        "target": "svc_killed"
+      },
+      {
+        "source": "system_sysmon",
+        "target": "svc_starttype"
+      },
+      {
+        "source": "svc_starttype",
+        "target": "svc_disabled"
+      },
+      {
+        "source": "system_sysmon",
+        "target": "log_cleared"
+      },
+      {
+        "source": "services_now",
+        "target": "sysmon_services"
+      },
+      {
+        "source": "sysmon_services",
+        "target": "sysmon_not_running"
+      },
+      {
+        "source": "drivers_now",
+        "target": "sysmon_driver"
+      },
+      {
+        "source": "sysmon_driver",
+        "target": "driver_not_running"
+      },
+      {
+        "source": "log_channels",
+        "target": "sysmon_channels"
+      },
+      {
+        "source": "sysmon_channels",
+        "target": "channel_disabled"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_found_w1"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_found_w2"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_found_w3"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_found_w4"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_found_w5"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_found_w6"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_found_w7"
+      },
+      {
+        "source": "tools_found_w1",
+        "target": "tools_found_m1_1"
+      },
+      {
+        "source": "tools_found_w2",
+        "target": "tools_found_m1_1"
+      },
+      {
+        "source": "tools_found_w3",
+        "target": "tools_found_m1_1"
+      },
+      {
+        "source": "tools_found_w4",
+        "target": "tools_found_m1_1"
+      },
+      {
+        "source": "tools_found_w5",
+        "target": "tools_found_m1_2"
+      },
+      {
+        "source": "tools_found_w6",
+        "target": "tools_found_m1_2"
+      },
+      {
+        "source": "tools_found_w7",
+        "target": "tools_found_m1_2"
+      },
+      {
+        "source": "tools_found_m1_1",
+        "target": "tools_found"
+      },
+      {
+        "source": "tools_found_m1_2",
+        "target": "tools_found"
+      },
+      {
+        "source": "tools_found",
+        "target": "tools_vt"
+      },
+      {
+        "source": "tools_vt",
+        "target": "tools_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "host_logs_text",
+        "branch": "true"
+      },
+      {
+        "source": "host_logs_text",
+        "target": "host_logs"
+      },
+      {
+        "source": "is_windows",
+        "target": "host_now_text",
+        "branch": "true"
+      },
+      {
+        "source": "host_now_text",
+        "target": "host_now"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "tamper_commands",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "service_events",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "registry_tamper",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_state",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_recent",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_own",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "system_svc",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "services_now",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "drivers_now",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "log_channels",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tools_running",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}
