@@ -1,0 +1,2356 @@
+{
+  "schema_version": 1,
+  "slug": "linux-tetragon-offensive-tooling",
+  "name": "Tetragon: offensive tools (hydra, gobuster, chisel, Impacket) on a Linux host",
+  "description": "Use it on a Tetragon alert for a password cracker or brute forcer, a web or directory scanner, a pivoting tool or an Impacket script such as psexec.py run on a Linux host. It searches the host's last 7 days in Wazuh for crackers and brute forcers, web scanners and wordlists, pivoting tools and Impacket scripts, and its sudo log for any of them, leaving out package managers and the Wazuh agent's own checks; reads the users' shell history, the tools running now, the sessions to Windows SMB, RPC and WinRM ports and the tools' own connections; looks up the tools and their remote addresses in VirusTotal; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "crack_brute",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_kprobe_process_cwd:\\/var\\/ossec* AND NOT data_process_exec_parent_binary:\\/var\\/ossec* AND NOT data_process_exec_process_binary:(*\\/apt OR *\\/apt\\-get OR *\\/aptitude OR *\\/dpkg OR *\\/dnf OR *\\/yum OR *\\/rpm OR *\\/pip OR *\\/pip3 OR *\\/snap OR *\\/unattended\\-upgrade) AND NOT data_process_exec_parent_binary:(*\\/apt OR *\\/apt\\-get OR *\\/aptitude OR *\\/dpkg OR *\\/dnf OR *\\/yum OR *\\/rpm OR *\\/pip OR *\\/pip3 OR *\\/snap OR *\\/unattended\\-upgrade) AND NOT data_process_exec_process_binary:(*\\/grep OR *\\/egrep OR *\\/fgrep OR *\\/zgrep OR *\\/rg OR *\\/less OR *\\/more OR *\\/cat OR *\\/zcat OR *\\/tail OR *\\/head OR *\\/man OR *\\/vi OR *\\/vim OR *\\/nano OR *\\/find OR *\\/locate OR *\\/which OR *\\/jq) AND ((data_process_exec_process_binary:(*\\/hydra OR *\\/medusa OR *\\/ncrack OR *\\/john OR *\\/hashcat* OR *\\/unshadow OR *\\/patator* OR *\\/crowbar* OR *\\/kerbrute* OR *\\/crackmapexec OR *\\/netexec OR *\\/nxc) OR data_process_kprobe_process_binary:(*\\/hydra OR *\\/medusa OR *\\/ncrack OR *\\/john OR *\\/hashcat* OR *\\/unshadow OR *\\/patator* OR *\\/crowbar* OR *\\/kerbrute* OR *\\/crackmapexec OR *\\/netexec OR *\\/nxc)) OR (data_process_exec_process_binary:*python* AND data_process_exec_process_arguments:(*patator* OR *crackmapexec* OR *netexec* OR *kerbrute*)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "web_scan",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_kprobe_process_cwd:\\/var\\/ossec* AND NOT data_process_exec_parent_binary:\\/var\\/ossec* AND NOT data_process_exec_process_binary:(*\\/apt OR *\\/apt\\-get OR *\\/aptitude OR *\\/dpkg OR *\\/dnf OR *\\/yum OR *\\/rpm OR *\\/pip OR *\\/pip3 OR *\\/snap OR *\\/unattended\\-upgrade) AND NOT data_process_exec_parent_binary:(*\\/apt OR *\\/apt\\-get OR *\\/aptitude OR *\\/dpkg OR *\\/dnf OR *\\/yum OR *\\/rpm OR *\\/pip OR *\\/pip3 OR *\\/snap OR *\\/unattended\\-upgrade) AND NOT data_process_exec_process_binary:(*\\/grep OR *\\/egrep OR *\\/fgrep OR *\\/zgrep OR *\\/rg OR *\\/less OR *\\/more OR *\\/cat OR *\\/zcat OR *\\/tail OR *\\/head OR *\\/man OR *\\/vi OR *\\/vim OR *\\/nano OR *\\/find OR *\\/locate OR *\\/which OR *\\/jq) AND ((data_process_exec_process_binary:(*\\/gobuster OR *\\/ffuf OR *\\/feroxbuster OR *\\/dirb OR *\\/dirsearch* OR *\\/wfuzz OR *\\/nikto* OR *\\/sqlmap* OR *\\/wpscan) OR data_process_kprobe_process_binary:(*\\/gobuster OR *\\/ffuf OR *\\/feroxbuster OR *\\/dirb OR *\\/dirsearch* OR *\\/wfuzz OR *\\/nikto* OR *\\/sqlmap* OR *\\/wpscan)) OR (data_process_exec_process_binary:(*python* OR *\\/perl OR *\\/ruby) AND data_process_exec_process_arguments:(*sqlmap* OR *nikto* OR *wpscan* OR *dirsearch* OR *wfuzz*)) OR (data_process_exec_process_arguments:(*wordlist* OR *common.txt* OR *dirb.txt* OR *directories.txt* OR *directory\\-list* OR *raft\\-*directories* OR *SecLists*) AND data_process_exec_process_arguments:(\\-w\\ * OR *\\ \\-w\\ * OR \\-W\\ * OR *\\ \\-W\\ * OR *\\-\\-wordlist*)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "pivot_tools",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_kprobe_process_cwd:\\/var\\/ossec* AND NOT data_process_exec_parent_binary:\\/var\\/ossec* AND NOT data_process_exec_process_binary:(*\\/apt OR *\\/apt\\-get OR *\\/aptitude OR *\\/dpkg OR *\\/dnf OR *\\/yum OR *\\/rpm OR *\\/pip OR *\\/pip3 OR *\\/snap OR *\\/unattended\\-upgrade) AND NOT data_process_exec_parent_binary:(*\\/apt OR *\\/apt\\-get OR *\\/aptitude OR *\\/dpkg OR *\\/dnf OR *\\/yum OR *\\/rpm OR *\\/pip OR *\\/pip3 OR *\\/snap OR *\\/unattended\\-upgrade) AND NOT data_process_exec_process_binary:(*\\/grep OR *\\/egrep OR *\\/fgrep OR *\\/zgrep OR *\\/rg OR *\\/less OR *\\/more OR *\\/cat OR *\\/zcat OR *\\/tail OR *\\/head OR *\\/man OR *\\/vi OR *\\/vim OR *\\/nano OR *\\/find OR *\\/locate OR *\\/which OR *\\/jq) AND ((data_process_exec_process_binary:(*\\/chisel* OR *\\/ligolo* OR *\\/frpc OR *\\/frps OR *\\/ngrok OR *\\/rpivot* OR *\\/revsocks*) OR data_process_kprobe_process_binary:(*\\/chisel* OR *\\/ligolo* OR *\\/frpc OR *\\/frps OR *\\/ngrok OR *\\/rpivot* OR *\\/revsocks*)) OR data_process_exec_process_arguments:*R\\:socks* OR (data_process_exec_process_arguments:*\\-connect?* AND data_process_exec_process_arguments:*?\\-ignore\\-cert*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "impacket",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_kprobe_process_cwd:\\/var\\/ossec* AND NOT data_process_exec_parent_binary:\\/var\\/ossec* AND NOT data_process_exec_process_binary:(*\\/apt OR *\\/apt\\-get OR *\\/aptitude OR *\\/dpkg OR *\\/dnf OR *\\/yum OR *\\/rpm OR *\\/pip OR *\\/pip3 OR *\\/snap OR *\\/unattended\\-upgrade) AND NOT data_process_exec_parent_binary:(*\\/apt OR *\\/apt\\-get OR *\\/aptitude OR *\\/dpkg OR *\\/dnf OR *\\/yum OR *\\/rpm OR *\\/pip OR *\\/pip3 OR *\\/snap OR *\\/unattended\\-upgrade) AND NOT data_process_exec_process_binary:(*\\/grep OR *\\/egrep OR *\\/fgrep OR *\\/zgrep OR *\\/rg OR *\\/less OR *\\/more OR *\\/cat OR *\\/zcat OR *\\/tail OR *\\/head OR *\\/man OR *\\/vi OR *\\/vim OR *\\/nano OR *\\/find OR *\\/locate OR *\\/which OR *\\/jq) AND (data_process_exec_process_arguments:(*psexec.py* OR *secretsdump* OR *wmiexec* OR *smbexec* OR *atexec* OR *dcomexec* OR *GetUserSPNs* OR *GetNPUsers* OR *ntlmrelayx* OR *impacket\\-*) OR data_process_exec_process_binary:(*impacket\\-* OR *psexec.py OR *secretsdump.py OR *wmiexec.py OR *smbexec.py))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sudo_tools",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "decoder_name:sudo AND data_command:(*\\/hydra?\\-* OR *\\/medusa?\\-* OR *\\/ncrack* OR *\\/john?\\-* OR *hashcat* OR *patator* OR *kerbrute* OR *crackmapexec* OR *netexec* OR *\\/nxc?smb* OR *\\/nxc?winrm* OR *\\/nxc?ldap* OR *\\/nxc?ssh* OR *gobuster* OR *ffuf* OR *feroxbuster* OR *\\/dirb?http* OR *dirsearch* OR *wfuzz* OR *nikto* OR *sqlmap* OR *wpscan* OR *chisel?client* OR *chisel?server* OR *ligolo* OR *\\/frpc* OR *\\/frps* OR *\\/ngrok?* OR *psexec.py* OR *secretsdump* OR *wmiexec* OR *smbexec* OR *atexec* OR *dcomexec* OR *ntlmrelayx* OR *impacket\\-*) AND NOT data_command:(*\\/apt* OR *\\/dpkg* OR *\\/dnf* OR *\\/yum* OR *\\/rpm* OR *\\/pip* OR *\\/snap\\ * OR *\\/grep* OR *\\/zgrep* OR *\\/less* OR *\\/cat?* OR *\\/man?*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)(\\\\b(hydra|medusa)\\\\s+(-|\\\\S+://)|\\\\bncrack\\\\b|\\\\bjohn\\\\s+(--|\\\\S+\\\\.(txt|hash|hashes|lst|shadow|db)\\\\b)|\\\\bunshadow\\\\b|\\\\b(hashcat|patator|crowbar|kerbrute|crackmapexec|netexec)\\\\b|\\\\bnxc\\\\s+(smb|winrm|ldap|ssh|mssql|rdp|wmi|ftp)\\\\b|\\\\b(gobuster|ffuf|feroxbuster|dirsearch|wfuzz|nikto|sqlmap|wpscan)\\\\b|\\\\bdirb\\\\s+https?://|\\\\bchisel\\\\s+(client|server)\\\\b|\\\\bligolo|\\\\bfrp[cs]\\\\b|\\\\bngrok\\\\s|\\\\b(rpivot|revsocks)\\\\b|R:socks|-connect\\\\s+\\\\S+\\\\s.*-ignore-cert|\\\\b(psexec|secretsdump|wmiexec|smbexec|atexec|dcomexec|GetUserSPNs|GetNPUsers|ntlmrelayx)\\\\.py\\\\b|\\\\bimpacket-\\\\w+|\\\\bevil-winrm\\\\b)\"}, {\"key\": \"WhitelistRegex\", \"value\": \"^\\\\s*(sudo\\\\s+)?(grep|egrep|fgrep|zgrep|rg|less|more|cat|tail|head|man|whatis|apropos|which|locate|history)\\\\b\"}]}"
+        }
+      },
+      {
+        "id": "hist_hits",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"processRegex\", \"value\": \"(?i)^(hydra|medusa|ncrack|john|hashcat.*|patator.*|crowbar.*|kerbrute.*|nxc|netexec|crackmapexec|gobuster|ffuf|feroxbuster|dirb|dirsearch.*|wfuzz|nikto.*|sqlmap.*|wpscan|chisel.*|ligolo.*|frpc|frps|ngrok|rpivot.*|revsocks.*|evil-winrm|python[0-9.]*|perl|ruby)$\"}]}"
+        }
+      },
+      {
+        "id": "procs_not_py",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "python"
+        }
+      },
+      {
+        "id": "procs_not_pl",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_not_py",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "perl"
+        }
+      },
+      {
+        "id": "tools_native",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_not_pl",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "ruby"
+        }
+      },
+      {
+        "id": "tools_by_script_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "impacket"
+        }
+      },
+      {
+        "id": "tools_by_script_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "psexec.py"
+        }
+      },
+      {
+        "id": "tools_by_script_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "secretsdump"
+        }
+      },
+      {
+        "id": "tools_by_script_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "wmiexec"
+        }
+      },
+      {
+        "id": "tools_by_script_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "smbexec"
+        }
+      },
+      {
+        "id": "tools_by_script_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "atexec"
+        }
+      },
+      {
+        "id": "tools_by_script_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "dcomexec"
+        }
+      },
+      {
+        "id": "tools_by_script_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "getuserspns"
+        }
+      },
+      {
+        "id": "tools_by_script_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "getnpusers"
+        }
+      },
+      {
+        "id": "tools_by_script_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "ntlmrelayx"
+        }
+      },
+      {
+        "id": "tools_by_script_w11",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "sqlmap"
+        }
+      },
+      {
+        "id": "tools_by_script_w12",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "nikto"
+        }
+      },
+      {
+        "id": "tools_by_script_w13",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "wpscan"
+        }
+      },
+      {
+        "id": "tools_by_script_w14",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "dirsearch"
+        }
+      },
+      {
+        "id": "tools_by_script_w15",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "patator"
+        }
+      },
+      {
+        "id": "tools_by_script_w16",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "evil-winrm"
+        }
+      },
+      {
+        "id": "tools_by_script_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_by_script_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_by_script_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_by_script_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_by_script_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_by_script_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_by_script_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_by_script_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_by_script_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_by_script_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_by_script_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_by_script_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_by_script_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_by_script_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_by_script_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_by_script_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_by_script_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_by_script_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_by_script_w15",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_by_script_w16",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_by_script",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_by_script_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_by_script_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_by_script_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_by_script_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_tools",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_native",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_by_script",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tool_hashes",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_native",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "tools_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "tool_hashes",
+          "path": "items"
+        }
+      },
+      {
+        "id": "tools_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "net_win",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"ConnectionStatusRegex\", \"value\": \"ESTAB\"}, {\"key\": \"PortRegex\", \"value\": \"^(135|139|445|5985|5986)$\"}]}"
+        }
+      },
+      {
+        "id": "win_sessions_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "net_win",
+            "path": "results"
+          },
+          "field": "ProcInfo.CommandLine",
+          "operator": "contains",
+          "compare": "impacket"
+        }
+      },
+      {
+        "id": "win_sessions_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "net_win",
+            "path": "results"
+          },
+          "field": "ProcInfo.CommandLine",
+          "operator": "contains",
+          "compare": "psexec"
+        }
+      },
+      {
+        "id": "win_sessions_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "net_win",
+            "path": "results"
+          },
+          "field": "ProcInfo.CommandLine",
+          "operator": "contains",
+          "compare": "secretsdump"
+        }
+      },
+      {
+        "id": "win_sessions_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "net_win",
+            "path": "results"
+          },
+          "field": "ProcInfo.CommandLine",
+          "operator": "contains",
+          "compare": "wmiexec"
+        }
+      },
+      {
+        "id": "win_sessions_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "net_win",
+            "path": "results"
+          },
+          "field": "ProcInfo.CommandLine",
+          "operator": "contains",
+          "compare": "smbexec"
+        }
+      },
+      {
+        "id": "win_sessions_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "net_win",
+            "path": "results"
+          },
+          "field": "ProcInfo.CommandLine",
+          "operator": "contains",
+          "compare": "atexec"
+        }
+      },
+      {
+        "id": "win_sessions_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "net_win",
+            "path": "results"
+          },
+          "field": "ProcInfo.CommandLine",
+          "operator": "contains",
+          "compare": "dcomexec"
+        }
+      },
+      {
+        "id": "win_sessions_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "net_win",
+            "path": "results"
+          },
+          "field": "ProcInfo.CommandLine",
+          "operator": "contains",
+          "compare": "ntlmrelayx"
+        }
+      },
+      {
+        "id": "win_sessions_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "net_win",
+            "path": "results"
+          },
+          "field": "ProcInfo.CommandLine",
+          "operator": "contains",
+          "compare": "nxc"
+        }
+      },
+      {
+        "id": "win_sessions_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "net_win",
+            "path": "results"
+          },
+          "field": "ProcInfo.CommandLine",
+          "operator": "contains",
+          "compare": "netexec"
+        }
+      },
+      {
+        "id": "win_sessions_w11",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "net_win",
+            "path": "results"
+          },
+          "field": "ProcInfo.CommandLine",
+          "operator": "contains",
+          "compare": "crackmapexec"
+        }
+      },
+      {
+        "id": "win_sessions_w12",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "net_win",
+            "path": "results"
+          },
+          "field": "ProcInfo.CommandLine",
+          "operator": "contains",
+          "compare": "evil-winrm"
+        }
+      },
+      {
+        "id": "win_sessions_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "win_sessions_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "win_sessions_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "win_sessions_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "win_sessions_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "win_sessions_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "win_sessions_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "win_sessions_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "win_sessions_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "win_sessions_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "win_sessions_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "win_sessions_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "win_sessions_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "win_sessions_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "win_sessions_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "win_sessions",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "win_sessions_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "win_sessions_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "win_sessions_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "net_tools",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"ConnectionStatusRegex\", \"value\": \"ESTAB\"}, {\"key\": \"ProcessNameRegex\", \"value\": \"(?i)^(hydra|medusa|ncrack|john|hashcat.*|patator.*|crowbar.*|kerbrute.*|nxc|netexec|crackmapexec|gobuster|ffuf|feroxbuster|dirb|dirsearch.*|wfuzz|nikto.*|sqlmap.*|wpscan|chisel.*|ligolo.*|frpc|frps|ngrok|rpivot.*|revsocks.*|evil-winrm)$\"}]}"
+        }
+      },
+      {
+        "id": "tool_conns",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "net_tools",
+            "path": "results"
+          },
+          "field": "Raddr",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "tool_remote",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "tool_conns",
+            "path": "items"
+          },
+          "field": "Raddr",
+          "operator": "not_contains",
+          "compare": "127.0.0."
+        }
+      },
+      {
+        "id": "remote_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Raddr"
+          }
+        },
+        "foreach": {
+          "node": "tool_remote",
+          "path": "items"
+        }
+      },
+      {
+        "id": "remote_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Offensive tooling review (crackers and brute forcers, web scanners, pivoting tools, Impacket) on this host, Tetragon and sudo over the last 7 days and the host now:\n- Password crackers and brute forcers run or connecting out (hydra, medusa, ncrack, john, hashcat, patator, kerbrute, NetExec, CrackMapExec), in Wazuh: {{1}}\n- Web and directory scanners (gobuster, ffuf, feroxbuster, dirb, dirsearch, wfuzz, nikto, sqlmap, wpscan, or a wordlist passed with -w), in Wazuh: {{2}}\n- Pivoting and tunnelling tools (chisel, ligolo-ng, frp, ngrok, rpivot, revsocks, or their R:socks and -connect -ignore-cert arguments), in Wazuh: {{3}}\n- Impacket scripts aimed at Windows hosts (psexec.py, secretsdump, wmiexec, smbexec, atexec, dcomexec, GetUserSPNs, GetNPUsers, ntlmrelayx), in Wazuh: {{4}}\n- sudo running any of these tools, in the host's sudo log in Wazuh: {{5}}\n- Shell history lines on the host running these tools (searches and man pages left out): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "crack_brute",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "web_scan",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "pivot_tools",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "impacket",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "sudo_tools",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "hist_hits",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Offensive tooling on the host now:\n- These tools running now (by name, or Python, Perl and Ruby running Impacket, sqlmap or nikto): {{1}}\n- Established sessions to Windows SMB, RPC or WinRM ports (135, 139, 445, 5985, 5986) owned by Impacket, NetExec or evil-winrm: {{2}}\n- The tools' own established connections (a pivot server, a brute force target): {{3}}\n- Of the running tools' programs, the ones VirusTotal engines flag as malicious: {{4}}\n- Of the remote addresses those tools are connected to, the ones VirusTotal engines flag as malicious: {{5}}\n- Earlier cases involving this host: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "running_tools",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "win_sessions",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "tool_conns",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "tools_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "remote_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "If the tools are confirmed and no penetration test explains them: (1) read the arguments in the search results, the sudo lines and the history lines for the targets: the hosts and subnets scanned or brute forced, the user lists, the Windows hosts Impacket reached (a secretsdump of a domain controller means every domain password is taken), the pivot server's address; data_process_exec_process_auid is the login user (4294967295 means a daemon: find the web server, cron job or service that ran it). (2) Contain this host first: it is the attacker's workstation inside the network. (3) Reset what the tools reached: the accounts brute forced or sprayed, every password in a secretsdump (the krbtgt account twice, service accounts, local administrators), the hashes cracked with john or hashcat. (4) Check the targets: logons and services created on the Windows hosts named (Security 4624 type 3, 7045 for psexec.py), failed logons on the brute forced hosts, the web servers scanned for what sqlmap or wpscan found. (5) Block the pivot server's address at the firewall and search every host for the same tools, file names and hashes. (6) Find how the attacker got in (SSH logins, the web application) and remove the tools and their output (wordlists, hash files, `~/.ligolo`, `frpc.ini`). An authorized penetration test or red team uses the same tools: confirm the engagement and its scope with its owner, then close it as benign.\n(Posted via a playbook.)",
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 5500
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 5670
+        },
+        "inputs": {
+          "source1": {
+            "node": "crack_brute",
+            "path": "events"
+          },
+          "source2": {
+            "node": "web_scan",
+            "path": "events"
+          },
+          "source3": {
+            "node": "pivot_tools",
+            "path": "events"
+          },
+          "source4": {
+            "node": "impacket",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 5840
+        },
+        "inputs": {
+          "source1": {
+            "node": "sudo_tools",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_hits",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_tools",
+            "path": "items"
+          },
+          "source3": {
+            "node": "win_sessions",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tool_conns",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "offensive-tooling-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1110"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1595.003"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "attack.t1090"
+        }
+      },
+      {
+        "id": "v_technique_4",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 910
+        },
+        "inputs": {
+          "tag": "attack.t1569.002"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 4880,
+          "y": 1080
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Offensive tools (password crackers or brute forcers, web scanners, pivoting tools, Impacket aimed at Windows hosts) were found on this Linux host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "offensive-tooling-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 2080,
+          "y": 6010
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "crack_brute",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "web_scan",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "pivot_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "impacket",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "sudo_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "net_win",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "net_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "procs",
+        "target": "tools_by_script_w1"
+      },
+      {
+        "source": "procs",
+        "target": "tools_by_script_w2"
+      },
+      {
+        "source": "procs",
+        "target": "tools_by_script_w3"
+      },
+      {
+        "source": "procs",
+        "target": "tools_by_script_w4"
+      },
+      {
+        "source": "procs",
+        "target": "tools_by_script_w5"
+      },
+      {
+        "source": "procs",
+        "target": "tools_by_script_w6"
+      },
+      {
+        "source": "procs",
+        "target": "tools_by_script_w7"
+      },
+      {
+        "source": "procs",
+        "target": "tools_by_script_w8"
+      },
+      {
+        "source": "procs",
+        "target": "tools_by_script_w9"
+      },
+      {
+        "source": "procs",
+        "target": "tools_by_script_w10"
+      },
+      {
+        "source": "procs",
+        "target": "tools_by_script_w11"
+      },
+      {
+        "source": "procs",
+        "target": "tools_by_script_w12"
+      },
+      {
+        "source": "procs",
+        "target": "tools_by_script_w13"
+      },
+      {
+        "source": "procs",
+        "target": "tools_by_script_w14"
+      },
+      {
+        "source": "procs",
+        "target": "tools_by_script_w15"
+      },
+      {
+        "source": "procs",
+        "target": "tools_by_script_w16"
+      },
+      {
+        "source": "tools_by_script_w1",
+        "target": "tools_by_script_m1_1"
+      },
+      {
+        "source": "tools_by_script_w2",
+        "target": "tools_by_script_m1_1"
+      },
+      {
+        "source": "tools_by_script_w3",
+        "target": "tools_by_script_m1_1"
+      },
+      {
+        "source": "tools_by_script_w4",
+        "target": "tools_by_script_m1_1"
+      },
+      {
+        "source": "tools_by_script_w5",
+        "target": "tools_by_script_m1_2"
+      },
+      {
+        "source": "tools_by_script_w6",
+        "target": "tools_by_script_m1_2"
+      },
+      {
+        "source": "tools_by_script_w7",
+        "target": "tools_by_script_m1_2"
+      },
+      {
+        "source": "tools_by_script_w8",
+        "target": "tools_by_script_m1_2"
+      },
+      {
+        "source": "tools_by_script_w9",
+        "target": "tools_by_script_m1_3"
+      },
+      {
+        "source": "tools_by_script_w10",
+        "target": "tools_by_script_m1_3"
+      },
+      {
+        "source": "tools_by_script_w11",
+        "target": "tools_by_script_m1_3"
+      },
+      {
+        "source": "tools_by_script_w12",
+        "target": "tools_by_script_m1_3"
+      },
+      {
+        "source": "tools_by_script_w13",
+        "target": "tools_by_script_m1_4"
+      },
+      {
+        "source": "tools_by_script_w14",
+        "target": "tools_by_script_m1_4"
+      },
+      {
+        "source": "tools_by_script_w15",
+        "target": "tools_by_script_m1_4"
+      },
+      {
+        "source": "tools_by_script_w16",
+        "target": "tools_by_script_m1_4"
+      },
+      {
+        "source": "tools_by_script_m1_1",
+        "target": "tools_by_script"
+      },
+      {
+        "source": "tools_by_script_m1_2",
+        "target": "tools_by_script"
+      },
+      {
+        "source": "tools_by_script_m1_3",
+        "target": "tools_by_script"
+      },
+      {
+        "source": "tools_by_script_m1_4",
+        "target": "tools_by_script"
+      },
+      {
+        "source": "net_win",
+        "target": "win_sessions_w1"
+      },
+      {
+        "source": "net_win",
+        "target": "win_sessions_w2"
+      },
+      {
+        "source": "net_win",
+        "target": "win_sessions_w3"
+      },
+      {
+        "source": "net_win",
+        "target": "win_sessions_w4"
+      },
+      {
+        "source": "net_win",
+        "target": "win_sessions_w5"
+      },
+      {
+        "source": "net_win",
+        "target": "win_sessions_w6"
+      },
+      {
+        "source": "net_win",
+        "target": "win_sessions_w7"
+      },
+      {
+        "source": "net_win",
+        "target": "win_sessions_w8"
+      },
+      {
+        "source": "net_win",
+        "target": "win_sessions_w9"
+      },
+      {
+        "source": "net_win",
+        "target": "win_sessions_w10"
+      },
+      {
+        "source": "net_win",
+        "target": "win_sessions_w11"
+      },
+      {
+        "source": "net_win",
+        "target": "win_sessions_w12"
+      },
+      {
+        "source": "win_sessions_w1",
+        "target": "win_sessions_m1_1"
+      },
+      {
+        "source": "win_sessions_w2",
+        "target": "win_sessions_m1_1"
+      },
+      {
+        "source": "win_sessions_w3",
+        "target": "win_sessions_m1_1"
+      },
+      {
+        "source": "win_sessions_w4",
+        "target": "win_sessions_m1_1"
+      },
+      {
+        "source": "win_sessions_w5",
+        "target": "win_sessions_m1_2"
+      },
+      {
+        "source": "win_sessions_w6",
+        "target": "win_sessions_m1_2"
+      },
+      {
+        "source": "win_sessions_w7",
+        "target": "win_sessions_m1_2"
+      },
+      {
+        "source": "win_sessions_w8",
+        "target": "win_sessions_m1_2"
+      },
+      {
+        "source": "win_sessions_w9",
+        "target": "win_sessions_m1_3"
+      },
+      {
+        "source": "win_sessions_w10",
+        "target": "win_sessions_m1_3"
+      },
+      {
+        "source": "win_sessions_w11",
+        "target": "win_sessions_m1_3"
+      },
+      {
+        "source": "win_sessions_w12",
+        "target": "win_sessions_m1_3"
+      },
+      {
+        "source": "win_sessions_m1_1",
+        "target": "win_sessions"
+      },
+      {
+        "source": "win_sessions_m1_2",
+        "target": "win_sessions"
+      },
+      {
+        "source": "win_sessions_m1_3",
+        "target": "win_sessions"
+      },
+      {
+        "source": "history",
+        "target": "hist_hits"
+      },
+      {
+        "source": "procs",
+        "target": "procs_not_py"
+      },
+      {
+        "source": "procs_not_py",
+        "target": "procs_not_pl"
+      },
+      {
+        "source": "procs_not_pl",
+        "target": "tools_native"
+      },
+      {
+        "source": "tools_native",
+        "target": "running_tools"
+      },
+      {
+        "source": "tools_by_script",
+        "target": "running_tools"
+      },
+      {
+        "source": "tools_native",
+        "target": "tool_hashes"
+      },
+      {
+        "source": "tool_hashes",
+        "target": "tools_vt"
+      },
+      {
+        "source": "tools_vt",
+        "target": "tools_malicious"
+      },
+      {
+        "source": "net_tools",
+        "target": "tool_conns"
+      },
+      {
+        "source": "tool_conns",
+        "target": "tool_remote"
+      },
+      {
+        "source": "tool_remote",
+        "target": "remote_vt"
+      },
+      {
+        "source": "remote_vt",
+        "target": "remote_malicious"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_4"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "crack_brute",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "web_scan",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "pivot_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "impacket",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sudo_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "net_win",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "net_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

@@ -1,0 +1,2690 @@
+{
+  "schema_version": 1,
+  "slug": "linux-tetragon-container-escape",
+  "name": "Tetragon: container escape (nsenter, release_agent, docker.sock, pod tokens)",
+  "description": "Use it on a Tetragon alert for a container escape or the container runtime abused on a Linux host: nsenter into the host's namespaces, a chroot into the host's filesystem, a cgroup release_agent or core_pattern written, docker.sock or containerd.sock used from a container, a privileged container started with the host's PID namespace, or Kubernetes secrets and service account tokens read (rules 700283 to 700285). It searches the host's last 7 days in Wazuh for each of those, leaving out health checks, read-only mounts of the host, debugging inside a container's own namespaces, applications reading their own token and the Wazuh agent's own checks; reads release_agent and core_pattern on the host, the running processes, the connections to the Docker API, the kubelet and etcd, and the shell history of the host's users and of every container layer; looks up the escape processes' programs in VirusTotal; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "host_escape",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND ((data_process_exec_process_binary:*\\/nsenter AND data_process_exec_process_arguments:/(.* )?(\\-t ?1|\\-\\-target[= ]1)( .*)?/ AND NOT data_process_exec_parent_binary:*\\/kured) OR (data_process_exec_process_binary:*\\/chroot AND data_process_exec_process_arguments:(\\/host* OR \\/mnt\\/host* OR \\/rootfs* OR \\/proc\\/1\\/root*)) OR (data_process_exec_process_binary:*\\/mount AND data_process_exec_process_arguments:(*\\/dev\\/sd* OR *\\/dev\\/vd* OR *\\/dev\\/xvd* OR *\\/dev\\/nvme* OR *\\/dev\\/dm\\-* OR *\\/dev\\/mapper\\/*) AND data_process_exec_process_auid:4294967295* AND NOT data_process_exec_parent_binary:(*systemd* OR *udisksd OR *\\/mount) AND NOT data_process_exec_parent_arguments:*cloud\\-init*) OR (data_process_exec_process_arguments:(*\\/proc\\/1\\/root* OR *\\/proc\\/1\\/ns\\/*) AND NOT data_process_exec_parent_binary:*\\/kured) OR data_process_exec_process_binary:(*\\/deepce* OR *\\/amicontained OR *\\/peirates OR *\\/botb OR *\\/kubeletctl) OR data_process_exec_process_arguments:(*deepce.sh* OR *amicontained* OR *peirates* OR *kubeletctl*) OR (data_process_exec_process_binary:*\\/cdk AND data_process_exec_process_arguments:(evaluate* OR run?*)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "kernel_helpers",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND (data_process_exec_process_arguments:(*release_agent* OR *notify_on_release*) OR ((data_process_exec_process_arguments:*\\|*\\>*core_pattern* OR (data_process_exec_process_binary:*\\/tee AND data_process_exec_process_arguments:*core_pattern*) OR data_process_exec_process_arguments:*core_pattern\\=\\|*) AND NOT data_process_exec_process_arguments:(*systemd\\-coredump* OR *apport* OR *abrt\\-hook*)) OR (data_process_exec_process_binary:*\\/mount AND data_process_exec_process_arguments:*cgroup* AND data_process_exec_process_arguments:(*\\/tmp* OR *\\/dev\\/shm* OR *\\/var\\/tmp*)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "runtime_abuse",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND ((data_process_exec_process_binary:(*\\/docker OR *\\/podman OR *\\/nerdctl OR *\\/ctr OR *\\/crictl OR *\\/kubectl) AND data_process_exec_process_arguments:(*nsenter* OR *chroot?\\/*)) OR (data_process_exec_process_binary:(*\\/docker OR *\\/podman OR *\\/nerdctl OR *\\/ctr OR *\\/crictl OR *\\/kubectl) AND data_process_exec_process_arguments:(*\\-v?\\/\\:\\/* OR *\\-\\-volume?\\/\\:\\/* OR *\\-\\-volume\\=\\/\\:\\/* OR *source\\=\\/,* OR *src\\=\\/,*) AND NOT data_process_exec_process_arguments:(*\\:ro* OR *readonly*)) OR (data_process_exec_process_binary:(*\\/docker OR *\\/podman OR *\\/nerdctl OR *\\/ctr OR *\\/crictl OR *\\/kubectl) AND data_process_exec_process_arguments:*hostPID*) OR (data_process_exec_process_binary:(*\\/docker OR *\\/podman OR *\\/nerdctl OR *\\/ctr OR *\\/crictl OR *\\/kubectl) AND data_process_exec_process_arguments:*\\-\\-privileged* AND data_process_exec_process_arguments:(*\\-\\-pid\\=host* OR *\\-\\-pid?host*) AND data_process_exec_process_arguments:(*?sh OR *?bash OR *\\/bin\\/sh* OR *\\/bin\\/bash*)) OR (data_process_exec_process_binary:(*\\/curl OR *\\/wget OR *\\/socat OR *\\/ncat OR *python*) AND data_process_exec_process_arguments:(*docker.sock* OR *containerd.sock* OR *crio.sock* OR *podman.sock*) AND NOT data_process_exec_process_arguments:(*_ping* OR *\\/version*)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "k8s_credentials",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND ((data_process_exec_process_binary:*kubectl AND data_process_exec_process_arguments:*secret* AND data_process_exec_process_arguments:(*\\-\\-all\\-namespaces* OR *\\ \\-A OR *\\ \\-A\\ *)) OR (data_process_exec_process_binary:*kubectl AND data_process_exec_process_arguments:exec* AND data_process_exec_process_arguments:*serviceaccount\\/token*) OR (data_process_exec_process_arguments:*serviceaccount\\/token* AND data_process_exec_process_binary:(*\\/cat OR *\\/head OR *\\/tail OR *\\/less OR *\\/more OR *\\/base64 OR *\\/strings OR *\\/xxd OR *\\/cp OR *\\/curl OR *\\/wget OR *python*) AND (data_process_exec_parent_binary:(*containerd\\-shim* OR *\\/runc OR *\\/conmon OR *\\/crun) OR (data_process_exec_parent_binary:?* AND NOT data_process_exec_parent_arguments:?*))) OR (data_process_exec_process_binary:(*\\/curl OR *\\/wget) AND data_process_exec_process_arguments:*kubernetes.default* AND data_process_exec_process_arguments:*Bearer* AND (data_process_exec_parent_binary:(*containerd\\-shim* OR *\\/runc OR *\\/conmon OR *\\/crun) OR (data_process_exec_parent_binary:?* AND NOT data_process_exec_parent_arguments:?*))) OR (data_process_exec_process_binary:(*\\/curl OR *\\/wget) AND data_process_exec_process_arguments:(*\\:10250\\/run* OR *\\:10250\\/exec* OR *\\:10250\\/pods* OR *\\:10255\\/pods*)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "container_cli",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND data_process_exec_process_binary:(*\\/docker OR *\\/podman OR *\\/nerdctl OR *\\/ctr OR *\\/crictl OR *\\/kubectl OR *\\/nsenter OR *\\/runc OR *\\/unshare) AND NOT data_process_exec_process_auid:4294967295*",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "hooks",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{sys/fs/cgroup/*/release_agent,proc/sys/kernel/core_pattern}\"}, {\"key\": \"GrepRegex\", \"value\": \"\\\\S\"}, {\"key\": \"WhitelistRegex\", \"value\": \"^\\\\s*(\\\\|\\\\s*/(usr/)?(lib|libexec|share|bin|sbin)/(systemd/systemd-coredump|apport/apport|abrt-hook-ccpp|false|true|kdump\\\\S*)(\\\\s.*)?|core\\\\S*|/(usr/)?lib/systemd/systemd-cgroups-agent|/var/(crash|core|lib/systemd/coredump)/\\\\S*)\\\\s*$\"}]}"
+        }
+      },
+      {
+        "id": "hook_values",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "hooks",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "proc_escape_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "nsenter -t 1 "
+        }
+      },
+      {
+        "id": "proc_escape_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "nsenter -t1 "
+        }
+      },
+      {
+        "id": "proc_escape_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "nsenter --target 1 "
+        }
+      },
+      {
+        "id": "proc_escape_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "nsenter --target=1 "
+        }
+      },
+      {
+        "id": "proc_escape_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-a -t 1 "
+        }
+      },
+      {
+        "id": "proc_escape_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "chroot /host"
+        }
+      },
+      {
+        "id": "proc_escape_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "chroot /proc/1/root"
+        }
+      },
+      {
+        "id": "proc_escape_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "/proc/1/ns/"
+        }
+      },
+      {
+        "id": "proc_escape_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "release_agent"
+        }
+      },
+      {
+        "id": "proc_escape_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "cat /run/secrets/kubernetes.io/serviceaccount/token"
+        }
+      },
+      {
+        "id": "proc_escape_w11",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "cat /var/run/secrets/kubernetes.io/serviceaccount/token"
+        }
+      },
+      {
+        "id": "proc_escape_w12",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "deepce"
+        }
+      },
+      {
+        "id": "proc_escape_w13",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "amicontained"
+        }
+      },
+      {
+        "id": "proc_escape_w14",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "peirates"
+        }
+      },
+      {
+        "id": "proc_escape_w15",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "kubeletctl"
+        }
+      },
+      {
+        "id": "proc_escape_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "proc_escape_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "proc_escape_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "proc_escape_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "proc_escape_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "proc_escape_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "proc_escape_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "proc_escape_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "proc_escape_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "proc_escape_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "proc_escape_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "proc_escape_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "proc_escape_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "proc_escape_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "proc_escape_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "proc_escape_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "proc_escape_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "proc_escape_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "proc_escape_w15",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "proc_escape",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "proc_escape_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "proc_escape_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "proc_escape_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "proc_escape_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "escape_hashes",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "proc_escape",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "escape_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "escape_hashes",
+          "path": "items"
+        }
+      },
+      {
+        "id": "escape_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "escape_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "net",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"ConnectionStatusRegex\", \"value\": \"ESTAB\"}, {\"key\": \"PortRegex\", \"value\": \"^(2375|2376|10250|10255|2379|2380)$\"}]}"
+        }
+      },
+      {
+        "id": "net_all",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "Status",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "api_clients_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "curl"
+        }
+      },
+      {
+        "id": "api_clients_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "wget"
+        }
+      },
+      {
+        "id": "api_clients_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "python"
+        }
+      },
+      {
+        "id": "api_clients_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "perl"
+        }
+      },
+      {
+        "id": "api_clients_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "ncat"
+        }
+      },
+      {
+        "id": "api_clients_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "socat"
+        }
+      },
+      {
+        "id": "api_clients_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "bash"
+        }
+      },
+      {
+        "id": "api_clients_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "busybox"
+        }
+      },
+      {
+        "id": "api_clients_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "kubeletctl"
+        }
+      },
+      {
+        "id": "api_clients_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "peirates"
+        }
+      },
+      {
+        "id": "api_clients_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "api_clients_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "api_clients_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "api_clients_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "api_clients_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "api_clients_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "api_clients_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "api_clients_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "api_clients_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "api_clients_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "api_clients_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "api_clients_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "api_clients_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "api_clients",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "api_clients_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "api_clients_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "api_clients_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{root,home/*,var/lib/docker/overlay2/*/diff/root,var/lib/docker/overlay2/*/diff/home/*,var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/*/fs/root,var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/*/fs/home/*}/.*_history\"}, {\"key\": \"SearchRegex\", \"value\": \"(?i)(nsenter|chroot\\\\s+/|release_agent|core_pattern|/proc/1/(root|ns)|docker\\\\.sock|containerd\\\\.sock|serviceaccount/token|kubernetes\\\\.default|:1025[05]/|get\\\\s+secrets?\\\\b|deepce|amicontained|peirates|kubeletctl|--privileged|--pid[= ]host|hostPID|mount\\\\s.*(/dev/(sd|vd|xvd|nvme)|cgroup))\"}]}"
+        }
+      },
+      {
+        "id": "hist_all",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "hist_escape_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "nsenter -t 1 "
+        }
+      },
+      {
+        "id": "hist_escape_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "nsenter -t1 "
+        }
+      },
+      {
+        "id": "hist_escape_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "nsenter --target 1 "
+        }
+      },
+      {
+        "id": "hist_escape_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "nsenter --target=1 "
+        }
+      },
+      {
+        "id": "hist_escape_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "-a -t 1 "
+        }
+      },
+      {
+        "id": "hist_escape_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "chroot /host"
+        }
+      },
+      {
+        "id": "hist_escape_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/proc/1/root"
+        }
+      },
+      {
+        "id": "hist_escape_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/proc/1/ns/"
+        }
+      },
+      {
+        "id": "hist_escape_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "release_agent"
+        }
+      },
+      {
+        "id": "hist_escape_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "serviceaccount/token"
+        }
+      },
+      {
+        "id": "hist_escape_w11",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6690
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "get secrets -A"
+        }
+      },
+      {
+        "id": "hist_escape_w12",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6860
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "get secrets --all-namespaces"
+        }
+      },
+      {
+        "id": "hist_escape_w13",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 7030
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "deepce"
+        }
+      },
+      {
+        "id": "hist_escape_w14",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 7200
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "amicontained"
+        }
+      },
+      {
+        "id": "hist_escape_w15",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 7370
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "peirates"
+        }
+      },
+      {
+        "id": "hist_escape_w16",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 7540
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "kubeletctl"
+        }
+      },
+      {
+        "id": "hist_escape_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_escape_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_escape_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_escape_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_escape_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_escape_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_escape_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_escape_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_escape_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_escape_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_escape_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_escape_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_escape_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_escape_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_escape_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_escape_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_escape_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_escape_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_escape_w15",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_escape_w16",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_escape",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_escape_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_escape_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_escape_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_escape_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Container escape review (host namespaces and filesystem, release_agent and core_pattern, the container runtime, the cluster's credentials) on this host, Tetragon over the last 7 days and the host now:\n- Into the host: nsenter into PID 1, chroot into /host or /proc/1/root, a disk mounted by a process with no login, /proc/1/root or /proc/1/ns used, or an escape kit (deepce, amicontained, CDK, peirates, BOtB, kubeletctl), in Wazuh: {{1}}\n- The kernel's helpers: release_agent written, a program piped into core_pattern, or a cgroup mounted in a staging folder, in Wazuh: {{2}}\n- The runtime: its socket (docker.sock, containerd.sock) called directly, or a container started with nsenter, chroot, / mounted writable, hostPID or a privileged host-PID shell, in Wazuh: {{3}}\n- The cluster's credentials: secrets listed across every namespace, a service account token read by hand or through kubectl exec, the API or the kubelet called with curl from a shell, in Wazuh: {{4}}\n- release_agent or core_pattern set on the host now to anything but the system's own (systemd, apport, systemd-coredump, ABRT): {{5}}\n- Processes running now in an escape (nsenter into PID 1, chroot into the host, an escape kit, a token read): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "host_escape",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "kernel_helpers",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "runtime_abuse",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "k8s_credentials",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "hook_values",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "proc_escape",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Container escape review, history and connections:\n- Shell history lines naming an escape (nsenter into PID 1, chroot /host, release_agent, a service account token, secrets across every namespace, an escape kit), in the host's users' and the containers' own history: {{1}}\n- All shell history lines about containers, the runtime's socket, the kubelet or the cluster's secrets (the lines above included): {{2}}\n- Shells, curl, wget, Python or busybox connected now to the Docker API (2375, 2376), the kubelet (10250, 10255) or etcd (2379, 2380): {{3}}\n- All connections now to those ports (the cluster's own components included): {{4}}\n- docker, kubectl, crictl, ctr, nsenter, runc or unshare run by a logged-in person, in Wazuh: {{5}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "hist_escape",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "hist_all",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "api_clients",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "net_all",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "container_cli",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Of the escape processes' programs, the ones VirusTotal engines flag as malicious: {{1}}. Earlier cases involving this host: {{2}}.\nIf a container broke out, treat the whole node as compromised: the attacker was root on it. (1) Find the container it came from (the search results' parent processes and working folders, `docker ps` or `crictl ps` on the node) and keep its image, its layer and its logs before removing it; then fix how it got in (the exploited application). (2) Put back what the escape changed: an empty release_agent, the system's core_pattern, and look for what the attacker left on the node through it: new SSH keys in `.ssh/authorized_keys`, users, cron jobs, systemd units, static pods in /etc/kubernetes/manifests. (3) Rotate every credential the node holds: the kubelet's certificate, every service account token of the pods on it (a token read by hand is stolen: delete and recreate that service account's secrets or bound tokens), the secrets listed, cloud credentials in the node's metadata and any registry password. (4) Close the way out: no privileged pods, no hostPID, hostPath of / or docker.sock mounts outside reviewed system workloads (Pod Security Admission restricted or baseline), and the kubelet's API not anonymous. (5) Check the other nodes and the cluster's audit log for the same service account or user. A documented node shell (`kubectl debug node/...` then chroot /host, node-shell) is the same technique: confirm it with the administrator who ran it and close it as benign.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "escape_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 7710
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_escape",
+            "path": "events"
+          },
+          "source2": {
+            "node": "kernel_helpers",
+            "path": "events"
+          },
+          "source3": {
+            "node": "runtime_abuse",
+            "path": "events"
+          },
+          "source4": {
+            "node": "k8s_credentials",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "hook_values",
+            "path": "items"
+          },
+          "source2": {
+            "node": "proc_escape",
+            "path": "items"
+          },
+          "source3": {
+            "node": "api_clients",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_escape",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 910
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "container-escape-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1611"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1610"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "attack.t1613"
+        }
+      },
+      {
+        "id": "v_technique_4",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 910
+        },
+        "inputs": {
+          "tag": "attack.t1552.007"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 4480,
+          "y": 1080
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "question": "Container escape evidence (nsenter into the host, release_agent or core_pattern abuse, the runtime's socket used, the cluster's credentials read) was found on this Linux host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 1250
+        },
+        "inputs": {
+          "tag": "container-escape-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 2080,
+          "y": 7880
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "host_escape",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "kernel_helpers",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "runtime_abuse",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "k8s_credentials",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "container_cli",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "hooks",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "net",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "procs",
+        "target": "proc_escape_w1"
+      },
+      {
+        "source": "procs",
+        "target": "proc_escape_w2"
+      },
+      {
+        "source": "procs",
+        "target": "proc_escape_w3"
+      },
+      {
+        "source": "procs",
+        "target": "proc_escape_w4"
+      },
+      {
+        "source": "procs",
+        "target": "proc_escape_w5"
+      },
+      {
+        "source": "procs",
+        "target": "proc_escape_w6"
+      },
+      {
+        "source": "procs",
+        "target": "proc_escape_w7"
+      },
+      {
+        "source": "procs",
+        "target": "proc_escape_w8"
+      },
+      {
+        "source": "procs",
+        "target": "proc_escape_w9"
+      },
+      {
+        "source": "procs",
+        "target": "proc_escape_w10"
+      },
+      {
+        "source": "procs",
+        "target": "proc_escape_w11"
+      },
+      {
+        "source": "procs",
+        "target": "proc_escape_w12"
+      },
+      {
+        "source": "procs",
+        "target": "proc_escape_w13"
+      },
+      {
+        "source": "procs",
+        "target": "proc_escape_w14"
+      },
+      {
+        "source": "procs",
+        "target": "proc_escape_w15"
+      },
+      {
+        "source": "proc_escape_w1",
+        "target": "proc_escape_m1_1"
+      },
+      {
+        "source": "proc_escape_w2",
+        "target": "proc_escape_m1_1"
+      },
+      {
+        "source": "proc_escape_w3",
+        "target": "proc_escape_m1_1"
+      },
+      {
+        "source": "proc_escape_w4",
+        "target": "proc_escape_m1_1"
+      },
+      {
+        "source": "proc_escape_w5",
+        "target": "proc_escape_m1_2"
+      },
+      {
+        "source": "proc_escape_w6",
+        "target": "proc_escape_m1_2"
+      },
+      {
+        "source": "proc_escape_w7",
+        "target": "proc_escape_m1_2"
+      },
+      {
+        "source": "proc_escape_w8",
+        "target": "proc_escape_m1_2"
+      },
+      {
+        "source": "proc_escape_w9",
+        "target": "proc_escape_m1_3"
+      },
+      {
+        "source": "proc_escape_w10",
+        "target": "proc_escape_m1_3"
+      },
+      {
+        "source": "proc_escape_w11",
+        "target": "proc_escape_m1_3"
+      },
+      {
+        "source": "proc_escape_w12",
+        "target": "proc_escape_m1_3"
+      },
+      {
+        "source": "proc_escape_w13",
+        "target": "proc_escape_m1_4"
+      },
+      {
+        "source": "proc_escape_w14",
+        "target": "proc_escape_m1_4"
+      },
+      {
+        "source": "proc_escape_w15",
+        "target": "proc_escape_m1_4"
+      },
+      {
+        "source": "proc_escape_m1_1",
+        "target": "proc_escape"
+      },
+      {
+        "source": "proc_escape_m1_2",
+        "target": "proc_escape"
+      },
+      {
+        "source": "proc_escape_m1_3",
+        "target": "proc_escape"
+      },
+      {
+        "source": "proc_escape_m1_4",
+        "target": "proc_escape"
+      },
+      {
+        "source": "history",
+        "target": "hist_escape_w1"
+      },
+      {
+        "source": "history",
+        "target": "hist_escape_w2"
+      },
+      {
+        "source": "history",
+        "target": "hist_escape_w3"
+      },
+      {
+        "source": "history",
+        "target": "hist_escape_w4"
+      },
+      {
+        "source": "history",
+        "target": "hist_escape_w5"
+      },
+      {
+        "source": "history",
+        "target": "hist_escape_w6"
+      },
+      {
+        "source": "history",
+        "target": "hist_escape_w7"
+      },
+      {
+        "source": "history",
+        "target": "hist_escape_w8"
+      },
+      {
+        "source": "history",
+        "target": "hist_escape_w9"
+      },
+      {
+        "source": "history",
+        "target": "hist_escape_w10"
+      },
+      {
+        "source": "history",
+        "target": "hist_escape_w11"
+      },
+      {
+        "source": "history",
+        "target": "hist_escape_w12"
+      },
+      {
+        "source": "history",
+        "target": "hist_escape_w13"
+      },
+      {
+        "source": "history",
+        "target": "hist_escape_w14"
+      },
+      {
+        "source": "history",
+        "target": "hist_escape_w15"
+      },
+      {
+        "source": "history",
+        "target": "hist_escape_w16"
+      },
+      {
+        "source": "hist_escape_w1",
+        "target": "hist_escape_m1_1"
+      },
+      {
+        "source": "hist_escape_w2",
+        "target": "hist_escape_m1_1"
+      },
+      {
+        "source": "hist_escape_w3",
+        "target": "hist_escape_m1_1"
+      },
+      {
+        "source": "hist_escape_w4",
+        "target": "hist_escape_m1_1"
+      },
+      {
+        "source": "hist_escape_w5",
+        "target": "hist_escape_m1_2"
+      },
+      {
+        "source": "hist_escape_w6",
+        "target": "hist_escape_m1_2"
+      },
+      {
+        "source": "hist_escape_w7",
+        "target": "hist_escape_m1_2"
+      },
+      {
+        "source": "hist_escape_w8",
+        "target": "hist_escape_m1_2"
+      },
+      {
+        "source": "hist_escape_w9",
+        "target": "hist_escape_m1_3"
+      },
+      {
+        "source": "hist_escape_w10",
+        "target": "hist_escape_m1_3"
+      },
+      {
+        "source": "hist_escape_w11",
+        "target": "hist_escape_m1_3"
+      },
+      {
+        "source": "hist_escape_w12",
+        "target": "hist_escape_m1_3"
+      },
+      {
+        "source": "hist_escape_w13",
+        "target": "hist_escape_m1_4"
+      },
+      {
+        "source": "hist_escape_w14",
+        "target": "hist_escape_m1_4"
+      },
+      {
+        "source": "hist_escape_w15",
+        "target": "hist_escape_m1_4"
+      },
+      {
+        "source": "hist_escape_w16",
+        "target": "hist_escape_m1_4"
+      },
+      {
+        "source": "hist_escape_m1_1",
+        "target": "hist_escape"
+      },
+      {
+        "source": "hist_escape_m1_2",
+        "target": "hist_escape"
+      },
+      {
+        "source": "hist_escape_m1_3",
+        "target": "hist_escape"
+      },
+      {
+        "source": "hist_escape_m1_4",
+        "target": "hist_escape"
+      },
+      {
+        "source": "net",
+        "target": "api_clients_w1"
+      },
+      {
+        "source": "net",
+        "target": "api_clients_w2"
+      },
+      {
+        "source": "net",
+        "target": "api_clients_w3"
+      },
+      {
+        "source": "net",
+        "target": "api_clients_w4"
+      },
+      {
+        "source": "net",
+        "target": "api_clients_w5"
+      },
+      {
+        "source": "net",
+        "target": "api_clients_w6"
+      },
+      {
+        "source": "net",
+        "target": "api_clients_w7"
+      },
+      {
+        "source": "net",
+        "target": "api_clients_w8"
+      },
+      {
+        "source": "net",
+        "target": "api_clients_w9"
+      },
+      {
+        "source": "net",
+        "target": "api_clients_w10"
+      },
+      {
+        "source": "api_clients_w1",
+        "target": "api_clients_m1_1"
+      },
+      {
+        "source": "api_clients_w2",
+        "target": "api_clients_m1_1"
+      },
+      {
+        "source": "api_clients_w3",
+        "target": "api_clients_m1_1"
+      },
+      {
+        "source": "api_clients_w4",
+        "target": "api_clients_m1_1"
+      },
+      {
+        "source": "api_clients_w5",
+        "target": "api_clients_m1_2"
+      },
+      {
+        "source": "api_clients_w6",
+        "target": "api_clients_m1_2"
+      },
+      {
+        "source": "api_clients_w7",
+        "target": "api_clients_m1_2"
+      },
+      {
+        "source": "api_clients_w8",
+        "target": "api_clients_m1_2"
+      },
+      {
+        "source": "api_clients_w9",
+        "target": "api_clients_m1_3"
+      },
+      {
+        "source": "api_clients_w10",
+        "target": "api_clients_m1_3"
+      },
+      {
+        "source": "api_clients_m1_1",
+        "target": "api_clients"
+      },
+      {
+        "source": "api_clients_m1_2",
+        "target": "api_clients"
+      },
+      {
+        "source": "api_clients_m1_3",
+        "target": "api_clients"
+      },
+      {
+        "source": "hooks",
+        "target": "hook_values"
+      },
+      {
+        "source": "proc_escape",
+        "target": "escape_hashes"
+      },
+      {
+        "source": "escape_hashes",
+        "target": "escape_vt"
+      },
+      {
+        "source": "escape_vt",
+        "target": "escape_malicious"
+      },
+      {
+        "source": "net",
+        "target": "net_all"
+      },
+      {
+        "source": "history",
+        "target": "hist_all"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_4"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "host_escape",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "kernel_helpers",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "runtime_abuse",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "k8s_credentials",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "container_cli",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "hooks",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "net",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}
