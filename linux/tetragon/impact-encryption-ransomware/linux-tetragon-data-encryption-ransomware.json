@@ -1,0 +1,2082 @@
+{
+  "schema_version": 1,
+  "slug": "linux-tetragon-data-encryption-ransomware",
+  "name": "Tetragon: ransomware (files encrypted with gpg or openssl, data wiped, reboot)",
+  "description": "Use it on a Tetragon alert for file encryption with gpg, openssl, ccencrypt or a password-protected 7z, a disk or log overwritten with dd or shred, or a reboot or shutdown on a Linux host. It searches the host's last 24 hours in Wazuh for files encrypted one by one and in loops, data wiped, reboots and what stops recovery (backups and snapshots deleted, databases stopped), leaving out decryption, certificate work, package keys, backup tools and the Wazuh agent's own checks; reads the encryption and wiping tools running now, ransom notes in the home and data folders, the users' shell history and the last three days' logins; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "encrypt_exec",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_exec_parent_arguments:(*duplicity* OR *deja\\-dup*) AND ((data_process_exec_process_binary:(\\/usr\\/bin\\/gpg OR \\/usr\\/bin\\/gpg2 OR \\/bin\\/gpg OR \\/bin\\/gpg2) AND data_process_exec_process_arguments:/(.*[ ])?(\\-c|\\-e|\\-ce|\\-se|\\-\\-symmetric|\\-\\-encrypt|\\-\\-encrypt\\-files)([ ].*)?/) OR (data_process_exec_process_binary:(\\/usr\\/bin\\/openssl OR \\/bin\\/openssl) AND data_process_exec_process_arguments:/((enc[ ].*\\-(aes|des|chacha|bf|camellia|aria|sm4|seed|idea|cast|rc4).*)|((aes|des|chacha20|camellia|aria|bf)[a-z0-9\\-]*[ ].*)|((rsautl|pkeyutl|smime|cms)[ ].*\\-encrypt.*))/ AND NOT data_process_exec_process_arguments:/(.*[ ])?(\\-d|\\-\\-decrypt|\\-decrypt)([ ].*)?/) OR (data_process_exec_process_binary:(\\/usr\\/bin\\/ccencrypt OR \\/usr\\/bin\\/ccrypt OR \\/bin\\/ccencrypt OR \\/bin\\/ccrypt) AND NOT data_process_exec_process_arguments:/(.*[ ])?(\\-d|\\-\\-decrypt|\\-c|\\-\\-cat|\\-V|\\-\\-version|\\-h|\\-\\-help|\\-L|\\-\\-license)([ ].*)?/) OR (data_process_exec_process_binary:(*\\/7z OR *\\/7za OR *\\/7zz OR *\\/7zr) AND data_process_exec_process_arguments:/a[ ].*/ AND data_process_exec_process_arguments:/(.*[ ])?\\-p[^ ]+([ ].*)?/) OR (data_process_exec_process_binary:(\\/usr\\/bin\\/zip OR \\/bin\\/zip) AND data_process_exec_process_arguments:/(.*[ ])?(\\-e|\\-P|\\-\\-encrypt|\\-\\-password)([ ].*)?/))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "bulk_encrypt",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_exec_parent_arguments:(*duplicity* OR *deja\\-dup*) AND ((data_process_exec_parent_binary:(*\\/find OR *\\/xargs OR *\\/parallel) AND ((data_process_exec_process_binary:(\\/usr\\/bin\\/gpg OR \\/usr\\/bin\\/gpg2 OR \\/bin\\/gpg OR \\/bin\\/gpg2) AND data_process_exec_process_arguments:/(.*[ ])?(\\-c|\\-e|\\-ce|\\-se|\\-\\-symmetric|\\-\\-encrypt|\\-\\-encrypt\\-files)([ ].*)?/) OR (data_process_exec_process_binary:(\\/usr\\/bin\\/openssl OR \\/bin\\/openssl) AND data_process_exec_process_arguments:/((enc[ ].*\\-(aes|des|chacha|bf|camellia|aria|sm4|seed|idea|cast|rc4).*)|((aes|des|chacha20|camellia|aria|bf)[a-z0-9\\-]*[ ].*)|((rsautl|pkeyutl|smime|cms)[ ].*\\-encrypt.*))/ AND NOT data_process_exec_process_arguments:/(.*[ ])?(\\-d|\\-\\-decrypt|\\-decrypt)([ ].*)?/) OR (data_process_exec_process_binary:(\\/usr\\/bin\\/ccencrypt OR \\/usr\\/bin\\/ccrypt OR \\/bin\\/ccencrypt OR \\/bin\\/ccrypt) AND NOT data_process_exec_process_arguments:/(.*[ ])?(\\-d|\\-\\-decrypt|\\-c|\\-\\-cat|\\-V|\\-\\-version|\\-h|\\-\\-help|\\-L|\\-\\-license)([ ].*)?/) OR (data_process_exec_process_binary:(*\\/7z OR *\\/7za OR *\\/7zz OR *\\/7zr) AND data_process_exec_process_arguments:/a[ ].*/ AND data_process_exec_process_arguments:/(.*[ ])?\\-p[^ ]+([ ].*)?/) OR (data_process_exec_process_binary:(\\/usr\\/bin\\/zip OR \\/bin\\/zip) AND data_process_exec_process_arguments:/(.*[ ])?(\\-e|\\-P|\\-\\-encrypt|\\-\\-password)([ ].*)?/))) OR (data_process_exec_process_binary:(\\/usr\\/bin\\/bash OR \\/usr\\/bin\\/sh OR \\/usr\\/bin\\/dash OR \\/usr\\/bin\\/zsh OR \\/bin\\/bash OR \\/bin\\/sh OR \\/bin\\/dash OR \\/bin\\/zsh) AND data_process_exec_process_arguments:/.*(find[ ].*\\-exec|xargs|parallel|for[ ].*do|while[ ].*do)[ ].*(gpg2?[ ]([^;|]*[ ])?(\\-c|\\-e|\\-\\-symmetric|\\-\\-encrypt)[ ]|openssl[ ]+(enc[ ]+\\-[a-z]|rsautl|pkeyutl|aes)|ccencrypt|ccrypt[ ]|7z[az]?[ ]+a[ ].*\\-p|shred[ ]).*/))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "wipe_exec",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND ((data_process_exec_process_binary:(\\/usr\\/bin\\/dd OR \\/bin\\/dd) AND data_process_exec_process_arguments:(*if\\=\\/dev\\/zero* OR *if\\=\\/dev\\/urandom* OR *if\\=\\/dev\\/random*) AND data_process_exec_process_arguments:(*of\\=\\/dev\\/sd* OR *of\\=\\/dev\\/nvme* OR *of\\=\\/dev\\/vd* OR *of\\=\\/dev\\/xvd* OR *of\\=\\/dev\\/hd* OR *of\\=\\/dev\\/mapper\\/* OR *of\\=\\/dev\\/md* OR *of\\=\\/dev\\/dm\\-* OR *of\\=\\/var\\/log\\/* OR *of\\=\\/boot\\/* OR *of\\=\\/var\\/lib\\/mysql* OR *of\\=\\/var\\/lib\\/postgresql* OR *of\\=\\/var\\/lib\\/mongodb* OR *of\\=\\/var\\/backups* OR *of\\=\\/backup* OR *of\\=\\/srv\\/* OR *of\\=\\/var\\/www\\/*)) OR (data_process_exec_process_binary:(\\/usr\\/bin\\/shred OR \\/bin\\/shred) AND data_process_exec_process_arguments:(*\\/dev\\/sd* OR *\\/dev\\/nvme* OR *\\/dev\\/vd* OR *\\/dev\\/xvd* OR *\\/dev\\/mapper\\/* OR *\\/var\\/log\\/* OR *\\/var\\/lib\\/mysql* OR *\\/var\\/lib\\/postgresql* OR *\\/var\\/backups* OR *\\/backup* OR *\\/srv\\/* OR *\\/var\\/www\\/*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "reboot_exec",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_exec_parent_arguments:*unattended\\-upgrade* AND ((data_process_exec_process_binary:(\\/usr\\/sbin\\/shutdown OR \\/sbin\\/shutdown OR \\/usr\\/sbin\\/reboot OR \\/sbin\\/reboot OR \\/usr\\/sbin\\/halt OR \\/sbin\\/halt OR \\/usr\\/sbin\\/poweroff OR \\/sbin\\/poweroff) AND NOT data_process_exec_process_arguments:/(.*[ ])?\\-c([ ].*)?/) OR (data_process_exec_process_binary:(\\/usr\\/bin\\/systemctl OR \\/bin\\/systemctl) AND data_process_exec_process_arguments:/(.*[ ])?(reboot|poweroff|halt|kexec)([ ].*)?/) OR (data_process_exec_process_binary:(\\/usr\\/sbin\\/telinit OR \\/sbin\\/telinit OR \\/usr\\/sbin\\/init OR \\/sbin\\/init) AND data_process_exec_process_arguments:(0 OR 6)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "recovery_inhibit",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND ((data_process_exec_process_binary:(\\/usr\\/sbin\\/lvremove OR \\/sbin\\/lvremove)) OR (data_process_exec_process_binary:(*\\/zfs) AND data_process_exec_process_arguments:destroy*) OR (data_process_exec_process_binary:(*\\/btrfs) AND data_process_exec_process_arguments:/subvolume[ ]+delete.*/) OR (data_process_exec_process_binary:(\\/usr\\/bin\\/rm OR \\/bin\\/rm) AND data_process_exec_process_arguments:(*\\/var\\/backups* OR *\\/backup* OR *.bak* OR *.snapshot*)) OR (data_process_exec_process_binary:(\\/usr\\/bin\\/systemctl OR \\/bin\\/systemctl) AND data_process_exec_process_arguments:/(.*[ ])?(stop|disable|kill|mask)[ ].*(mysql|mariadb|postgresql|mongod|redis|docker|containerd|libvirtd|elasticsearch|nginx|apache2|httpd).*/) OR (data_process_exec_process_binary:(\\/usr\\/bin\\/crontab OR \\/bin\\/crontab) AND data_process_exec_process_arguments:/(.*[ ])?\\-r([ ].*)?/))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"processRegex\", \"value\": \"^(gpg|gpg2|openssl|ccencrypt|ccrypt|7z|7za|7zz|zip|dd|shred)$\"}]}"
+        }
+      },
+      {
+        "id": "crypt_words_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "--symmetric"
+        }
+      },
+      {
+        "id": "crypt_words_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "--encrypt"
+        }
+      },
+      {
+        "id": "crypt_words_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "gpg -c"
+        }
+      },
+      {
+        "id": "crypt_words_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "gpg -e"
+        }
+      },
+      {
+        "id": "crypt_words_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-encrypt"
+        }
+      },
+      {
+        "id": "crypt_words_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "enc -aes"
+        }
+      },
+      {
+        "id": "crypt_words_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "enc -chacha"
+        }
+      },
+      {
+        "id": "crypt_words_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "openssl aes-"
+        }
+      },
+      {
+        "id": "crypt_words_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "ccencrypt"
+        }
+      },
+      {
+        "id": "crypt_words_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "ccrypt"
+        }
+      },
+      {
+        "id": "crypt_words_w11",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "7z a -p"
+        }
+      },
+      {
+        "id": "crypt_words_w12",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "zip -p"
+        }
+      },
+      {
+        "id": "crypt_words_w13",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "shred"
+        }
+      },
+      {
+        "id": "crypt_words_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "crypt_words_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "crypt_words_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "crypt_words_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "crypt_words_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "crypt_words_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "crypt_words_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "crypt_words_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "crypt_words_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "crypt_words_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "crypt_words_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "crypt_words_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "crypt_words_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "crypt_words_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "crypt_words_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "crypt_words_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "crypt_words_w13",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "crypt_words",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "crypt_words_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "crypt_words_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "crypt_words_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "crypt_words_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "crypt_no_decrypt",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "crypt_words",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "--decrypt"
+        }
+      },
+      {
+        "id": "crypt_only",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "crypt_no_decrypt",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "duplicity"
+        }
+      },
+      {
+        "id": "dd_random_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "if=/dev/zero"
+        }
+      },
+      {
+        "id": "dd_random_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "if=/dev/urandom"
+        }
+      },
+      {
+        "id": "dd_random_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "if=/dev/random"
+        }
+      },
+      {
+        "id": "dd_random",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "dd_random_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dd_random_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "dd_random_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dd_wipe_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "dd_random",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "of=/dev/sd"
+        }
+      },
+      {
+        "id": "dd_wipe_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "dd_random",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "of=/dev/nvme"
+        }
+      },
+      {
+        "id": "dd_wipe_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "dd_random",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "of=/dev/vd"
+        }
+      },
+      {
+        "id": "dd_wipe_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "dd_random",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "of=/dev/xvd"
+        }
+      },
+      {
+        "id": "dd_wipe_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "dd_random",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "of=/dev/hd"
+        }
+      },
+      {
+        "id": "dd_wipe_w6",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "dd_random",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "of=/dev/mapper"
+        }
+      },
+      {
+        "id": "dd_wipe_w7",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "dd_random",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "of=/dev/md"
+        }
+      },
+      {
+        "id": "dd_wipe_w8",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "dd_random",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "of=/dev/dm-"
+        }
+      },
+      {
+        "id": "dd_wipe_w9",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "dd_random",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "of=/var/log/"
+        }
+      },
+      {
+        "id": "dd_wipe_w10",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "dd_random",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "of=/boot/"
+        }
+      },
+      {
+        "id": "dd_wipe_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "dd_wipe_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dd_wipe_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "dd_wipe_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "dd_wipe_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dd_wipe_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "dd_wipe_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dd_wipe_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "dd_wipe_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "dd_wipe_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dd_wipe_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "dd_wipe_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dd_wipe_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dd_wipe",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "dd_wipe_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dd_wipe_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "dd_wipe_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "crypt_running",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "crypt_only",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dd_wipe",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "notes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{root,home/*,srv,opt,var/www,var/backups,var/lib/mysql,var/lib/postgresql,var/lib/pgsql,data,mnt,tmp}/**/*{README,Readme,readme,DECRYPT,Decrypt,decrypt,RECOVER,Recover,recover,RESTORE,Restore,restore,HOW_TO,How_To,how_to,HOW-TO,How-To,how-to,RANSOM,Ransom,ransom,UNLOCK,Unlock,unlock,!!!}*\"}, {\"key\": \"GrepRegex\", \"value\": \"(?i)(your (files|data|documents|servers?|network|company|databases?) (have|has|are|were) (been )?(encrypted|locked|stolen)|all (of )?your (files|data) (have|has|are|were) (been )?(encrypted|locked)|\\\\.onion\\\\b|to decrypt (your|the|all) files|recover your (files|data)|do not (rename|modify|delete) (the )?encrypted|(pay|paid|payment)[^.]{0,40}(bitcoin|btc|monero|xmr)|(bitcoin|btc|monero|xmr) (wallet|address))\"}]}"
+        }
+      },
+      {
+        "id": "notes_found",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "notes",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)((find\\\\b[^;|]*-exec|xargs|\\\\bparallel\\\\b|\\\\bfor\\\\b[^;]*;\\\\s*do|\\\\bwhile\\\\b[^;]*;\\\\s*do)[^|]*?(gpg2?\\\\s([^;|]*\\\\s)?(-c|-e|--symmetric|--encrypt)\\\\s|openssl\\\\s+(enc\\\\s+-(aes|des|chacha|bf|camellia|aria)|rsautl\\\\s[^;|]*-encrypt|pkeyutl\\\\s[^;|]*-encrypt|aes-)|ccencrypt\\\\b|ccrypt\\\\s|7z[az]?\\\\s+a\\\\s[^;|]*-p\\\\S|shred\\\\b)|\\\\bdd\\\\s[^;|]*if=/dev/(zero|u?random)[^;|]*of=/dev/(sd|nvme|vd|xvd|hd|md|dm-|mapper)|\\\\bshred\\\\b[^;|]*/dev/(sd|nvme|vd|xvd|hd|md|mapper))\"}]}"
+        }
+      },
+      {
+        "id": "hist_hits",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "logins",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LastUserLogin",
+          "parameters": "{\"env\": [{\"key\": \"recent_x_days\", \"value\": \"3\"}]}"
+        }
+      },
+      {
+        "id": "logins_found",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "logins",
+            "path": "results"
+          },
+          "field": "login_User",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Ransomware review (Tetragon: files encrypted with gpg, openssl, ccencrypt, 7z or zip, data wiped with dd or shred) on this host, last 24 hours:\n- Files encrypted (gpg -c or --encrypt, openssl enc or rsautl -encrypt, ccencrypt, 7z or zip with a password), in Wazuh: {{1}}\n- Encryption in a loop over files (find -exec, xargs, a for or while loop calling the tool), in Wazuh: {{2}}\n- Disks, logs, databases or backups overwritten (dd from /dev/zero or /dev/urandom, shred), in Wazuh: {{3}}\n- Encryption or wiping still running on the host now: {{4}}\n- Ransom note lines in files under the home and data folders (encrypted files, `.onion` addresses, Bitcoin or Monero payment): {{5}}\n- Shell history lines calling an encryption tool in a loop, or overwriting or shredding a disk: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "encrypt_exec",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "bulk_encrypt",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "wipe_exec",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "crypt_running",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "notes_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "hist_hits",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Ransomware, what came with it:\n- Reboots or shutdowns (shutdown, reboot, halt, poweroff, systemctl reboot; unattended-upgrades left out), in Wazuh: {{1}}. Routine on their own; right after encryption, the operator ending the work or locking the owner out.\n- Recovery stopped (snapshots or backups deleted, databases and services stopped, crontabs removed), in Wazuh: {{2}}\n- Interactive logins in the last three days (who could have run it): {{3}}\n- Earlier cases involving this host: {{4}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "reboot_exec",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "recovery_inhibit",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "logins_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 2880,
+          "y": 1930
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "If ransomware is confirmed: (1) contain the host now, and do not reboot or power it off before memory is kept: the key of a running encryptor may still be in memory, and a reboot is what the operator wants. (2) Read the search results and history lines for the folders hit, the file extension, the key or password on the command line (gpg --passphrase, openssl -k or -pass, 7z -p, ccencrypt -K: write it down, it may decrypt the files) and the user (data_process_exec_process_auid is the login user). (3) Find the way in: the interactive logins above, /var/log/auth.log, new SSH keys and users; rotate every credential stored on the host and the SSH keys it trusts. (4) Check the other hosts that user or key can reach for the same commands, and protect the backups first: take them offline before restoring. (5) Restore from backups older than the first encryption seen, and keep a copy of an encrypted file, the ransom note and the shell history for the case. An administrator encrypting one export or wiping a disk they retired is the same command: confirm it with them and close it as benign.\n(Posted via a playbook.)",
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source1": {
+            "node": "encrypt_exec",
+            "path": "events"
+          },
+          "source2": {
+            "node": "bulk_encrypt",
+            "path": "events"
+          },
+          "source3": {
+            "node": "wipe_exec",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "crypt_running",
+            "path": "items"
+          },
+          "source2": {
+            "node": "notes_found",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_hits",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "ransomware-encryption-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1486"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1485"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1529"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5680,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Ransomware evidence (files encrypted with gpg, openssl, ccencrypt, 7z or zip, data wiped, ransom notes) was found on this Linux host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "ransomware-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "encrypt_exec",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "bulk_encrypt",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "wipe_exec",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "reboot_exec",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "recovery_inhibit",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "notes",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "logins",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "procs",
+        "target": "crypt_words_w1"
+      },
+      {
+        "source": "procs",
+        "target": "crypt_words_w2"
+      },
+      {
+        "source": "procs",
+        "target": "crypt_words_w3"
+      },
+      {
+        "source": "procs",
+        "target": "crypt_words_w4"
+      },
+      {
+        "source": "procs",
+        "target": "crypt_words_w5"
+      },
+      {
+        "source": "procs",
+        "target": "crypt_words_w6"
+      },
+      {
+        "source": "procs",
+        "target": "crypt_words_w7"
+      },
+      {
+        "source": "procs",
+        "target": "crypt_words_w8"
+      },
+      {
+        "source": "procs",
+        "target": "crypt_words_w9"
+      },
+      {
+        "source": "procs",
+        "target": "crypt_words_w10"
+      },
+      {
+        "source": "procs",
+        "target": "crypt_words_w11"
+      },
+      {
+        "source": "procs",
+        "target": "crypt_words_w12"
+      },
+      {
+        "source": "procs",
+        "target": "crypt_words_w13"
+      },
+      {
+        "source": "crypt_words_w1",
+        "target": "crypt_words_m1_1"
+      },
+      {
+        "source": "crypt_words_w2",
+        "target": "crypt_words_m1_1"
+      },
+      {
+        "source": "crypt_words_w3",
+        "target": "crypt_words_m1_1"
+      },
+      {
+        "source": "crypt_words_w4",
+        "target": "crypt_words_m1_1"
+      },
+      {
+        "source": "crypt_words_w5",
+        "target": "crypt_words_m1_2"
+      },
+      {
+        "source": "crypt_words_w6",
+        "target": "crypt_words_m1_2"
+      },
+      {
+        "source": "crypt_words_w7",
+        "target": "crypt_words_m1_2"
+      },
+      {
+        "source": "crypt_words_w8",
+        "target": "crypt_words_m1_2"
+      },
+      {
+        "source": "crypt_words_w9",
+        "target": "crypt_words_m1_3"
+      },
+      {
+        "source": "crypt_words_w10",
+        "target": "crypt_words_m1_3"
+      },
+      {
+        "source": "crypt_words_w11",
+        "target": "crypt_words_m1_3"
+      },
+      {
+        "source": "crypt_words_w12",
+        "target": "crypt_words_m1_3"
+      },
+      {
+        "source": "crypt_words_w13",
+        "target": "crypt_words_m1_4"
+      },
+      {
+        "source": "crypt_words_m1_1",
+        "target": "crypt_words"
+      },
+      {
+        "source": "crypt_words_m1_2",
+        "target": "crypt_words"
+      },
+      {
+        "source": "crypt_words_m1_3",
+        "target": "crypt_words"
+      },
+      {
+        "source": "crypt_words_m1_4",
+        "target": "crypt_words"
+      },
+      {
+        "source": "procs",
+        "target": "dd_random_w1"
+      },
+      {
+        "source": "procs",
+        "target": "dd_random_w2"
+      },
+      {
+        "source": "procs",
+        "target": "dd_random_w3"
+      },
+      {
+        "source": "dd_random_w1",
+        "target": "dd_random"
+      },
+      {
+        "source": "dd_random_w2",
+        "target": "dd_random"
+      },
+      {
+        "source": "dd_random_w3",
+        "target": "dd_random"
+      },
+      {
+        "source": "dd_random",
+        "target": "dd_wipe_w1"
+      },
+      {
+        "source": "dd_random",
+        "target": "dd_wipe_w2"
+      },
+      {
+        "source": "dd_random",
+        "target": "dd_wipe_w3"
+      },
+      {
+        "source": "dd_random",
+        "target": "dd_wipe_w4"
+      },
+      {
+        "source": "dd_random",
+        "target": "dd_wipe_w5"
+      },
+      {
+        "source": "dd_random",
+        "target": "dd_wipe_w6"
+      },
+      {
+        "source": "dd_random",
+        "target": "dd_wipe_w7"
+      },
+      {
+        "source": "dd_random",
+        "target": "dd_wipe_w8"
+      },
+      {
+        "source": "dd_random",
+        "target": "dd_wipe_w9"
+      },
+      {
+        "source": "dd_random",
+        "target": "dd_wipe_w10"
+      },
+      {
+        "source": "dd_wipe_w1",
+        "target": "dd_wipe_m1_1"
+      },
+      {
+        "source": "dd_wipe_w2",
+        "target": "dd_wipe_m1_1"
+      },
+      {
+        "source": "dd_wipe_w3",
+        "target": "dd_wipe_m1_1"
+      },
+      {
+        "source": "dd_wipe_w4",
+        "target": "dd_wipe_m1_1"
+      },
+      {
+        "source": "dd_wipe_w5",
+        "target": "dd_wipe_m1_2"
+      },
+      {
+        "source": "dd_wipe_w6",
+        "target": "dd_wipe_m1_2"
+      },
+      {
+        "source": "dd_wipe_w7",
+        "target": "dd_wipe_m1_2"
+      },
+      {
+        "source": "dd_wipe_w8",
+        "target": "dd_wipe_m1_2"
+      },
+      {
+        "source": "dd_wipe_w9",
+        "target": "dd_wipe_m1_3"
+      },
+      {
+        "source": "dd_wipe_w10",
+        "target": "dd_wipe_m1_3"
+      },
+      {
+        "source": "dd_wipe_m1_1",
+        "target": "dd_wipe"
+      },
+      {
+        "source": "dd_wipe_m1_2",
+        "target": "dd_wipe"
+      },
+      {
+        "source": "dd_wipe_m1_3",
+        "target": "dd_wipe"
+      },
+      {
+        "source": "crypt_words",
+        "target": "crypt_no_decrypt"
+      },
+      {
+        "source": "crypt_no_decrypt",
+        "target": "crypt_only"
+      },
+      {
+        "source": "crypt_only",
+        "target": "crypt_running"
+      },
+      {
+        "source": "dd_wipe",
+        "target": "crypt_running"
+      },
+      {
+        "source": "notes",
+        "target": "notes_found"
+      },
+      {
+        "source": "history",
+        "target": "hist_hits"
+      },
+      {
+        "source": "logins",
+        "target": "logins_found"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "encrypt_exec",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "bulk_encrypt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "wipe_exec",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "reboot_exec",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "recovery_inhibit",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "notes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "logins",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

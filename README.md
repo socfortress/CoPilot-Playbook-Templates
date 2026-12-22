@@ -180,3 +180,26 @@ Sub-playbook blocks may name only templates (`"playbook": "template:<slug>"`), n
 - [`windows/usb/event-id-2003-1006-usb-storage`](windows/usb/event-id-2003-1006-usb-storage/): USB storage connected: mass copy or autorun execution
 - [`windows/wmi-activity/event-id-5861-permanent-consumer`](windows/wmi-activity/event-id-5861-permanent-consumer/): WMI-Activity 5861: permanent WMI event consumer persistence
 <!-- windows-attack-playbooks:end -->
+
+<!-- linux-attack-playbooks:start -->
+## Linux attack playbooks
+
+16 playbooks, one per attack as Tetragon or the Linux logs reveal it:
+
+- [`linux/tetragon/collection-input-screen-capture`](linux/tetragon/collection-input-screen-capture/): Tetragon: keylogger, screen and clipboard capture, browser stores
+- [`linux/tetragon/credential-access-ssh-keys-secrets`](linux/tetragon/credential-access-ssh-keys-secrets/): Tetragon: SSH key and credential theft (keys copied, cloud secrets, LaZagne)
+- [`linux/tetragon/defense-evasion-impair-defenses`](linux/tetragon/defense-evasion-impair-defenses/): Tetragon: security controls switched off (firewall, SELinux, EDR, audit agents)
+- [`linux/tetragon/defense-evasion-log-tampering`](linux/tetragon/defense-evasion-log-tampering/): Tetragon: covering tracks (shell history wiped, logs deleted, logging stopped)
+- [`linux/tetragon/defense-evasion-masquerading-obfuscation`](linux/tetragon/defense-evasion-masquerading-obfuscation/): Tetragon: masquerading and obfuscation (copied shells, hidden folders, padding)
+- [`linux/tetragon/defense-evasion-rogue-ca`](linux/tetragon/defense-evasion-rogue-ca/): Tetragon: rogue root CA certificate trusted (openssl, update-ca-certificates)
+- [`linux/tetragon/discovery-burst`](linux/tetragon/discovery-burst/): Tetragon: hands-on-keyboard discovery burst on a Linux host
+- [`linux/tetragon/download-and-execute`](linux/tetragon/download-and-execute/): Tetragon: download and execute (curl or wget to a shell, payloads run from /tmp)
+- [`linux/tetragon/exfiltration-tunneling`](linux/tetragon/exfiltration-tunneling/): Tetragon: tunnels and exfiltration (cloudflared, ngrok, Tor, uploads, DNS)
+- [`linux/tetragon/impact-cryptomining`](linux/tetragon/impact-cryptomining/): Tetragon: cryptominer (XMRig from /tmp, mining-pool connections, rivals killed)
+- [`linux/tetragon/impact-encryption-ransomware`](linux/tetragon/impact-encryption-ransomware/): Tetragon: ransomware (files encrypted with gpg or openssl, data wiped, reboot)
+- [`linux/tetragon/persistence-accounts-pam-backdoor`](linux/tetragon/persistence-accounts-pam-backdoor/): Tetragon: rogue accounts and PAM backdoors (UID 0 users, PAM changes, SSH keys)
+- [`linux/tetragon/persistence-cron-systemd`](linux/tetragon/persistence-cron-systemd/): Tetragon: scheduled persistence (cron, systemd timers and services, at jobs)
+- [`linux/tetragon/privilege-escalation-sudo-suid`](linux/tetragon/privilege-escalation-sudo-suid/): Tetragon: sudo and setuid privilege escalation (sudoers, chmod +s, linpeas)
+- [`linux/tetragon/reverse-shell`](linux/tetragon/reverse-shell/): Tetragon: reverse shell or interactive shell upgrade on a Linux host
+- [`linux/tetragon/rootkit-kernel-module-ld-preload`](linux/tetragon/rootkit-kernel-module-ld-preload/): Tetragon: kernel and user-space rootkit (insmod, ld.so.preload, process hiding)
+<!-- linux-attack-playbooks:end -->

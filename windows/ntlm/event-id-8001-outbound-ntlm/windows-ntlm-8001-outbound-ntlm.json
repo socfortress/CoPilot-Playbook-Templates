@@ -2,7 +2,7 @@
   "schema_version": 1,
   "slug": "windows-ntlm-8001-outbound-ntlm",
   "name": "NTLM 8001: outbound NTLM, coercion, relay and hash leakage",
-  "description": "Use it on an outgoing NTLM alert (NTLM/Operational 8001) or an authentication coercion alert (PetitPotam, PrinterBug, DFSCoerce). It searches the host's last 24 hours in Wazuh for NTLM sent to a public address, NTLM sent by the computer's own account to a file share or web server, the EFS RPC pipe opened from another host, coercion and relay tools run, and NTLM weakened to send crackable responses; checks the public addresses in VirusTotal; reads the host's own NTLM log for the same, the coercion tools running now, the coercible services, lure files written and its domain role. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "description": "Use it on an outgoing NTLM alert (NTLM/Operational 8001) or an authentication coercion alert (PetitPotam, PrinterBug, DFSCoerce). It searches the host's last 24 hours in Wazuh for NTLM sent to a public address, NTLM sent by the computer's own account to a file share or a WebDAV server, the EFS RPC pipe opened from another host, coercion and relay tools run, and NTLM weakened to send crackable responses; checks the public addresses in VirusTotal; reads the host's own NTLM log for the same, the coercion tools running now, the coercible services, lure files written and its domain role. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
   "tags": [
     "endpoint",
     "hunt",
@@ -110,7 +110,7 @@
         },
         "inputs": {
           "source_name": "Wazuh",
-          "query": "data_win_system_channel:Microsoft-Windows-NTLM\\/Operational AND data_win_system_eventID:8001 AND data_win_eventdata_clientUserName:*$ AND data_win_eventdata_targetName:(cifs* OR CIFS* OR Cifs* OR HTTP* OR http* OR Http*) AND NOT data_win_eventdata_targetName:(*localhost* OR *LOCALHOST* OR *127.0.0.1*)",
+          "query": "data_win_system_channel:Microsoft-Windows-NTLM\\/Operational AND data_win_system_eventID:8001 AND data_win_eventdata_clientUserName:*$ AND (data_win_eventdata_targetName:(cifs* OR CIFS* OR Cifs*) OR (data_win_eventdata_targetName:(HTTP* OR http* OR Http*) AND NOT data_win_eventdata_targetName:*.*)) AND NOT data_win_eventdata_targetName:(*localhost* OR *LOCALHOST* OR *127.0.0.1*)",
           "timerange": "24h",
           "phrase": {
             "entity": "host"
@@ -422,7 +422,7 @@
         }
       },
       {
-        "id": "log_machine_svc_w1",
+        "id": "log_machine_cifs",
         "type": "filter",
         "position": {
           "x": 2480,
@@ -439,7 +439,7 @@
         }
       },
       {
-        "id": "log_machine_svc_w2",
+        "id": "log_machine_http",
         "type": "filter",
         "position": {
           "x": 2480,
@@ -456,19 +456,36 @@
         }
       },
       {
-        "id": "log_machine_svc",
-        "type": "merge",
+        "id": "log_machine_http_short",
+        "type": "filter",
         "position": {
           "x": 2880,
           "y": 400
         },
         "inputs": {
+          "source": {
+            "node": "log_machine_http",
+            "path": "items"
+          },
+          "field": "EventData.TargetName",
+          "operator": "not_contains",
+          "compare": "."
+        }
+      },
+      {
+        "id": "log_machine_svc",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
           "source1": {
-            "node": "log_machine_svc_w1",
+            "node": "log_machine_cifs",
             "path": "items"
           },
           "source2": {
-            "node": "log_machine_svc_w2",
+            "node": "log_machine_http_short",
             "path": "items"
           },
           "dedup": "on"
@@ -478,8 +495,8 @@
         "id": "log_machine_remote",
         "type": "filter",
         "position": {
-          "x": 3280,
-          "y": 230
+          "x": 3680,
+          "y": 60
         },
         "inputs": {
           "source": {
@@ -495,7 +512,7 @@
         "id": "log_machine",
         "type": "filter",
         "position": {
-          "x": 3680,
+          "x": 4080,
           "y": 60
         },
         "inputs": {
@@ -532,7 +549,7 @@
         "type": "virustotal_ioc",
         "position": {
           "x": 4080,
-          "y": 60
+          "y": 230
         },
         "inputs": {
           "ioc": {
@@ -946,7 +963,7 @@
         },
         "inputs": {
           "mode": "text",
-          "template": "Outgoing NTLM review (NTLM 8001, coercion, relay and hash leakage) on this host, Wazuh, last 24 hours:\n- NTLM authentications sent to a server named by a public IP address (private, VPN, CGNAT and reserved ranges left out; a hash sent to the internet): {{1}}\n- Public addresses they went to (each once, from up to 25 events): {{2}}\n- NTLM authentications by this computer's own account (a name ending in $) to a file share or web server (what an authentication coercion attack makes a server do): {{3}}\n- The EFS RPC pipe (efsrpc, used by PetitPotam and Coercer) opened over IPC$ from another host (Security 5145, only where detailed file share auditing is on): {{4}}\n- Coercion and relay tools run on this host (PetitPotam, SpoolSample, printerbug, DFSCoerce, ShadowCoerce, Coercer, ntlmrelayx, Inveigh, Responder, RemotePotato0, EfsPotato, ntlm_theft): {{5}}\n- NTLM weakened to send crackable responses (LmCompatibilityLevel 0-2, RestrictSendingNTLMTraffic or NtlmMinClientSec lowered by a process other than Group Policy): {{6}}\n(Posted via a playbook.)",
+          "template": "Outgoing NTLM review (NTLM 8001, coercion, relay and hash leakage) on this host, Wazuh, last 24 hours:\n- NTLM authentications sent to a server named by a public IP address (private, VPN, CGNAT and reserved ranges left out; a hash sent to the internet): {{1}}\n- Public addresses they went to (each once, from up to 25 events): {{2}}\n- NTLM authentications by this computer's own account (a name ending in $) to a file share, or to a web server named by a short name as WebDAV coercion uses (what an authentication coercion attack makes a server do): {{3}}\n- The EFS RPC pipe (efsrpc, used by PetitPotam and Coercer) opened over IPC$ from another host (Security 5145, only where detailed file share auditing is on): {{4}}\n- Coercion and relay tools run on this host (PetitPotam, SpoolSample, printerbug, DFSCoerce, ShadowCoerce, Coercer, ntlmrelayx, Inveigh, Responder, RemotePotato0, EfsPotato, ntlm_theft): {{5}}\n- NTLM weakened to send crackable responses (LmCompatibilityLevel 0-2, RestrictSendingNTLMTraffic or NtlmMinClientSec lowered by a process other than Group Policy): {{6}}\n(Posted via a playbook.)",
           "blank": "not available",
           "value1": {
             "node": "ntlm_public",
@@ -1009,7 +1026,7 @@
         },
         "inputs": {
           "mode": "text",
-          "template": "Outgoing NTLM review, the host itself:\n- Outgoing NTLM authentications in the host's own NTLM log (event 8001; most are ordinary): {{1}}\n- Of them, to a server named by a public IP address: {{2}}\n- Of them, by this computer's own account to a file share or web server (coercion): {{3}}\n- Coercion and relay tools running now: {{4}}\n- Public addresses NTLM went to (Wazuh and the host's log) that VirusTotal engines flag as malicious: {{5}}\n- Tools running now that VirusTotal engines flag as malicious: {{6}}\n(Posted via a playbook.)",
+          "template": "Outgoing NTLM review, the host itself:\n- Outgoing NTLM authentications in the host's own NTLM log (event 8001; most are ordinary): {{1}}\n- Of them, to a server named by a public IP address: {{2}}\n- Of them, by this computer's own account to a file share or a short-named WebDAV server (coercion): {{3}}\n- Coercion and relay tools running now: {{4}}\n- Public addresses NTLM went to (Wazuh and the host's log) that VirusTotal engines flag as malicious: {{5}}\n- Tools running now that VirusTotal engines flag as malicious: {{6}}\n(Posted via a playbook.)",
           "blank": "not available",
           "value1": {
             "node": "log_rows",
@@ -1072,7 +1089,7 @@
         },
         "inputs": {
           "mode": "text",
-          "template": "Context: this host's domain role: {{1}}. Services an attacker can coerce this host through, running (Print Spooler, WebClient, EFS, DFS): {{2}}. Lure files written that make Explorer authenticate to a share (.scf, .library-ms, .searchConnector-ms; NTFS change journal, Windows' own Libraries left out): {{3}}. Earlier cases involving this host: {{4}}.\nIf coercion is confirmed (this computer's account sent NTLM to another host): find where it was relayed. Search the domain controllers, AD CS servers and file servers for a network logon (4624, NTLM) by this computer's account from the address its credentials went to, and AD CS for a certificate issued to this computer then (Web Enrollment, ESC8). If one was issued, revoke it, reset this computer account's password (twice for a domain controller) and look for resource-based constrained delegation written on this computer object. Then close the path: stop the Print Spooler on domain controllers and servers that don't print, apply Microsoft's PetitPotam mitigations (EPA and HTTPS only on AD CS Web Enrollment, the EFS RPC filters), require SMB and LDAP signing.\nIf a hash went to a public address: treat the password of the account in that event as captured, reset it, block the address, block outbound 445 and 139, and remove the lure that sent the host there. If a tool ran here, this host is the attacker's foothold: contain it and find the account that ran it.\n(Posted via a playbook.)",
+          "template": "Context: this host's domain role: {{1}}. Services an attacker can coerce this host through, running (Print Spooler, WebClient, EFS, DFS): {{2}}. Change-journal records of lure files that make Explorer authenticate to a share (.scf, .library-ms, .searchConnector-ms; one file leaves several records; Windows' own Libraries left out): {{3}}. Earlier cases involving this host: {{4}}.\nIf coercion is confirmed (this computer's account sent NTLM to another host): find where it was relayed. Search the domain controllers, AD CS servers and file servers for a network logon (4624, NTLM) by this computer's account from the address its credentials went to, and AD CS for a certificate issued to this computer then (Web Enrollment, ESC8). If one was issued, revoke it, reset this computer account's password (twice for a domain controller) and look for resource-based constrained delegation written on this computer object. Then close the path: stop the Print Spooler on domain controllers and servers that don't print, apply Microsoft's PetitPotam mitigations (EPA and HTTPS only on AD CS Web Enrollment, the EFS RPC filters), require SMB and LDAP signing.\nIf a hash went to a public address: treat the password of the account in that event as captured, reset it, block the address, block outbound 445 and 139, and remove the lure that sent the host there. If a tool ran here, this host is the attacker's foothold: contain it and find the account that ran it.\n(Posted via a playbook.)",
           "blank": "not available",
           "value1": {
             "node": "domain_role",
@@ -1118,7 +1135,7 @@
         "id": "v_any",
         "type": "join",
         "position": {
-          "x": 4880,
+          "x": 5280,
           "y": 230
         },
         "inputs": {}
@@ -1186,7 +1203,7 @@
         "id": "v_signals_2",
         "type": "merge",
         "position": {
-          "x": 4080,
+          "x": 4480,
           "y": 230
         },
         "inputs": {
@@ -1209,7 +1226,7 @@
         "id": "v_hit_2",
         "type": "decision",
         "position": {
-          "x": 4480,
+          "x": 4880,
           "y": 230
         },
         "inputs": {
@@ -1225,7 +1242,7 @@
         "id": "v_quiet_2",
         "type": "decision",
         "position": {
-          "x": 4480,
+          "x": 4880,
           "y": 400
         },
         "inputs": {
@@ -1272,7 +1289,7 @@
         "id": "v_quiet_3",
         "type": "decision",
         "position": {
-          "x": 4880,
+          "x": 5280,
           "y": 400
         },
         "inputs": {
@@ -1288,8 +1305,8 @@
         "id": "v_suspicious_tag",
         "type": "alert_tag",
         "position": {
-          "x": 5280,
-          "y": 230
+          "x": 5680,
+          "y": 60
         },
         "inputs": {
           "tag": "ntlm-coercion-or-leak-suspected"
@@ -1299,8 +1316,8 @@
         "id": "v_technique_1",
         "type": "alert_tag",
         "position": {
-          "x": 5280,
-          "y": 400
+          "x": 5680,
+          "y": 230
         },
         "inputs": {
           "tag": "attack.t1187"
@@ -1310,8 +1327,8 @@
         "id": "v_technique_2",
         "type": "alert_tag",
         "position": {
-          "x": 5280,
-          "y": 570
+          "x": 5680,
+          "y": 400
         },
         "inputs": {
           "tag": "attack.t1557.001"
@@ -1321,8 +1338,8 @@
         "id": "v_in_progress",
         "type": "alert_status",
         "position": {
-          "x": 5280,
-          "y": 740
+          "x": 5680,
+          "y": 570
         },
         "inputs": {
           "status": "IN_PROGRESS"
@@ -1332,7 +1349,7 @@
         "id": "v_ask",
         "type": "prompt",
         "position": {
-          "x": 5680,
+          "x": 6080,
           "y": 60
         },
         "inputs": {
@@ -1344,7 +1361,7 @@
         "id": "v_go_contain",
         "type": "decision",
         "position": {
-          "x": 6080,
+          "x": 6480,
           "y": 60
         },
         "inputs": {
@@ -1360,7 +1377,7 @@
         "id": "v_go_case",
         "type": "decision",
         "position": {
-          "x": 6080,
+          "x": 6480,
           "y": 230
         },
         "inputs": {
@@ -1376,7 +1393,7 @@
         "id": "v_go_benign",
         "type": "decision",
         "position": {
-          "x": 6080,
+          "x": 6480,
           "y": 400
         },
         "inputs": {
@@ -1392,7 +1409,7 @@
         "id": "v_contain",
         "type": "velociraptor_quarantine",
         "position": {
-          "x": 6480,
+          "x": 6880,
           "y": 60
         },
         "inputs": {
@@ -1406,7 +1423,7 @@
         "id": "v_case_join",
         "type": "join",
         "position": {
-          "x": 6880,
+          "x": 7280,
           "y": 60
         },
         "inputs": {}
@@ -1415,7 +1432,7 @@
         "id": "v_case",
         "type": "case_from_alert",
         "position": {
-          "x": 7280,
+          "x": 7680,
           "y": 60
         },
         "inputs": {}
@@ -1424,7 +1441,7 @@
         "id": "v_case_note",
         "type": "case_comment",
         "position": {
-          "x": 7680,
+          "x": 8080,
           "y": 60
         },
         "inputs": {
@@ -1442,7 +1459,7 @@
         "id": "v_benign_tag",
         "type": "alert_tag",
         "position": {
-          "x": 6480,
+          "x": 6880,
           "y": 230
         },
         "inputs": {
@@ -1453,7 +1470,7 @@
         "id": "v_close",
         "type": "alert_status",
         "position": {
-          "x": 6880,
+          "x": 7280,
           "y": 230
         },
         "inputs": {
@@ -1464,8 +1481,8 @@
         "id": "v_clean_tag",
         "type": "alert_tag",
         "position": {
-          "x": 5280,
-          "y": 910
+          "x": 5680,
+          "y": 740
         },
         "inputs": {
           "tag": "outbound-ntlm-reviewed-no-evidence"
@@ -1608,18 +1625,22 @@
       },
       {
         "source": "log_machine_rows",
-        "target": "log_machine_svc_w1"
+        "target": "log_machine_cifs"
       },
       {
         "source": "log_machine_rows",
-        "target": "log_machine_svc_w2"
+        "target": "log_machine_http"
       },
       {
-        "source": "log_machine_svc_w1",
+        "source": "log_machine_http",
+        "target": "log_machine_http_short"
+      },
+      {
+        "source": "log_machine_cifs",
         "target": "log_machine_svc"
       },
       {
-        "source": "log_machine_svc_w2",
+        "source": "log_machine_http_short",
         "target": "log_machine_svc"
       },
       {
