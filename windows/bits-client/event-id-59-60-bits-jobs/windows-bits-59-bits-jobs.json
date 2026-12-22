@@ -1,0 +1,3231 @@
+{
+  "schema_version": 1,
+  "slug": "windows-bits-59-bits-jobs",
+  "name": "BITS-Client 59/60: BITS jobs abused to download or persist",
+  "description": "Use it on a BITS transfer alert (BITS-Client event 59 or 60), or on a bitsadmin or Start-BitsTransfer alert. It searches the host's last 24 hours in Wazuh for BITS transfers and BITS command lines that fetch from a bare public IP address or a paste, file-drop or tunnel host, for jobs given a notify command (SetNotifyCmdLine) and programs the BITS service started, and looks every other host BITS fetched from (outside the big vendors' update services) and every bare address up in VirusTotal. It reads the host's own BITS log (the URLs and the programs that created jobs), its Sysmon log (what the BITS service started), PowerShell script blocks using BITS, and BITS temporary files in user-writable folders. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "bad_transfers",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_channel:Microsoft-Windows-Bits-Client\\/Operational AND data_win_system_eventID:(59 OR 60) AND ((data_win_eventdata_url:/[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+([:\\/].*)?/ AND NOT data_win_eventdata_url:/[Hh][Tt][Tt][Pp][Ss]?:\\/\\/(0|10|127|192[.]168|169[.]254|172[.](1[6-9]|2[0-9]|3[01])|100[.](6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))[.].*/) OR data_win_eventdata_url:(*pastebin.com* OR *paste.ee* OR *hastebin* OR *rentry.co* OR *raw.githubusercontent.com* OR *gist.githubusercontent.com* OR *transfer.sh* OR *\\:\\/\\/temp.sh* OR *\\:\\/\\/file.io* OR *0x0.st* OR *catbox.moe* OR *gofile.io* OR *cdn.discordapp.com* OR *ngrok* OR *trycloudflare.com* OR *dropboxusercontent.com*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "bad_commands",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "((data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:/.*([Bb][Ii][Tt][Ss][Aa][Dd][Mm][Ii][Nn]|[Ss][Tt][Aa][Rr][Tt]\\-[Bb][Ii][Tt][Ss][Tt][Rr][Aa][Nn][Ss][Ff][Ee][Rr]|[Dd][Ee][Ss][Kk][Tt][Oo][Pp][Ii][Mm][Gg][Dd][Oo][Ww][Nn][Ll][Dd][Rr]).*/ AND ((data_win_eventdata_commandLine:/.*[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+.*/ AND NOT data_win_eventdata_commandLine:/.*[Hh][Tt][Tt][Pp][Ss]?:\\/\\/(0|10|127|192[.]168|169[.]254|172[.](1[6-9]|2[0-9]|3[01])|100[.](6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))[.].*/) OR data_win_eventdata_commandLine:(*pastebin.com* OR *paste.ee* OR *hastebin* OR *rentry.co* OR *raw.githubusercontent.com* OR *gist.githubusercontent.com* OR *transfer.sh* OR *\\:\\/\\/temp.sh* OR *\\:\\/\\/file.io* OR *0x0.st* OR *catbox.moe* OR *gofile.io* OR *cdn.discordapp.com* OR *ngrok* OR *trycloudflare.com* OR *dropboxusercontent.com*))) OR (data_win_system_eventID:4104 AND data_win_eventdata_scriptBlockText:/.*([Bb][Ii][Tt][Ss][Aa][Dd][Mm][Ii][Nn]|[Ss][Tt][Aa][Rr][Tt]\\-[Bb][Ii][Tt][Ss][Tt][Rr][Aa][Nn][Ss][Ff][Ee][Rr]).*/ AND ((data_win_eventdata_scriptBlockText:/.*[Hh][Tt][Tt][Pp][Ss]?:\\/\\/[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+.*/ AND NOT data_win_eventdata_scriptBlockText:/.*[Hh][Tt][Tt][Pp][Ss]?:\\/\\/(0|10|127|192[.]168|169[.]254|172[.](1[6-9]|2[0-9]|3[01])|100[.](6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))[.].*/) OR data_win_eventdata_scriptBlockText:(*pastebin.com* OR *paste.ee* OR *hastebin* OR *rentry.co* OR *raw.githubusercontent.com* OR *gist.githubusercontent.com* OR *transfer.sh* OR *\\:\\/\\/temp.sh* OR *\\:\\/\\/file.io* OR *0x0.st* OR *catbox.moe* OR *gofile.io* OR *cdn.discordapp.com* OR *ngrok* OR *trycloudflare.com* OR *dropboxusercontent.com*))))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "notify_set",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "((data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:/.*([Ss][Ee][Tt][Nn][Oo][Tt][Ii][Ff][Yy][Cc][Mm][Dd][Ll][Ii][Nn][Ee]).*/) OR (data_win_system_eventID:4104 AND data_win_eventdata_scriptBlockText:/.*([Ss][Ee][Tt][Nn][Oo][Tt][Ii][Ff][Yy][Cc][Mm][Dd][Ll][Ii][Nn][Ee]).*/))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "notify_runs",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_parentImage:(*\\\\svchost.exe OR *\\\\SVCHOST.EXE OR *\\\\SvcHost.exe) AND data_win_eventdata_parentCommandLine:(*-s?BITS OR *-s?BITS?* OR *-s?bits OR *-s?bits?*) AND NOT data_win_eventdata_image:(*\\\\WerFault.exe OR *\\\\WERFAULT.EXE OR *\\\\werfault.exe OR *\\\\WerFaultSecure.exe OR *\\\\wermgr.exe OR *\\\\WERMGR.EXE OR *\\\\directxdatabaseupdater.exe OR *\\\\DirectXDatabaseUpdater.exe)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "unknown_hosts",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_channel:Microsoft-Windows-Bits-Client\\/Operational AND data_win_system_eventID:59 AND data_win_eventdata_url:* AND NOT data_win_eventdata_url:/[Hh][Tt][Tt][Pp][Ss]?:\\/\\/([^\\/]*[.])?(microsoft[.]com|windowsupdate[.]com|windows[.]com|msn[.]com|live[.]com|office[.]com|office[.]net|microsoftonline[.]com|bing[.]com|skype[.]com|msedge[.]net|gvt1[.]com|gvt2[.]com|google[.]com|adobe[.]com|mozilla[.]net|mozilla[.]org|digicert[.]com|apple[.]com)(:[0-9]+)?([\\/?].*)?/ AND NOT data_win_eventdata_url:/[Hh][Tt][Tt][Pp][Ss]?:\\/\\/(0|10|127|192[.]168|169[.]254|172[.](1[6-9]|2[0-9]|3[01])|100[.](6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))[.].*/",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "bad_transfer_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "bad_transfers",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_url",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "transfer_ips_x",
+        "type": "extract",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "data_win_eventdata_url"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "bad_transfer_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "bad_command_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "bad_commands",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_commandLine",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "command_ips_x",
+        "type": "extract",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "item": "data_win_eventdata_commandLine"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "bad_command_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "bad_ips_unique",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "transfer_ips_x",
+            "path": "items"
+          },
+          "source2": {
+            "node": "command_ips_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "bad_ips",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "bad_ips_unique",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "bad_ips_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "bad_ips",
+          "path": "items"
+        }
+      },
+      {
+        "id": "bad_ips_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "bad_ips_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "unknown_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "unknown_hosts",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_url",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "unknown_domains_x",
+        "type": "extract",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "item": "data_win_eventdata_url"
+          },
+          "kind": "url_domain"
+        },
+        "foreach": {
+          "node": "unknown_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "unknown_domains_unique",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "unknown_domains_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "unknown_domains",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "unknown_domains_unique",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "unknown_domains_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "unknown_domains",
+          "path": "items"
+        }
+      },
+      {
+        "id": "domains_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "unknown_domains_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "bits_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Bits-Client%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(3|59|60)$\"}]}"
+        }
+      },
+      {
+        "id": "ep_drops_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "pastebin.com"
+        }
+      },
+      {
+        "id": "ep_drops_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "paste.ee"
+        }
+      },
+      {
+        "id": "ep_drops_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "hastebin"
+        }
+      },
+      {
+        "id": "ep_drops_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "rentry.co"
+        }
+      },
+      {
+        "id": "ep_drops_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "raw.githubusercontent.com"
+        }
+      },
+      {
+        "id": "ep_drops_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "gist.githubusercontent.com"
+        }
+      },
+      {
+        "id": "ep_drops_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "transfer.sh"
+        }
+      },
+      {
+        "id": "ep_drops_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "://temp.sh"
+        }
+      },
+      {
+        "id": "ep_drops_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "://file.io"
+        }
+      },
+      {
+        "id": "ep_drops_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "0x0.st"
+        }
+      },
+      {
+        "id": "ep_drops_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "catbox.moe"
+        }
+      },
+      {
+        "id": "ep_drops_w12",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "gofile.io"
+        }
+      },
+      {
+        "id": "ep_drops_w13",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "cdn.discordapp.com"
+        }
+      },
+      {
+        "id": "ep_drops_w14",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "ngrok"
+        }
+      },
+      {
+        "id": "ep_drops_w15",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "trycloudflare.com"
+        }
+      },
+      {
+        "id": "ep_drops_w16",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "dropboxusercontent.com"
+        }
+      },
+      {
+        "id": "ep_drops_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_drops_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_drops_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_drops_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_drops_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_drops_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_drops_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_drops_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_drops_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_drops_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_drops_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_drops_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_drops_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_drops_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_drops_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_drops_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_drops_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_drops_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_drops_w15",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_drops_w16",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_drops",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_drops_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_drops_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_drops_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_drops_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_ip_cand_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "://1"
+        }
+      },
+      {
+        "id": "ep_ip_cand_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "://2"
+        }
+      },
+      {
+        "id": "ep_ip_cand_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "://3"
+        }
+      },
+      {
+        "id": "ep_ip_cand_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "://4"
+        }
+      },
+      {
+        "id": "ep_ip_cand_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "://5"
+        }
+      },
+      {
+        "id": "ep_ip_cand_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "://6"
+        }
+      },
+      {
+        "id": "ep_ip_cand_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "://7"
+        }
+      },
+      {
+        "id": "ep_ip_cand_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "://8"
+        }
+      },
+      {
+        "id": "ep_ip_cand_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.url",
+          "operator": "contains",
+          "compare": "://9"
+        }
+      },
+      {
+        "id": "ep_ip_cand_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_ip_cand_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_ip_cand_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_ip_cand_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_ip_cand_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_ip_cand_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_ip_cand_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_ip_cand_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_ip_cand_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_ip_cand_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_ip_cand_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_ip_cand_w9",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_ip_cand",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_ip_cand_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_ip_cand_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_ip_cand_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_ip_x",
+        "type": "extract",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "item": "EventData.url"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "ep_ip_cand",
+          "path": "items"
+        }
+      },
+      {
+        "id": "ep_ip_urls",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_ip_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "ep_odd_creators_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.processPath",
+          "operator": "contains",
+          "compare": "\\bitsadmin.exe"
+        }
+      },
+      {
+        "id": "ep_odd_creators_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.processPath",
+          "operator": "contains",
+          "compare": "\\powershell.exe"
+        }
+      },
+      {
+        "id": "ep_odd_creators_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.processPath",
+          "operator": "contains",
+          "compare": "\\pwsh.exe"
+        }
+      },
+      {
+        "id": "ep_odd_creators_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.processPath",
+          "operator": "contains",
+          "compare": "\\cmd.exe"
+        }
+      },
+      {
+        "id": "ep_odd_creators_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.processPath",
+          "operator": "contains",
+          "compare": "\\rundll32.exe"
+        }
+      },
+      {
+        "id": "ep_odd_creators_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.processPath",
+          "operator": "contains",
+          "compare": "\\regsvr32.exe"
+        }
+      },
+      {
+        "id": "ep_odd_creators_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.processPath",
+          "operator": "contains",
+          "compare": "\\mshta.exe"
+        }
+      },
+      {
+        "id": "ep_odd_creators_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.processPath",
+          "operator": "contains",
+          "compare": "\\wscript.exe"
+        }
+      },
+      {
+        "id": "ep_odd_creators_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.processPath",
+          "operator": "contains",
+          "compare": "\\cscript.exe"
+        }
+      },
+      {
+        "id": "ep_odd_creators_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.processPath",
+          "operator": "contains",
+          "compare": "\\desktopimgdownldr.exe"
+        }
+      },
+      {
+        "id": "ep_odd_creators_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.processPath",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "ep_odd_creators_w12",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6690
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.processPath",
+          "operator": "contains",
+          "compare": "\\AppData\\Local\\Temp\\"
+        }
+      },
+      {
+        "id": "ep_odd_creators_w13",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6860
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_log",
+            "path": "results"
+          },
+          "field": "EventData.processPath",
+          "operator": "contains",
+          "compare": "\\Windows\\Temp\\"
+        }
+      },
+      {
+        "id": "ep_odd_creators_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_odd_creators_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_odd_creators_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_odd_creators_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_odd_creators_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_odd_creators_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_odd_creators_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_odd_creators_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_odd_creators_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_odd_creators_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_odd_creators_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_odd_creators_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_odd_creators_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_odd_creators_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_odd_creators_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_odd_creators_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_odd_creators_w13",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_odd_creators",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_odd_creators_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_odd_creators_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_odd_creators_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_odd_creators_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sysmon_procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^1$\"}]}"
+        }
+      },
+      {
+        "id": "ep_service_children",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7030
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.ParentCommandLine",
+          "operator": "contains",
+          "compare": "-s BITS"
+        }
+      },
+      {
+        "id": "ep_service_svchost",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_service_children",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\svchost.exe"
+        }
+      },
+      {
+        "id": "ep_notify_nower",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_service_svchost",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\WerFault"
+        }
+      },
+      {
+        "id": "ep_notify_nowermgr",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_notify_nower",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\wermgr.exe"
+        }
+      },
+      {
+        "id": "ep_notify_runs",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_notify_nowermgr",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "directxdatabaseupdater"
+        }
+      },
+      {
+        "id": "ep_notify_set",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7200
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "SetNotifyCmdLine"
+        }
+      },
+      {
+        "id": "ep_bits_tools_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7370
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "bitsadmin"
+        }
+      },
+      {
+        "id": "ep_bits_tools_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7540
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Start-BitsTransfer"
+        }
+      },
+      {
+        "id": "ep_bits_tools_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7710
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "desktopimgdownldr"
+        }
+      },
+      {
+        "id": "ep_bits_tools",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_bits_tools_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_bits_tools_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_bits_tools_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_bits",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.PowershellScriptblock",
+          "parameters": "{\"env\": [{\"key\": \"SearchStrings\", \"value\": \"(?i)(start-bitstransfer|setnotifycmdline|bitsadmin)\"}, {\"key\": \"LogLevel\", \"value\": \"All\"}]}"
+        }
+      },
+      {
+        "id": "ps_bits_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7880
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_bits",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "bits_temp",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Usn",
+          "parameters": "{\"env\": [{\"key\": \"FileNameRegex\", \"value\": \"(?i)^BIT[0-9A-F]+\\\\.tmp$\"}]}"
+        }
+      },
+      {
+        "id": "bits_temp_staging_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8050
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_temp",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "bits_temp_staging_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8220
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_temp",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\AppData\\Local\\Temp\\"
+        }
+      },
+      {
+        "id": "bits_temp_staging_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8390
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_temp",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\Windows\\Temp\\"
+        }
+      },
+      {
+        "id": "bits_temp_staging_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8560
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_temp",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\Downloads\\"
+        }
+      },
+      {
+        "id": "bits_temp_staging_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8730
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_temp",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\AppData\\Roaming\\"
+        }
+      },
+      {
+        "id": "bits_temp_staging_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8900
+        },
+        "inputs": {
+          "source": {
+            "node": "bits_temp",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "bits_temp_staging_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source1": {
+            "node": "bits_temp_staging_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "bits_temp_staging_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "bits_temp_staging_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "bits_temp_staging_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "bits_temp_staging_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source1": {
+            "node": "bits_temp_staging_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "bits_temp_staging_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "bits_temp_staging",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "bits_temp_staging_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "bits_temp_staging_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "BITS job review (BITS-Client 59/60) on this host, last 24 hours, in Wazuh:\n- BITS transfer events (59 started, 60 stopped) from a bare public IP address or a paste, file-drop or tunnel host (pastebin, raw GitHub, transfer.sh, Discord's CDN, ngrok...): {{1}}\n- bitsadmin, Start-BitsTransfer or desktopimgdownldr command lines and script blocks fetching from such a host: {{2}}\n- Commands giving a BITS job a notify command (SetNotifyCmdLine: the program BITS runs whenever the job ends, the persistence itself): {{3}}\n- Programs the BITS service itself started (a notify command that ran; Windows Error Reporting left out): {{4}}\n- BITS transfers started (59) from hosts outside the big vendors' update services: {{5}}; of those hosts, VirusTotal engines call malicious: {{6}}\nWindows Update, Defender, Office, Edge and Chrome download through BITS every day, from their own update hosts: they never fetch from a bare address or a paste site, nor set a notify command.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "bad_transfers",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "bad_commands",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "notify_set",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "notify_runs",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "unknown_hosts",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "domains_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What the host's own logs show (BITS log and Sysmon log, every event they still hold):\n- BITS transfer events (59/60) from a paste, file-drop or tunnel host: {{1}}\n- BITS transfer events (59/60) from a bare public IP address: {{2}}\n- BITS jobs created by a shell, a script host or a program in a user-writable folder (event 3; Windows' own jobs are created by svchost and the vendors' updaters): {{3}}\n- Programs the BITS service started (a notify command that ran): {{4}}\n- Commands giving a BITS job a notify command (SetNotifyCmdLine): {{5}}\n- BITS temporary download files (BIT*.tmp) written in Users\\Public, a Temp folder, Downloads, AppData\\Roaming or PerfLogs (where a download landed): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "ep_drops",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "ep_ip_urls",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "ep_odd_creators",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "ep_notify_runs",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "ep_notify_set",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "bits_temp_staging",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Threat intel, context and next steps:\n- Bare public addresses BITS fetched from that VirusTotal engines call malicious: {{1}}\n- Command lines using bitsadmin, Start-BitsTransfer or desktopimgdownldr, in the host's Sysmon log: {{2}}\n- PowerShell script blocks using BITS (Start-BitsTransfer, bitsadmin, SetNotifyCmdLine), in the host's log: {{3}}\n- Earlier cases involving this host: {{4}}\nIf this is BITS abuse: list every job on the host with its owner, URLs and notify command (bitsadmin /list /allusers /verbose, or Get-BitsTransfer -AllUsers) and cancel the attacker's; remove the downloaded files and the program a notify command runs (a persistent job re-runs it until cancelled, up to 90 days); block the addresses and hosts at the proxy and search every other host for the same URLs and job names; if the payload ran, treat the job owner's account as exposed.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "bad_ips_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "ep_bits_tools",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "ps_bits_rows",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 9070
+        },
+        "inputs": {
+          "source1": {
+            "node": "bad_transfers",
+            "path": "events"
+          },
+          "source2": {
+            "node": "bad_commands",
+            "path": "events"
+          },
+          "source3": {
+            "node": "notify_set",
+            "path": "events"
+          },
+          "source4": {
+            "node": "notify_runs",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_drops",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_ip_urls",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_notify_runs",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_notify_set",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "domains_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "bits-job-abuse-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1197"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1105"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "question": "BITS job abuse evidence was found on this host: a download from a bare address or a paste site, or a job's notify command (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "bits-job-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 1080
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "bad_transfers",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "bad_commands",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "notify_set",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "notify_runs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "unknown_hosts",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "bits_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ps_bits",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "bits_temp",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "bad_transfers",
+        "target": "bad_transfer_rows"
+      },
+      {
+        "source": "bad_transfer_rows",
+        "target": "transfer_ips_x"
+      },
+      {
+        "source": "bad_commands",
+        "target": "bad_command_rows"
+      },
+      {
+        "source": "bad_command_rows",
+        "target": "command_ips_x"
+      },
+      {
+        "source": "transfer_ips_x",
+        "target": "bad_ips_unique"
+      },
+      {
+        "source": "command_ips_x",
+        "target": "bad_ips_unique"
+      },
+      {
+        "source": "bad_ips_unique",
+        "target": "bad_ips"
+      },
+      {
+        "source": "bad_ips",
+        "target": "bad_ips_vt"
+      },
+      {
+        "source": "bad_ips_vt",
+        "target": "bad_ips_malicious"
+      },
+      {
+        "source": "unknown_hosts",
+        "target": "unknown_rows"
+      },
+      {
+        "source": "unknown_rows",
+        "target": "unknown_domains_x"
+      },
+      {
+        "source": "unknown_domains_x",
+        "target": "unknown_domains_unique"
+      },
+      {
+        "source": "unknown_domains_unique",
+        "target": "unknown_domains"
+      },
+      {
+        "source": "unknown_domains",
+        "target": "unknown_domains_vt"
+      },
+      {
+        "source": "unknown_domains_vt",
+        "target": "domains_malicious"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_drops_w1"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_drops_w2"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_drops_w3"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_drops_w4"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_drops_w5"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_drops_w6"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_drops_w7"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_drops_w8"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_drops_w9"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_drops_w10"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_drops_w11"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_drops_w12"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_drops_w13"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_drops_w14"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_drops_w15"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_drops_w16"
+      },
+      {
+        "source": "ep_drops_w1",
+        "target": "ep_drops_m1_1"
+      },
+      {
+        "source": "ep_drops_w2",
+        "target": "ep_drops_m1_1"
+      },
+      {
+        "source": "ep_drops_w3",
+        "target": "ep_drops_m1_1"
+      },
+      {
+        "source": "ep_drops_w4",
+        "target": "ep_drops_m1_1"
+      },
+      {
+        "source": "ep_drops_w5",
+        "target": "ep_drops_m1_2"
+      },
+      {
+        "source": "ep_drops_w6",
+        "target": "ep_drops_m1_2"
+      },
+      {
+        "source": "ep_drops_w7",
+        "target": "ep_drops_m1_2"
+      },
+      {
+        "source": "ep_drops_w8",
+        "target": "ep_drops_m1_2"
+      },
+      {
+        "source": "ep_drops_w9",
+        "target": "ep_drops_m1_3"
+      },
+      {
+        "source": "ep_drops_w10",
+        "target": "ep_drops_m1_3"
+      },
+      {
+        "source": "ep_drops_w11",
+        "target": "ep_drops_m1_3"
+      },
+      {
+        "source": "ep_drops_w12",
+        "target": "ep_drops_m1_3"
+      },
+      {
+        "source": "ep_drops_w13",
+        "target": "ep_drops_m1_4"
+      },
+      {
+        "source": "ep_drops_w14",
+        "target": "ep_drops_m1_4"
+      },
+      {
+        "source": "ep_drops_w15",
+        "target": "ep_drops_m1_4"
+      },
+      {
+        "source": "ep_drops_w16",
+        "target": "ep_drops_m1_4"
+      },
+      {
+        "source": "ep_drops_m1_1",
+        "target": "ep_drops"
+      },
+      {
+        "source": "ep_drops_m1_2",
+        "target": "ep_drops"
+      },
+      {
+        "source": "ep_drops_m1_3",
+        "target": "ep_drops"
+      },
+      {
+        "source": "ep_drops_m1_4",
+        "target": "ep_drops"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_ip_cand_w1"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_ip_cand_w2"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_ip_cand_w3"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_ip_cand_w4"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_ip_cand_w5"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_ip_cand_w6"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_ip_cand_w7"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_ip_cand_w8"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_ip_cand_w9"
+      },
+      {
+        "source": "ep_ip_cand_w1",
+        "target": "ep_ip_cand_m1_1"
+      },
+      {
+        "source": "ep_ip_cand_w2",
+        "target": "ep_ip_cand_m1_1"
+      },
+      {
+        "source": "ep_ip_cand_w3",
+        "target": "ep_ip_cand_m1_1"
+      },
+      {
+        "source": "ep_ip_cand_w4",
+        "target": "ep_ip_cand_m1_1"
+      },
+      {
+        "source": "ep_ip_cand_w5",
+        "target": "ep_ip_cand_m1_2"
+      },
+      {
+        "source": "ep_ip_cand_w6",
+        "target": "ep_ip_cand_m1_2"
+      },
+      {
+        "source": "ep_ip_cand_w7",
+        "target": "ep_ip_cand_m1_2"
+      },
+      {
+        "source": "ep_ip_cand_w8",
+        "target": "ep_ip_cand_m1_2"
+      },
+      {
+        "source": "ep_ip_cand_w9",
+        "target": "ep_ip_cand_m1_3"
+      },
+      {
+        "source": "ep_ip_cand_m1_1",
+        "target": "ep_ip_cand"
+      },
+      {
+        "source": "ep_ip_cand_m1_2",
+        "target": "ep_ip_cand"
+      },
+      {
+        "source": "ep_ip_cand_m1_3",
+        "target": "ep_ip_cand"
+      },
+      {
+        "source": "ep_ip_cand",
+        "target": "ep_ip_x"
+      },
+      {
+        "source": "ep_ip_x",
+        "target": "ep_ip_urls"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_odd_creators_w1"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_odd_creators_w2"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_odd_creators_w3"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_odd_creators_w4"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_odd_creators_w5"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_odd_creators_w6"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_odd_creators_w7"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_odd_creators_w8"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_odd_creators_w9"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_odd_creators_w10"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_odd_creators_w11"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_odd_creators_w12"
+      },
+      {
+        "source": "bits_log",
+        "target": "ep_odd_creators_w13"
+      },
+      {
+        "source": "ep_odd_creators_w1",
+        "target": "ep_odd_creators_m1_1"
+      },
+      {
+        "source": "ep_odd_creators_w2",
+        "target": "ep_odd_creators_m1_1"
+      },
+      {
+        "source": "ep_odd_creators_w3",
+        "target": "ep_odd_creators_m1_1"
+      },
+      {
+        "source": "ep_odd_creators_w4",
+        "target": "ep_odd_creators_m1_1"
+      },
+      {
+        "source": "ep_odd_creators_w5",
+        "target": "ep_odd_creators_m1_2"
+      },
+      {
+        "source": "ep_odd_creators_w6",
+        "target": "ep_odd_creators_m1_2"
+      },
+      {
+        "source": "ep_odd_creators_w7",
+        "target": "ep_odd_creators_m1_2"
+      },
+      {
+        "source": "ep_odd_creators_w8",
+        "target": "ep_odd_creators_m1_2"
+      },
+      {
+        "source": "ep_odd_creators_w9",
+        "target": "ep_odd_creators_m1_3"
+      },
+      {
+        "source": "ep_odd_creators_w10",
+        "target": "ep_odd_creators_m1_3"
+      },
+      {
+        "source": "ep_odd_creators_w11",
+        "target": "ep_odd_creators_m1_3"
+      },
+      {
+        "source": "ep_odd_creators_w12",
+        "target": "ep_odd_creators_m1_3"
+      },
+      {
+        "source": "ep_odd_creators_w13",
+        "target": "ep_odd_creators_m1_4"
+      },
+      {
+        "source": "ep_odd_creators_m1_1",
+        "target": "ep_odd_creators"
+      },
+      {
+        "source": "ep_odd_creators_m1_2",
+        "target": "ep_odd_creators"
+      },
+      {
+        "source": "ep_odd_creators_m1_3",
+        "target": "ep_odd_creators"
+      },
+      {
+        "source": "ep_odd_creators_m1_4",
+        "target": "ep_odd_creators"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "ep_service_children"
+      },
+      {
+        "source": "ep_service_children",
+        "target": "ep_service_svchost"
+      },
+      {
+        "source": "ep_service_svchost",
+        "target": "ep_notify_nower"
+      },
+      {
+        "source": "ep_notify_nower",
+        "target": "ep_notify_nowermgr"
+      },
+      {
+        "source": "ep_notify_nowermgr",
+        "target": "ep_notify_runs"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "ep_notify_set"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "ep_bits_tools_w1"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "ep_bits_tools_w2"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "ep_bits_tools_w3"
+      },
+      {
+        "source": "ep_bits_tools_w1",
+        "target": "ep_bits_tools"
+      },
+      {
+        "source": "ep_bits_tools_w2",
+        "target": "ep_bits_tools"
+      },
+      {
+        "source": "ep_bits_tools_w3",
+        "target": "ep_bits_tools"
+      },
+      {
+        "source": "ps_bits",
+        "target": "ps_bits_rows"
+      },
+      {
+        "source": "bits_temp",
+        "target": "bits_temp_staging_w1"
+      },
+      {
+        "source": "bits_temp",
+        "target": "bits_temp_staging_w2"
+      },
+      {
+        "source": "bits_temp",
+        "target": "bits_temp_staging_w3"
+      },
+      {
+        "source": "bits_temp",
+        "target": "bits_temp_staging_w4"
+      },
+      {
+        "source": "bits_temp",
+        "target": "bits_temp_staging_w5"
+      },
+      {
+        "source": "bits_temp",
+        "target": "bits_temp_staging_w6"
+      },
+      {
+        "source": "bits_temp_staging_w1",
+        "target": "bits_temp_staging_m1_1"
+      },
+      {
+        "source": "bits_temp_staging_w2",
+        "target": "bits_temp_staging_m1_1"
+      },
+      {
+        "source": "bits_temp_staging_w3",
+        "target": "bits_temp_staging_m1_1"
+      },
+      {
+        "source": "bits_temp_staging_w4",
+        "target": "bits_temp_staging_m1_1"
+      },
+      {
+        "source": "bits_temp_staging_w5",
+        "target": "bits_temp_staging_m1_2"
+      },
+      {
+        "source": "bits_temp_staging_w6",
+        "target": "bits_temp_staging_m1_2"
+      },
+      {
+        "source": "bits_temp_staging_m1_1",
+        "target": "bits_temp_staging"
+      },
+      {
+        "source": "bits_temp_staging_m1_2",
+        "target": "bits_temp_staging"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "bad_transfers",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "bad_commands",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "notify_set",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "notify_runs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unknown_hosts",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "bad_ips_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unknown_domains_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "bits_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ps_bits",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "bits_temp",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

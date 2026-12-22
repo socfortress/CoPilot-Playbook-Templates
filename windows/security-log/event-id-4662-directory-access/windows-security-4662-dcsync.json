@@ -1,0 +1,1792 @@
+{
+  "schema_version": 1,
+  "slug": "windows-security-4662-dcsync",
+  "name": "Security 4662: DCSync (directory replication by a non-DC account)",
+  "description": "Use it on a directory service access alert (Security 4662) on a domain controller, above all one naming Replicating Directory Changes. It searches the DC's last 24 hours in Wazuh for replication of secrets (Replicating Directory Changes All or In Filtered Set) by an account that is neither a computer account nor the Entra Connect sync account, and for DCSync tooling on a command line or in a PowerShell script block (lsadump::dcsync, Invoke-DCSync, Get-ADReplAccount, secretsdump); reads the same in the DC's own Security and PowerShell logs; lists the tools running now and looks them up in VirusTotal; and notes the DC's role, every replication request, the sync account's, permission changes granting replication rights and earlier cases. It posts the findings with the account and logon ID that lead to the source host, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "replication",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4662 AND data_win_eventdata_properties:(*1131f6ad* OR *1131F6AD* OR *89e95b76* OR *89E95B76* OR *Replicating?Directory?Changes?All* OR *Replicating?Directory?Changes?In?Filtered?Set* OR *1131f6aa* OR *1131F6AA* OR *Replicating?Directory?Changes*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "dcsync",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4662 AND data_win_eventdata_properties:(*1131f6ad* OR *1131F6AD* OR *89e95b76* OR *89E95B76* OR *Replicating?Directory?Changes?All* OR *Replicating?Directory?Changes?In?Filtered?Set*) AND NOT data_win_eventdata_subjectUserName:(*$ OR MSOL_* OR Msol_* OR msol_*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sync_account",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4662 AND data_win_eventdata_properties:(*1131f6ad* OR *1131F6AD* OR *89e95b76* OR *89E95B76* OR *Replicating?Directory?Changes?All* OR *Replicating?Directory?Changes?In?Filtered?Set*) AND data_win_eventdata_subjectUserName:(MSOL_* OR Msol_* OR msol_*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "dcsync_tools",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:(*\\:\\:dcsync* OR *\\:\\:DCSync* OR *\\:\\:DcSync* OR *\\:\\:DCSYNC* OR *Invoke-DCSync* OR *invoke-dcsync* OR *Rights?DCSync* OR *rights?dcsync* OR *Get-ADReplAccount* OR *get-adreplaccount* OR *GET-ADREPLACCOUNT* OR *secretsdump* OR *SecretsDump* OR *SECRETSDUMP* OR *-just-dc*)) OR (data_win_system_eventID:4104 AND data_win_eventdata_scriptBlockText:(*\\:\\:dcsync* OR *\\:\\:DCSync* OR *\\:\\:DCSYNC* OR *Invoke-DCSync* OR *invoke-dcsync* OR *Get-ADReplAccount* OR *get-adreplaccount* OR *DsGetNCChanges* OR *Rights?DCSync* OR *rights?dcsync* OR *Rights?DcSync*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "acl_grants",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:5136 AND data_win_eventdata_attributeLDAPDisplayName:nTSecurityDescriptor AND data_win_eventdata_operationType:%%14674 AND data_win_eventdata_attributeValue:(*1131f6ad* OR *1131F6AD* OR *1131f6aa* OR *1131F6AA* OR *89e95b76* OR *89E95B76*)) OR (data_win_system_eventID:4662 AND data_win_eventdata_accessMask:0x40000 AND data_win_eventdata_objectType:(*19195a5b* OR *19195A5B*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "repl_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^4662$\"}]}"
+        }
+      },
+      {
+        "id": "e_get_all",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "repl_log",
+            "path": "results"
+          },
+          "field": "EventData.Properties",
+          "operator": "contains",
+          "compare": "1131f6ad"
+        }
+      },
+      {
+        "id": "e_filtered_set",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "repl_log",
+            "path": "results"
+          },
+          "field": "EventData.Properties",
+          "operator": "contains",
+          "compare": "89e95b76"
+        }
+      },
+      {
+        "id": "e_secrets",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_get_all",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_filtered_set",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_not_computer",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "e_secrets",
+            "path": "items"
+          },
+          "field": "EventData.SubjectUserName",
+          "operator": "not_contains",
+          "compare": "$"
+        }
+      },
+      {
+        "id": "e_user_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "repl_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "not_contains",
+          "compare": "$\", \"SubjectDomainName\""
+        }
+      },
+      {
+        "id": "e_user_secrets",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "e_user_rows",
+            "path": "items"
+          },
+          "field": "EventData.Properties",
+          "operator": "contains",
+          "compare": "1131f6ad"
+        }
+      },
+      {
+        "id": "e_candidates",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_not_computer",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_user_secrets",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_dcsync",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "e_candidates",
+            "path": "items"
+          },
+          "field": "EventData.SubjectUserName",
+          "operator": "not_contains",
+          "compare": "MSOL_"
+        }
+      },
+      {
+        "id": "scripts",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.PowershellScriptblock",
+          "parameters": "{\"env\": [{\"key\": \"SearchStrings\", \"value\": \"(?i)(::dcsync|invoke-dcsync|get-adreplaccount|dsgetncchanges|-rights\\\\s+['\\\"]?dcsync|secretsdump)\"}, {\"key\": \"LogLevel\", \"value\": \"All\"}]}"
+        }
+      },
+      {
+        "id": "s_tools_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "::dcsync"
+        }
+      },
+      {
+        "id": "s_tools_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "invoke-dcsync"
+        }
+      },
+      {
+        "id": "s_tools_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "adreplaccount"
+        }
+      },
+      {
+        "id": "s_tools_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "dsgetncchanges"
+        }
+      },
+      {
+        "id": "s_tools_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "rights dcsync"
+        }
+      },
+      {
+        "id": "s_tools_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "rights 'dcsync"
+        }
+      },
+      {
+        "id": "s_tools_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "rights \"dcsync"
+        }
+      },
+      {
+        "id": "s_tools_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "secretsdump"
+        }
+      },
+      {
+        "id": "s_tools_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "s_tools_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "s_tools_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "s_tools_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "s_tools_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "s_tools_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "s_tools_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "s_tools_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "s_tools_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "s_tools_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "s_tools",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "s_tools_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "s_tools_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "processes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "tools_found_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "::dcsync"
+        }
+      },
+      {
+        "id": "tools_found_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "invoke-dcsync"
+        }
+      },
+      {
+        "id": "tools_found_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "adreplaccount"
+        }
+      },
+      {
+        "id": "tools_found_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "secretsdump"
+        }
+      },
+      {
+        "id": "tools_found_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "mimikatz"
+        }
+      },
+      {
+        "id": "tools_found_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "rights dcsync"
+        }
+      },
+      {
+        "id": "tools_found_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_found_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_found_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_found_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_found_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_found_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_found_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_found_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_found",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_found_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_found_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_hashed",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_found",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "tools_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "tools_hashed",
+          "path": "items"
+        }
+      },
+      {
+        "id": "tools_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "domain_role",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.DomainRole",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "DCSync review (Security 4662, directory replication) of this domain controller in Wazuh, last 24 hours:\n- Directory replication requests, domain controllers' own included: {{1}}\n- Of them, replicating secrets (Replicating Directory Changes All or In Filtered Set) to an account that is neither a computer account nor the Entra Connect sync account: {{2}}. Each is DCSync until proven otherwise: that account received the password hashes and Kerberos keys of the domain\n- The latest one: account {{3}}, logon ID {{4}}\n- Secrets replicated by the Entra Connect sync account (MSOL_): {{5}} (expected where password hash sync runs; if the Entra Connect server didn't send them, the sync account's password was stolen)\n- DCSync tooling on this host (lsadump::dcsync, Invoke-DCSync, Get-ADReplAccount, secretsdump, -Rights DCSync), on a command line or in a PowerShell script block: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "replication",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "dcsync",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "dcsync",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_subjectUserName"
+          },
+          "value4": {
+            "node": "dcsync",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_subjectLogonId"
+          },
+          "value5": {
+            "node": "sync_account",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "dcsync_tools",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "The same review in this host's own event logs (they keep what Wazuh may not have received):\n- This host's domain role: {{1}}\n- Requests for Replicating Directory Changes All in its Security log (4662), every account's: {{2}}\n- Requests for secrets (Changes All or In Filtered Set) by an account that is neither a computer account nor the Entra Connect sync account: {{3}}. This check reads at most the first 200 secret requests and the first 200 requests by accounts that are not computer accounts, oldest first: on a busy domain controller a recent one can be missed, so rely on Wazuh's count above\n- The latest one read: account {{4}}, logon ID {{5}}\n- PowerShell script blocks naming DCSync tooling (lsadump::dcsync, Invoke-DCSync, Get-ADReplAccount, DsGetNCChanges, -Rights DCSync, secretsdump): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "domain_role",
+            "optional": true,
+            "default": "",
+            "path": "results.0.DomainRole"
+          },
+          "value2": {
+            "node": "e_get_all",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "e_dcsync",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "e_dcsync",
+            "optional": true,
+            "default": "",
+            "path": "items.-1.EventData.SubjectUserName"
+          },
+          "value5": {
+            "node": "e_dcsync",
+            "optional": true,
+            "default": "",
+            "path": "items.-1.EventData.SubjectLogonId"
+          },
+          "value6": {
+            "node": "s_tools",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Context and next steps for the DCSync review:\n- DCSync tools running on this host now: {{1}}, of which VirusTotal engines flag as malicious: {{2}}\n- Permission changes in 7 days that grant replication rights (5136) or rewrite the domain object's permissions (4662, write DACL): {{3}}, the latest by {{4}} (object: {{5}})\n- Earlier cases involving this host: {{6}}\nIf DCSync is confirmed, every domain secret is in the attacker's hands. Find where it came from: on this domain controller, the 4624 logon whose Logon ID is the one above names the source address; that host is the attacker's, contain it and look there for Mimikatz or Impacket. Disable the account that replicated and reset its password; reset krbtgt twice (the second after the first has replicated and the longest ticket lifetime, 10 hours by default, has passed) and every privileged account's password; remove replication rights from every account that is not a domain controller or the sync account (the domain object's permissions); and watch for golden tickets (service tickets, 4769, with no ticket request, 4768, before them). Search the other domain controllers' 4662s for the same account: an attacker can replicate from any of them. Contain this domain controller only if the tool ran on it: isolating a DC stops logons for the domain.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "tools_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "tools_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "acl_grants",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "acl_grants",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_subjectUserName"
+          },
+          "value5": {
+            "node": "acl_grants",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_objectDN"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source1": {
+            "node": "dcsync",
+            "path": "events"
+          },
+          "source2": {
+            "node": "dcsync_tools",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_dcsync",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "s_tools",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_found",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "dcsync-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1003.006"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "question": "DCSync evidence was found on this domain controller (see the findings comments). What next? Containing isolates this domain controller: choose it only if the tool ran on it, otherwise open a case and contain the source host.",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "dcsync-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "replication",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "dcsync",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sync_account",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "dcsync_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "acl_grants",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "repl_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "scripts",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "processes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "domain_role",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "repl_log",
+        "target": "e_get_all"
+      },
+      {
+        "source": "repl_log",
+        "target": "e_filtered_set"
+      },
+      {
+        "source": "e_get_all",
+        "target": "e_secrets"
+      },
+      {
+        "source": "e_filtered_set",
+        "target": "e_secrets"
+      },
+      {
+        "source": "e_secrets",
+        "target": "e_not_computer"
+      },
+      {
+        "source": "repl_log",
+        "target": "e_user_rows"
+      },
+      {
+        "source": "e_user_rows",
+        "target": "e_user_secrets"
+      },
+      {
+        "source": "e_not_computer",
+        "target": "e_candidates"
+      },
+      {
+        "source": "e_user_secrets",
+        "target": "e_candidates"
+      },
+      {
+        "source": "e_candidates",
+        "target": "e_dcsync"
+      },
+      {
+        "source": "scripts",
+        "target": "s_tools_w1"
+      },
+      {
+        "source": "scripts",
+        "target": "s_tools_w2"
+      },
+      {
+        "source": "scripts",
+        "target": "s_tools_w3"
+      },
+      {
+        "source": "scripts",
+        "target": "s_tools_w4"
+      },
+      {
+        "source": "scripts",
+        "target": "s_tools_w5"
+      },
+      {
+        "source": "scripts",
+        "target": "s_tools_w6"
+      },
+      {
+        "source": "scripts",
+        "target": "s_tools_w7"
+      },
+      {
+        "source": "scripts",
+        "target": "s_tools_w8"
+      },
+      {
+        "source": "s_tools_w1",
+        "target": "s_tools_m1_1"
+      },
+      {
+        "source": "s_tools_w2",
+        "target": "s_tools_m1_1"
+      },
+      {
+        "source": "s_tools_w3",
+        "target": "s_tools_m1_1"
+      },
+      {
+        "source": "s_tools_w4",
+        "target": "s_tools_m1_1"
+      },
+      {
+        "source": "s_tools_w5",
+        "target": "s_tools_m1_2"
+      },
+      {
+        "source": "s_tools_w6",
+        "target": "s_tools_m1_2"
+      },
+      {
+        "source": "s_tools_w7",
+        "target": "s_tools_m1_2"
+      },
+      {
+        "source": "s_tools_w8",
+        "target": "s_tools_m1_2"
+      },
+      {
+        "source": "s_tools_m1_1",
+        "target": "s_tools"
+      },
+      {
+        "source": "s_tools_m1_2",
+        "target": "s_tools"
+      },
+      {
+        "source": "processes",
+        "target": "tools_found_w1"
+      },
+      {
+        "source": "processes",
+        "target": "tools_found_w2"
+      },
+      {
+        "source": "processes",
+        "target": "tools_found_w3"
+      },
+      {
+        "source": "processes",
+        "target": "tools_found_w4"
+      },
+      {
+        "source": "processes",
+        "target": "tools_found_w5"
+      },
+      {
+        "source": "processes",
+        "target": "tools_found_w6"
+      },
+      {
+        "source": "tools_found_w1",
+        "target": "tools_found_m1_1"
+      },
+      {
+        "source": "tools_found_w2",
+        "target": "tools_found_m1_1"
+      },
+      {
+        "source": "tools_found_w3",
+        "target": "tools_found_m1_1"
+      },
+      {
+        "source": "tools_found_w4",
+        "target": "tools_found_m1_1"
+      },
+      {
+        "source": "tools_found_w5",
+        "target": "tools_found_m1_2"
+      },
+      {
+        "source": "tools_found_w6",
+        "target": "tools_found_m1_2"
+      },
+      {
+        "source": "tools_found_m1_1",
+        "target": "tools_found"
+      },
+      {
+        "source": "tools_found_m1_2",
+        "target": "tools_found"
+      },
+      {
+        "source": "tools_found",
+        "target": "tools_hashed"
+      },
+      {
+        "source": "tools_hashed",
+        "target": "tools_vt"
+      },
+      {
+        "source": "tools_vt",
+        "target": "tools_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "replication",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "dcsync",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sync_account",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "dcsync_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "acl_grants",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "repl_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "scripts",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "processes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "domain_role",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

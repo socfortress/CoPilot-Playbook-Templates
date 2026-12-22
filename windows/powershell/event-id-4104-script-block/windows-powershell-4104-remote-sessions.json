@@ -1,0 +1,4926 @@
+{
+  "schema_version": 1,
+  "slug": "windows-powershell-4104-remote-sessions",
+  "name": "PowerShell 4104: remoting for lateral movement (Invoke-Command, PSSession)",
+  "description": "Use it on a PowerShell script block alert (event 4104) about remoting: Enter-PSSession, New-PSSession, Invoke-Command to another computer, or Copy-Item -ToSession. It searches the host's last 24 hours in Wazuh for remote commands that carry credential theft, download-and-run or defence tampering, remote sessions opened with a password written in clear, tools copied into another computer's session, and discovery or attack tools started by a remote session that reached this host (wsmprovhost.exe); reads the same from the host's own PowerShell and Sysmon logs; counts every remoting block, the WSMan sessions the host opened and accepted (WinRM log), its WinRM connections and the sessions running now; and looks up the domains the remote commands download from in VirusTotal. Remoting by itself isn't evidence: administrators use it daily. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "remote_payloads",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4104 AND (data_win_eventdata_scriptBlockText:/.*([Ii][Nn][Vv][Oo][Kk][Ee]\\-[Cc][Oo][Mm][Mm][Aa][Nn][Dd]).*/ OR data_win_eventdata_scriptBlockText:/(.*[^A-Za-z0-9_\\-+\\/])?([Ii][Cc][Mm])([^A-Za-z0-9_\\-+\\/].*)?/) AND data_win_eventdata_scriptBlockText:/.*(\\-[Cc][Oo][Mm][Pp][Uu][Tt][Ee][Rr][Nn][Aa][Mm][Ee]|\\-[Cc][Nn][ :]|\\-[Ss][Ee][Ss][Ss][Ii][Oo][Nn][ :]|\\-[Hh][Oo][Ss][Tt][Nn][Aa][Mm][Ee]|\\-[Vv][Mm][Nn][Aa][Mm][Ee]).*/ AND (data_win_eventdata_scriptBlockText:/.*([Mm][Ii][Mm][Ii][Kk][Aa][Tt][Zz]|[Ss][Ee][Kk][Uu][Rr][Ll][Ss][Aa]|[Ll][Ss][Aa][Ss][Ss]|[Cc][Oo][Mm][Ss][Vv][Cc][Ss]|[Nn][Tt][Dd][Ss]\\.[Dd][Ii][Tt]|[Rr][Uu][Bb][Ee][Uu][Ss]|[Dd][Oo][Ww][Nn][Ll][Oo][Aa][Dd][Ss][Tt][Rr][Ii][Nn][Gg]|[Dd][Oo][Ww][Nn][Ll][Oo][Aa][Dd][Dd][Aa][Tt][Aa]|[Ii][Nn][Vv][Oo][Kk][Ee]\\-[Ee][Xx][Pp][Rr][Ee][Ss][Ss][Ii][Oo][Nn]|[Dd][Ii][Ss][Aa][Bb][Ll][Ee][Rr][Ee][Aa][Ll][Tt][Ii][Mm][Ee][Mm][Oo][Nn][Ii][Tt][Oo][Rr][Ii][Nn][Gg]|[Vv][Ss][Ss][Aa][Dd][Mm][Ii][Nn]|[Nn][Ee][Ww]\\-[Ll][Oo][Cc][Aa][Ll][Uu][Ss][Ee][Rr]|[Hh][Kk][Ll][Mm]..?[Ss][Aa][Mm]).*/ OR data_win_eventdata_scriptBlockText:/(.*[^A-Za-z0-9_\\-+\\/])?([Ii][Ee][Xx])([^A-Za-z0-9_\\-+\\/].*)?/) AND NOT data_win_eventdata_scriptBlockText:/.*(\\-[Cc][Oo][Mm][Pp][Uu][Tt][Ee][Rr][Nn][Aa][Mm][Ee]|\\-[Cc][Nn])[ ]+[^A-Za-z0-9]?([Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|127\\.0\\.0\\.1|\\$[Ee][Nn][Vv]\\:[Cc][Oo][Mm][Pp][Uu][Tt][Ee][Rr][Nn][Aa][Mm][Ee]|\\.[^A-Za-z0-9])(.*)?/ AND NOT data_win_eventdata_scriptBlockText:/.*([Mm][Ii][Cc][Rr][Oo][Ss][Oo][Ff][Tt]\\.[Ee][Xx][Cc][Hh][Aa][Nn][Gg][Ee]|[Pp][Ss][Ii][Mm][Pp][Ll][Ii][Cc][Ii][Tt][Rr][Ee][Mm][Oo][Tt][Ii][Nn][Gg]).*/ AND NOT data_win_eventdata_path:/.*[Ww][Ii][Nn][Dd][Oo][Ww][Ss][Pp][Oo][Ww][Ee][Rr][Ss][Hh][Ee][Ll][Ll]..?[Vv]1\\.0..?[Mm][Oo][Dd][Uu][Ll][Ee][Ss].*/",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "remote_creds",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4104 AND data_win_eventdata_scriptBlockText:/.*([Aa][Ss][Pp][Ll][Aa][Ii][Nn][Tt][Ee][Xx][Tt]).*/ AND (data_win_eventdata_scriptBlockText:/.*([Ee][Nn][Tt][Ee][Rr]\\-[Pp][Ss][Ss][Ee][Ss][Ss][Ii][Oo][Nn]).*/ OR data_win_eventdata_scriptBlockText:/(.*[^A-Za-z0-9_\\-+\\/])?([Ee][Tt][Ss][Nn])([^A-Za-z0-9_\\-+\\/].*)?/ OR ((data_win_eventdata_scriptBlockText:/.*([Nn][Ee][Ww]\\-[Pp][Ss][Ss][Ee][Ss][Ss][Ii][Oo][Nn]).*/ OR data_win_eventdata_scriptBlockText:/(.*[^A-Za-z0-9_\\-+\\/])?([Nn][Ss][Nn])([^A-Za-z0-9_\\-+\\/].*)?/ OR (data_win_eventdata_scriptBlockText:/.*([Ii][Nn][Vv][Oo][Kk][Ee]\\-[Cc][Oo][Mm][Mm][Aa][Nn][Dd]).*/ OR data_win_eventdata_scriptBlockText:/(.*[^A-Za-z0-9_\\-+\\/])?([Ii][Cc][Mm])([^A-Za-z0-9_\\-+\\/].*)?/)) AND data_win_eventdata_scriptBlockText:/.*(\\-[Cc][Oo][Mm][Pp][Uu][Tt][Ee][Rr][Nn][Aa][Mm][Ee]|\\-[Cc][Nn][ :]|\\-[Ss][Ee][Ss][Ss][Ii][Oo][Nn][ :]|\\-[Hh][Oo][Ss][Tt][Nn][Aa][Mm][Ee]|\\-[Vv][Mm][Nn][Aa][Mm][Ee]).*/) OR data_win_eventdata_scriptBlockText:/.*(\\-[Tt][Oo][Ss][Ee][Ss][Ss][Ii][Oo][Nn]|\\-[Ff][Rr][Oo][Mm][Ss][Ee][Ss][Ss][Ii][Oo][Nn]).*/) AND NOT data_win_eventdata_scriptBlockText:/.*(\\-[Cc][Oo][Mm][Pp][Uu][Tt][Ee][Rr][Nn][Aa][Mm][Ee]|\\-[Cc][Nn])[ ]+[^A-Za-z0-9]?([Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|127\\.0\\.0\\.1|\\$[Ee][Nn][Vv]\\:[Cc][Oo][Mm][Pp][Uu][Tt][Ee][Rr][Nn][Aa][Mm][Ee]|\\.[^A-Za-z0-9])(.*)?/ AND NOT data_win_eventdata_scriptBlockText:/.*([Mm][Ii][Cc][Rr][Oo][Ss][Oo][Ff][Tt]\\.[Ee][Xx][Cc][Hh][Aa][Nn][Gg][Ee]|[Pp][Ss][Ii][Mm][Pp][Ll][Ii][Cc][Ii][Tt][Rr][Ee][Mm][Oo][Tt][Ii][Nn][Gg]).*/ AND NOT data_win_eventdata_path:/.*[Ww][Ii][Nn][Dd][Oo][Ww][Ss][Pp][Oo][Ww][Ee][Rr][Ss][Hh][Ee][Ll][Ll]..?[Vv]1\\.0..?[Mm][Oo][Dd][Uu][Ll][Ee][Ss].*/",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "tool_push",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4104 AND data_win_eventdata_scriptBlockText:/.*(\\-[Tt][Oo][Ss][Ee][Ss][Ss][Ii][Oo][Nn]).*/ AND data_win_eventdata_scriptBlockText:/.*(\\.[Ee][Xx][Ee]|\\.[Dd][Ll][Ll]|\\.[Pp][Ss]1|\\.[Bb][Aa][Tt]|\\.[Vv][Bb][Ss]|\\.[Hh][Tt][Aa]|\\.[Ss][Cc][Rr]).*/ AND data_win_eventdata_scriptBlockText:/.*([Ww][Ii][Nn][Dd][Oo][Ww][Ss]..?[Tt][Ee][Mm][Pp]|[Uu][Ss][Ee][Rr][Ss]..?[Pp][Uu][Bb][Ll][Ii][Cc]|[Pp][Ee][Rr][Ff][Ll][Oo][Gg][Ss]|[Aa][Pp][Pp][Dd][Aa][Tt][Aa]|\\$[Ee][Nn][Vv]\\:[Tt][Ee][Mm][Pp]).*/",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "wsmprov_children",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_parentImage:/.*[Ww][Ss][Mm][Pp][Rr][Oo][Vv][Hh][Oo][Ss][Tt]\\.[Ee][Xx][Ee]/ AND data_win_eventdata_image:/.*([Ww][Hh][Oo][Aa][Mm][Ii]|[Nn][Ll][Tt][Ee][Ss][Tt]|[Rr][Uu][Nn][Dd][Ll][Ll]32|[Rr][Ee][Gg][Ss][Vv][Rr]32|[Mm][Ss][Hh][Tt][Aa]|[Cc][Ee][Rr][Tt][Uu][Tt][Ii][Ll]|[Bb][Ii][Tt][Ss][Aa][Dd][Mm][Ii][Nn]|[Vv][Ss][Ss][Aa][Dd][Mm][Ii][Nn]|[Nn][Tt][Dd][Ss][Uu][Tt][Ii][Ll]|[Pp][Rr][Oo][Cc][Dd][Uu][Mm][Pp](64)?)\\.[Ee][Xx][Ee]|.*([Uu][Ss][Ee][Rr][Ss]..?[Pp][Uu][Bb][Ll][Ii][Cc]|[Pp][Ee][Rr][Ff][Ll][Oo][Gg][Ss])..?.*/",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "remote_blocks",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4104 AND (data_win_eventdata_scriptBlockText:/.*([Ee][Nn][Tt][Ee][Rr]\\-[Pp][Ss][Ss][Ee][Ss][Ss][Ii][Oo][Nn]).*/ OR data_win_eventdata_scriptBlockText:/(.*[^A-Za-z0-9_\\-+\\/])?([Ee][Tt][Ss][Nn])([^A-Za-z0-9_\\-+\\/].*)?/ OR ((data_win_eventdata_scriptBlockText:/.*([Nn][Ee][Ww]\\-[Pp][Ss][Ss][Ee][Ss][Ss][Ii][Oo][Nn]).*/ OR data_win_eventdata_scriptBlockText:/(.*[^A-Za-z0-9_\\-+\\/])?([Nn][Ss][Nn])([^A-Za-z0-9_\\-+\\/].*)?/ OR (data_win_eventdata_scriptBlockText:/.*([Ii][Nn][Vv][Oo][Kk][Ee]\\-[Cc][Oo][Mm][Mm][Aa][Nn][Dd]).*/ OR data_win_eventdata_scriptBlockText:/(.*[^A-Za-z0-9_\\-+\\/])?([Ii][Cc][Mm])([^A-Za-z0-9_\\-+\\/].*)?/)) AND data_win_eventdata_scriptBlockText:/.*(\\-[Cc][Oo][Mm][Pp][Uu][Tt][Ee][Rr][Nn][Aa][Mm][Ee]|\\-[Cc][Nn][ :]|\\-[Ss][Ee][Ss][Ss][Ii][Oo][Nn][ :]|\\-[Hh][Oo][Ss][Tt][Nn][Aa][Mm][Ee]|\\-[Vv][Mm][Nn][Aa][Mm][Ee]).*/) OR data_win_eventdata_scriptBlockText:/.*(\\-[Tt][Oo][Ss][Ee][Ss][Ss][Ii][Oo][Nn]|\\-[Ff][Rr][Oo][Mm][Ss][Ee][Ss][Ss][Ii][Oo][Nn]).*/) AND NOT data_win_eventdata_scriptBlockText:/.*(\\-[Cc][Oo][Mm][Pp][Uu][Tt][Ee][Rr][Nn][Aa][Mm][Ee]|\\-[Cc][Nn])[ ]+[^A-Za-z0-9]?([Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|127\\.0\\.0\\.1|\\$[Ee][Nn][Vv]\\:[Cc][Oo][Mm][Pp][Uu][Tt][Ee][Rr][Nn][Aa][Mm][Ee]|\\.[^A-Za-z0-9])(.*)?/ AND NOT data_win_eventdata_scriptBlockText:/.*([Mm][Ii][Cc][Rr][Oo][Ss][Oo][Ff][Tt]\\.[Ee][Xx][Cc][Hh][Aa][Nn][Gg][Ee]|[Pp][Ss][Ii][Mm][Pp][Ll][Ii][Cc][Ii][Tt][Rr][Ee][Mm][Oo][Tt][Ii][Nn][Gg]).*/ AND NOT data_win_eventdata_path:/.*[Ww][Ii][Nn][Dd][Oo][Ww][Ss][Pp][Oo][Ww][Ee][Rr][Ss][Hh][Ee][Ll][Ll]..?[Vv]1\\.0..?[Mm][Oo][Dd][Uu][Ll][Ee][Ss].*/",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "host_blocks",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.PowershellScriptblock",
+          "parameters": "{\"env\": [{\"key\": \"LogLevel\", \"value\": \"All\"}, {\"key\": \"SearchStrings\", \"value\": \"(?i)(invoke-command|enter-pssession|new-pssession|\\\\bicm\\\\b|\\\\betsn\\\\b|\\\\bnsn\\\\b|-tosession|-fromsession)\"}]}"
+        }
+      },
+      {
+        "id": "sysmon_events",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(1|3)$\"}]}"
+        }
+      },
+      {
+        "id": "winrm_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-WinRM%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(6|91)$\"}]}"
+        }
+      },
+      {
+        "id": "ps_running",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"ProcessRegex\", \"value\": \"(?i)^(powershell|pwsh|wsmprovhost)\\\\.exe$\"}]}"
+        }
+      },
+      {
+        "id": "netstat",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Network.Netstat",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "host_targeted_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-ComputerName"
+        }
+      },
+      {
+        "id": "host_targeted_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-cn "
+        }
+      },
+      {
+        "id": "host_targeted_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-Session "
+        }
+      },
+      {
+        "id": "host_targeted_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-Session:"
+        }
+      },
+      {
+        "id": "host_targeted_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-HostName"
+        }
+      },
+      {
+        "id": "host_targeted_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-VMName"
+        }
+      },
+      {
+        "id": "host_targeted_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-ToSession"
+        }
+      },
+      {
+        "id": "host_targeted_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-FromSession"
+        }
+      },
+      {
+        "id": "host_targeted_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Enter-PSSession"
+        }
+      },
+      {
+        "id": "host_targeted_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "etsn "
+        }
+      },
+      {
+        "id": "host_targeted_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_targeted_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_targeted_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_targeted_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_targeted_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_targeted_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_targeted_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_targeted_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_targeted_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_targeted_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_targeted_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_targeted_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_targeted_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_targeted",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_targeted_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_targeted_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_targeted_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_remote_x1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_targeted",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "-ComputerName localhost"
+        }
+      },
+      {
+        "id": "host_remote_x2",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_x1",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "-cn localhost"
+        }
+      },
+      {
+        "id": "host_remote_x3",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_x2",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "-ComputerName $env:COMPUTERNAME"
+        }
+      },
+      {
+        "id": "host_remote_x4",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_x3",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "-cn $env:COMPUTERNAME"
+        }
+      },
+      {
+        "id": "host_remote_x5",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_x4",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "127.0.0.1"
+        }
+      },
+      {
+        "id": "host_remote_x6",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_x5",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "PSImplicitRemoting"
+        }
+      },
+      {
+        "id": "host_remote_x7",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_x6",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "Microsoft.Exchange"
+        }
+      },
+      {
+        "id": "host_remote",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_x7",
+            "path": "items"
+          },
+          "field": "Path",
+          "operator": "not_contains",
+          "compare": "\\WindowsPowerShell\\v1.0\\Modules\\"
+        }
+      },
+      {
+        "id": "host_offensive_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "mimikatz"
+        }
+      },
+      {
+        "id": "host_offensive_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "sekurlsa"
+        }
+      },
+      {
+        "id": "host_offensive_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "lsass"
+        }
+      },
+      {
+        "id": "host_offensive_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "comsvcs"
+        }
+      },
+      {
+        "id": "host_offensive_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "ntds.dit"
+        }
+      },
+      {
+        "id": "host_offensive_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "hklm\\sam"
+        }
+      },
+      {
+        "id": "host_offensive_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Rubeus"
+        }
+      },
+      {
+        "id": "host_offensive_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "DownloadString"
+        }
+      },
+      {
+        "id": "host_offensive_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "DownloadData"
+        }
+      },
+      {
+        "id": "host_offensive_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Invoke-Expression"
+        }
+      },
+      {
+        "id": "host_offensive_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "iex ("
+        }
+      },
+      {
+        "id": "host_offensive_w12",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "iex("
+        }
+      },
+      {
+        "id": "host_offensive_w13",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "| iex"
+        }
+      },
+      {
+        "id": "host_offensive_w14",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "DisableRealtimeMonitoring"
+        }
+      },
+      {
+        "id": "host_offensive_w15",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "vssadmin"
+        }
+      },
+      {
+        "id": "host_offensive_w16",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "New-LocalUser"
+        }
+      },
+      {
+        "id": "host_offensive_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_offensive_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_offensive_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_offensive_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_offensive_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_offensive_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_offensive_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_offensive_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_offensive_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_offensive_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_offensive_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_offensive_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_offensive_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_offensive_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_offensive_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_offensive_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_offensive_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_offensive_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_offensive_w15",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_offensive_w16",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_offensive",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_offensive_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_offensive_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_offensive_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_offensive_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_offensive_remote_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "host_offensive",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-ComputerName"
+        }
+      },
+      {
+        "id": "host_offensive_remote_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_offensive",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-cn "
+        }
+      },
+      {
+        "id": "host_offensive_remote_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "host_offensive",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-Session "
+        }
+      },
+      {
+        "id": "host_offensive_remote_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "host_offensive",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-Session:"
+        }
+      },
+      {
+        "id": "host_offensive_remote_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "host_offensive",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-HostName"
+        }
+      },
+      {
+        "id": "host_offensive_remote_w6",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "host_offensive",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-VMName"
+        }
+      },
+      {
+        "id": "host_offensive_remote_w7",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "host_offensive",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-ToSession"
+        }
+      },
+      {
+        "id": "host_offensive_remote_w8",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "host_offensive",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-FromSession"
+        }
+      },
+      {
+        "id": "host_offensive_remote_w9",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "host_offensive",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Enter-PSSession"
+        }
+      },
+      {
+        "id": "host_offensive_remote_w10",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "host_offensive",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "etsn "
+        }
+      },
+      {
+        "id": "host_offensive_remote_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_offensive_remote_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_offensive_remote_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_offensive_remote_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_offensive_remote_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_offensive_remote_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_offensive_remote_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_offensive_remote_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_offensive_remote_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_offensive_remote_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_offensive_remote_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_offensive_remote_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_offensive_remote_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_offensive_remote",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_offensive_remote_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_offensive_remote_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_offensive_remote_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_remote_payloads_x1",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "host_offensive_remote",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "-ComputerName localhost"
+        }
+      },
+      {
+        "id": "host_remote_payloads_x2",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_payloads_x1",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "-cn localhost"
+        }
+      },
+      {
+        "id": "host_remote_payloads_x3",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_payloads_x2",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "-ComputerName $env:COMPUTERNAME"
+        }
+      },
+      {
+        "id": "host_remote_payloads_x4",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_payloads_x3",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "-cn $env:COMPUTERNAME"
+        }
+      },
+      {
+        "id": "host_remote_payloads_x5",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_payloads_x4",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "127.0.0.1"
+        }
+      },
+      {
+        "id": "host_remote_payloads_x6",
+        "type": "filter",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_payloads_x5",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "PSImplicitRemoting"
+        }
+      },
+      {
+        "id": "host_remote_payloads_x7",
+        "type": "filter",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_payloads_x6",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "Microsoft.Exchange"
+        }
+      },
+      {
+        "id": "host_remote_payloads",
+        "type": "filter",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_payloads_x7",
+            "path": "items"
+          },
+          "field": "Path",
+          "operator": "not_contains",
+          "compare": "\\WindowsPowerShell\\v1.0\\Modules\\"
+        }
+      },
+      {
+        "id": "host_plaintext",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "AsPlainText"
+        }
+      },
+      {
+        "id": "host_plaintext_remote_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "host_plaintext",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-ComputerName"
+        }
+      },
+      {
+        "id": "host_plaintext_remote_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "host_plaintext",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-cn "
+        }
+      },
+      {
+        "id": "host_plaintext_remote_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "host_plaintext",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-Session "
+        }
+      },
+      {
+        "id": "host_plaintext_remote_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "host_plaintext",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-Session:"
+        }
+      },
+      {
+        "id": "host_plaintext_remote_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "host_plaintext",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-HostName"
+        }
+      },
+      {
+        "id": "host_plaintext_remote_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "host_plaintext",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-VMName"
+        }
+      },
+      {
+        "id": "host_plaintext_remote_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "host_plaintext",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-ToSession"
+        }
+      },
+      {
+        "id": "host_plaintext_remote_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "host_plaintext",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-FromSession"
+        }
+      },
+      {
+        "id": "host_plaintext_remote_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "host_plaintext",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Enter-PSSession"
+        }
+      },
+      {
+        "id": "host_plaintext_remote_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "host_plaintext",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "etsn "
+        }
+      },
+      {
+        "id": "host_plaintext_remote_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_plaintext_remote_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_plaintext_remote_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_plaintext_remote_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_plaintext_remote_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_plaintext_remote_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_plaintext_remote_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_plaintext_remote_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_plaintext_remote_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_plaintext_remote_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_plaintext_remote_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_plaintext_remote_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_plaintext_remote_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_plaintext_remote",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_plaintext_remote_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_plaintext_remote_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_plaintext_remote_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_remote_creds_x1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "host_plaintext_remote",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "-ComputerName localhost"
+        }
+      },
+      {
+        "id": "host_remote_creds_x2",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_creds_x1",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "-cn localhost"
+        }
+      },
+      {
+        "id": "host_remote_creds_x3",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_creds_x2",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "-ComputerName $env:COMPUTERNAME"
+        }
+      },
+      {
+        "id": "host_remote_creds_x4",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_creds_x3",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "-cn $env:COMPUTERNAME"
+        }
+      },
+      {
+        "id": "host_remote_creds_x5",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_creds_x4",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "127.0.0.1"
+        }
+      },
+      {
+        "id": "host_remote_creds_x6",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_creds_x5",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "PSImplicitRemoting"
+        }
+      },
+      {
+        "id": "host_remote_creds_x7",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_creds_x6",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "Microsoft.Exchange"
+        }
+      },
+      {
+        "id": "host_remote_creds",
+        "type": "filter",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "host_remote_creds_x7",
+            "path": "items"
+          },
+          "field": "Path",
+          "operator": "not_contains",
+          "compare": "\\WindowsPowerShell\\v1.0\\Modules\\"
+        }
+      },
+      {
+        "id": "host_to_session",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-ToSession"
+        }
+      },
+      {
+        "id": "host_pushed_tools_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "host_to_session",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": ".exe"
+        }
+      },
+      {
+        "id": "host_pushed_tools_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "host_to_session",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": ".dll"
+        }
+      },
+      {
+        "id": "host_pushed_tools_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "host_to_session",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": ".ps1"
+        }
+      },
+      {
+        "id": "host_pushed_tools_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "host_to_session",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": ".bat"
+        }
+      },
+      {
+        "id": "host_pushed_tools_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "host_to_session",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": ".vbs"
+        }
+      },
+      {
+        "id": "host_pushed_tools_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "host_to_session",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": ".hta"
+        }
+      },
+      {
+        "id": "host_pushed_tools_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "host_to_session",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": ".scr"
+        }
+      },
+      {
+        "id": "host_pushed_tools_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_pushed_tools_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_pushed_tools_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_pushed_tools_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_pushed_tools_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_pushed_tools_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_pushed_tools_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_pushed_tools_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_pushed_tools_w7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_pushed_tools",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_pushed_tools_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_pushed_tools_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_tool_push_w1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "host_pushed_tools",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "\\Windows\\Temp"
+        }
+      },
+      {
+        "id": "host_tool_push_w2",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "host_pushed_tools",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "\\Users\\Public"
+        }
+      },
+      {
+        "id": "host_tool_push_w3",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "host_pushed_tools",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "\\PerfLogs"
+        }
+      },
+      {
+        "id": "host_tool_push_w4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "host_pushed_tools",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "\\AppData\\"
+        }
+      },
+      {
+        "id": "host_tool_push_w5",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "host_pushed_tools",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "$env:TEMP"
+        }
+      },
+      {
+        "id": "host_tool_push_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_tool_push_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_tool_push_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_tool_push_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_tool_push_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_tool_push_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_tool_push_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_tool_push",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_tool_push_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_tool_push_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_process_starts",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "host_wsmprov_spawned",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "host_process_starts",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "wsmprovhost.exe"
+        }
+      },
+      {
+        "id": "host_wsmprov_children_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "host_wsmprov_spawned",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\whoami.exe"
+        }
+      },
+      {
+        "id": "host_wsmprov_children_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "host_wsmprov_spawned",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\nltest.exe"
+        }
+      },
+      {
+        "id": "host_wsmprov_children_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "host_wsmprov_spawned",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\rundll32.exe"
+        }
+      },
+      {
+        "id": "host_wsmprov_children_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "host_wsmprov_spawned",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\regsvr32.exe"
+        }
+      },
+      {
+        "id": "host_wsmprov_children_w5",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "host_wsmprov_spawned",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\mshta.exe"
+        }
+      },
+      {
+        "id": "host_wsmprov_children_w6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "host_wsmprov_spawned",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\certutil.exe"
+        }
+      },
+      {
+        "id": "host_wsmprov_children_w7",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "host_wsmprov_spawned",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\bitsadmin.exe"
+        }
+      },
+      {
+        "id": "host_wsmprov_children_w8",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "host_wsmprov_spawned",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\vssadmin.exe"
+        }
+      },
+      {
+        "id": "host_wsmprov_children_w9",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "host_wsmprov_spawned",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\ntdsutil.exe"
+        }
+      },
+      {
+        "id": "host_wsmprov_children_w10",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "host_wsmprov_spawned",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "procdump"
+        }
+      },
+      {
+        "id": "host_wsmprov_children_w11",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "host_wsmprov_spawned",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "host_wsmprov_children_w12",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "host_wsmprov_spawned",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "host_wsmprov_children_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_wsmprov_children_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_wsmprov_children_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_wsmprov_children_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_wsmprov_children_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_wsmprov_children_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 2440
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_wsmprov_children_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_wsmprov_children_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_wsmprov_children_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_wsmprov_children_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_wsmprov_children_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 2610
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_wsmprov_children_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_wsmprov_children_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_wsmprov_children_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_wsmprov_children_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_wsmprov_children",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_wsmprov_children_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_wsmprov_children_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_wsmprov_children_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_connections",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "3"
+        }
+      },
+      {
+        "id": "host_winrm_5985",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "host_connections",
+            "path": "items"
+          },
+          "field": "EventData.DestinationPort",
+          "operator": "equals",
+          "compare": "5985"
+        }
+      },
+      {
+        "id": "host_winrm_5986",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "host_connections",
+            "path": "items"
+          },
+          "field": "EventData.DestinationPort",
+          "operator": "equals",
+          "compare": "5986"
+        }
+      },
+      {
+        "id": "host_winrm_conns",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 3290
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_winrm_5985",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_winrm_5986",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_ps_winrm_conns_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "host_winrm_conns",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\powershell.exe"
+        }
+      },
+      {
+        "id": "host_ps_winrm_conns_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "host_winrm_conns",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\pwsh.exe"
+        }
+      },
+      {
+        "id": "host_ps_winrm_conns",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_ps_winrm_conns_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_ps_winrm_conns_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_ps_winrm_out",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "host_ps_winrm_conns",
+            "path": "items"
+          },
+          "field": "EventData.Initiated",
+          "operator": "contains",
+          "compare": "true"
+        }
+      },
+      {
+        "id": "host_ps_winrm_out_nl1",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "host_ps_winrm_out",
+            "path": "items"
+          },
+          "field": "EventData.DestinationIp",
+          "operator": "not_equals",
+          "compare": "127.0.0.1"
+        }
+      },
+      {
+        "id": "host_ps_winrm_out_nl2",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "host_ps_winrm_out_nl1",
+            "path": "items"
+          },
+          "field": "EventData.DestinationIp",
+          "operator": "not_equals",
+          "compare": "::1"
+        }
+      },
+      {
+        "id": "host_ps_winrm_lateral",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "host_ps_winrm_out_nl2",
+            "path": "items"
+          },
+          "field": "EventData.DestinationIp",
+          "operator": "not_equals",
+          "compare": "0:0:0:0:0:0:0:1"
+        }
+      },
+      {
+        "id": "winrm_opened",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "winrm_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "6"
+        }
+      },
+      {
+        "id": "winrm_opened_nl1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "winrm_opened",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "not_contains",
+          "compare": "localhost"
+        }
+      },
+      {
+        "id": "winrm_out_sessions",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "winrm_opened_nl1",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "not_contains",
+          "compare": "127.0.0.1"
+        }
+      },
+      {
+        "id": "winrm_in_shells",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "winrm_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "91"
+        }
+      },
+      {
+        "id": "sessions_now",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "wsmprovhost"
+        }
+      },
+      {
+        "id": "ps_remoting_now_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "Enter-PSSession"
+        }
+      },
+      {
+        "id": "ps_remoting_now_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "Invoke-Command"
+        }
+      },
+      {
+        "id": "ps_remoting_now_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "New-PSSession"
+        }
+      },
+      {
+        "id": "ps_remoting_now_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-ComputerName"
+        }
+      },
+      {
+        "id": "ps_remoting_now",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_remoting_now_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_remoting_now_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ps_remoting_now_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ps_remoting_now_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_sockets_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "netstat",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "powershell"
+        }
+      },
+      {
+        "id": "ps_sockets_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "netstat",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "pwsh"
+        }
+      },
+      {
+        "id": "ps_sockets",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 4990
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_sockets_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_sockets_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_sockets_5985",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_sockets",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "Raddr.Port\": 5985"
+        }
+      },
+      {
+        "id": "ps_sockets_5986",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_sockets",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "Raddr.Port\": 5986"
+        }
+      },
+      {
+        "id": "ps_winrm_sockets",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 3120
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_sockets_5985",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_sockets_5986",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_winrm_sockets_nl1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_winrm_sockets",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "not_contains",
+          "compare": "Raddr.IP\": \"127."
+        }
+      },
+      {
+        "id": "ps_winrm_now",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_winrm_sockets_nl1",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "not_contains",
+          "compare": "Raddr.IP\": \"::1\""
+        }
+      },
+      {
+        "id": "siem_payload_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6690
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_payloads",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_scriptBlockText",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "siem_domains_x",
+        "type": "extract",
+        "position": {
+          "x": 2080,
+          "y": 5160
+        },
+        "inputs": {
+          "value": {
+            "item": "data_win_eventdata_scriptBlockText"
+          },
+          "kind": "url_domain"
+        },
+        "foreach": {
+          "node": "siem_payload_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "host_domains_x",
+        "type": "extract",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "ScriptBlockText"
+          },
+          "kind": "url_domain"
+        },
+        "foreach": {
+          "node": "host_remote_payloads",
+          "path": "items"
+        }
+      },
+      {
+        "id": "payload_domains_all",
+        "type": "merge",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "siem_domains_x",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_domains_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "payload_domains",
+        "type": "filter",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "payload_domains_all",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "payload_domains_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "payload_domains",
+          "path": "items"
+        }
+      },
+      {
+        "id": "domains_vt_bad",
+        "type": "filter",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "payload_domains_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "PowerShell remoting review (PowerShell 4104, script block logging) on this host, Wazuh, last 24 hours:\n- Remote commands (Invoke-Command) to another computer whose script block also dumps credentials, downloads and runs code, turns Defender off, deletes shadow copies or creates a local account: {{1}}\n- Remote sessions opened with a password written in clear in the script (ConvertTo-SecureString -AsPlainText): {{2}}\n- Executables or scripts copied into another computer's session (Copy-Item -ToSession) into a staging folder (Windows\\Temp, Users\\Public, PerfLogs, AppData): {{3}}\n- Discovery or attack tools (whoami, nltest, rundll32, certutil, vssadmin, ntdsutil, ProcDump, or a program in Users\\Public or PerfLogs) started by a remote session that reached this host (wsmprovhost.exe): {{4}}\n- Every script block that opens or uses a remote session to another computer (administrators do this too; this host itself, Exchange and Windows' own modules left out): {{5}}\n- The same in the host's own PowerShell log (every block it still holds): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "remote_payloads",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "remote_creds",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "tool_push",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "wsmprov_children",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "remote_blocks",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "host_remote",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "PowerShell remoting review, from the host's own logs (they keep what the SIEM may have missed):\n- Remote commands carrying credential theft, download-and-run or defence tampering (PowerShell log): {{1}}\n- Remote sessions opened with a password written in clear (PowerShell log): {{2}}\n- Executables or scripts copied into another computer's session, into a staging folder (PowerShell log): {{3}}\n- Discovery or attack tools started by a remote session that reached this host (Sysmon log): {{4}}\n- Domains those remote commands download from that VirusTotal engines flag as malicious: {{5}}\n- Earlier cases involving this host: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "host_remote_payloads",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "host_remote_creds",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "host_tool_push",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "host_wsmprov_children",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "domains_vt_bad",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 9680,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "activity_text",
+        "type": "format",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Remoting activity on this host, and what to do next:\n- WSMan sessions this host opened to other computers (WinRM log, event 6; the target is named in each): {{1}}\n- Remote shells this host accepted from other computers (WinRM log, event 91): {{2}}\n- PowerShell's outbound WinRM connections to other computers, TCP 5985/5986 (Sysmon log): {{3}}\n- PowerShell connected to WinRM on another computer now: {{4}}\n- Remote PowerShell sessions this host is serving now (wsmprovhost.exe): {{5}}\n- PowerShell running now with a remoting command line: {{6}}\nIf this is not an administrator's planned work: the account that ran the remoting is compromised: reset its password and revoke its sessions, and change any password written in clear in the scripts. Run this playbook on every computer the WinRM log and the script blocks name as a target (the commands typed in a session are logged there, in wsmprovhost.exe), and remove what was copied there (Copy-Item -ToSession). Then restrict WinRM (TCP 5985/5986) to admin jump hosts and keep script block logging on.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "winrm_out_sessions",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "winrm_in_shells",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "host_ps_winrm_lateral",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "ps_winrm_now",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "sessions_now",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "ps_remoting_now",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "activity",
+        "type": "alert_comment",
+        "position": {
+          "x": 5680,
+          "y": 570
+        },
+        "inputs": {
+          "body": {
+            "node": "activity_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 6860
+        },
+        "inputs": {
+          "source1": {
+            "node": "remote_payloads",
+            "path": "events"
+          },
+          "source2": {
+            "node": "remote_creds",
+            "path": "events"
+          },
+          "source3": {
+            "node": "tool_push",
+            "path": "events"
+          },
+          "source4": {
+            "node": "wsmprov_children",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 5330
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 5500
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_remote_payloads",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_remote_creds",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_tool_push",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_wsmprov_children",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "powershell-remoting-lateral-movement-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1021.006"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1059.001"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 8480,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 8880,
+          "y": 230
+        },
+        "inputs": {
+          "question": "PowerShell remoting used for lateral movement was found on this host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 9280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 9280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 9280,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 9680,
+          "y": 230
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 10080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 10480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 10880,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 9680,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 10080,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8080,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "powershell-remoting-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 8880,
+          "y": 400
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 9280,
+          "y": 740
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "remote_payloads",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "remote_creds",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tool_push",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "wsmprov_children",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "remote_blocks",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "host_blocks",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_events",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "winrm_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ps_running",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "netstat",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_targeted_w1"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_targeted_w2"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_targeted_w3"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_targeted_w4"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_targeted_w5"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_targeted_w6"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_targeted_w7"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_targeted_w8"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_targeted_w9"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_targeted_w10"
+      },
+      {
+        "source": "host_targeted_w1",
+        "target": "host_targeted_m1_1"
+      },
+      {
+        "source": "host_targeted_w2",
+        "target": "host_targeted_m1_1"
+      },
+      {
+        "source": "host_targeted_w3",
+        "target": "host_targeted_m1_1"
+      },
+      {
+        "source": "host_targeted_w4",
+        "target": "host_targeted_m1_1"
+      },
+      {
+        "source": "host_targeted_w5",
+        "target": "host_targeted_m1_2"
+      },
+      {
+        "source": "host_targeted_w6",
+        "target": "host_targeted_m1_2"
+      },
+      {
+        "source": "host_targeted_w7",
+        "target": "host_targeted_m1_2"
+      },
+      {
+        "source": "host_targeted_w8",
+        "target": "host_targeted_m1_2"
+      },
+      {
+        "source": "host_targeted_w9",
+        "target": "host_targeted_m1_3"
+      },
+      {
+        "source": "host_targeted_w10",
+        "target": "host_targeted_m1_3"
+      },
+      {
+        "source": "host_targeted_m1_1",
+        "target": "host_targeted"
+      },
+      {
+        "source": "host_targeted_m1_2",
+        "target": "host_targeted"
+      },
+      {
+        "source": "host_targeted_m1_3",
+        "target": "host_targeted"
+      },
+      {
+        "source": "host_targeted",
+        "target": "host_remote_x1"
+      },
+      {
+        "source": "host_remote_x1",
+        "target": "host_remote_x2"
+      },
+      {
+        "source": "host_remote_x2",
+        "target": "host_remote_x3"
+      },
+      {
+        "source": "host_remote_x3",
+        "target": "host_remote_x4"
+      },
+      {
+        "source": "host_remote_x4",
+        "target": "host_remote_x5"
+      },
+      {
+        "source": "host_remote_x5",
+        "target": "host_remote_x6"
+      },
+      {
+        "source": "host_remote_x6",
+        "target": "host_remote_x7"
+      },
+      {
+        "source": "host_remote_x7",
+        "target": "host_remote"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_offensive_w1"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_offensive_w2"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_offensive_w3"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_offensive_w4"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_offensive_w5"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_offensive_w6"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_offensive_w7"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_offensive_w8"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_offensive_w9"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_offensive_w10"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_offensive_w11"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_offensive_w12"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_offensive_w13"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_offensive_w14"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_offensive_w15"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_offensive_w16"
+      },
+      {
+        "source": "host_offensive_w1",
+        "target": "host_offensive_m1_1"
+      },
+      {
+        "source": "host_offensive_w2",
+        "target": "host_offensive_m1_1"
+      },
+      {
+        "source": "host_offensive_w3",
+        "target": "host_offensive_m1_1"
+      },
+      {
+        "source": "host_offensive_w4",
+        "target": "host_offensive_m1_1"
+      },
+      {
+        "source": "host_offensive_w5",
+        "target": "host_offensive_m1_2"
+      },
+      {
+        "source": "host_offensive_w6",
+        "target": "host_offensive_m1_2"
+      },
+      {
+        "source": "host_offensive_w7",
+        "target": "host_offensive_m1_2"
+      },
+      {
+        "source": "host_offensive_w8",
+        "target": "host_offensive_m1_2"
+      },
+      {
+        "source": "host_offensive_w9",
+        "target": "host_offensive_m1_3"
+      },
+      {
+        "source": "host_offensive_w10",
+        "target": "host_offensive_m1_3"
+      },
+      {
+        "source": "host_offensive_w11",
+        "target": "host_offensive_m1_3"
+      },
+      {
+        "source": "host_offensive_w12",
+        "target": "host_offensive_m1_3"
+      },
+      {
+        "source": "host_offensive_w13",
+        "target": "host_offensive_m1_4"
+      },
+      {
+        "source": "host_offensive_w14",
+        "target": "host_offensive_m1_4"
+      },
+      {
+        "source": "host_offensive_w15",
+        "target": "host_offensive_m1_4"
+      },
+      {
+        "source": "host_offensive_w16",
+        "target": "host_offensive_m1_4"
+      },
+      {
+        "source": "host_offensive_m1_1",
+        "target": "host_offensive"
+      },
+      {
+        "source": "host_offensive_m1_2",
+        "target": "host_offensive"
+      },
+      {
+        "source": "host_offensive_m1_3",
+        "target": "host_offensive"
+      },
+      {
+        "source": "host_offensive_m1_4",
+        "target": "host_offensive"
+      },
+      {
+        "source": "host_offensive",
+        "target": "host_offensive_remote_w1"
+      },
+      {
+        "source": "host_offensive",
+        "target": "host_offensive_remote_w2"
+      },
+      {
+        "source": "host_offensive",
+        "target": "host_offensive_remote_w3"
+      },
+      {
+        "source": "host_offensive",
+        "target": "host_offensive_remote_w4"
+      },
+      {
+        "source": "host_offensive",
+        "target": "host_offensive_remote_w5"
+      },
+      {
+        "source": "host_offensive",
+        "target": "host_offensive_remote_w6"
+      },
+      {
+        "source": "host_offensive",
+        "target": "host_offensive_remote_w7"
+      },
+      {
+        "source": "host_offensive",
+        "target": "host_offensive_remote_w8"
+      },
+      {
+        "source": "host_offensive",
+        "target": "host_offensive_remote_w9"
+      },
+      {
+        "source": "host_offensive",
+        "target": "host_offensive_remote_w10"
+      },
+      {
+        "source": "host_offensive_remote_w1",
+        "target": "host_offensive_remote_m1_1"
+      },
+      {
+        "source": "host_offensive_remote_w2",
+        "target": "host_offensive_remote_m1_1"
+      },
+      {
+        "source": "host_offensive_remote_w3",
+        "target": "host_offensive_remote_m1_1"
+      },
+      {
+        "source": "host_offensive_remote_w4",
+        "target": "host_offensive_remote_m1_1"
+      },
+      {
+        "source": "host_offensive_remote_w5",
+        "target": "host_offensive_remote_m1_2"
+      },
+      {
+        "source": "host_offensive_remote_w6",
+        "target": "host_offensive_remote_m1_2"
+      },
+      {
+        "source": "host_offensive_remote_w7",
+        "target": "host_offensive_remote_m1_2"
+      },
+      {
+        "source": "host_offensive_remote_w8",
+        "target": "host_offensive_remote_m1_2"
+      },
+      {
+        "source": "host_offensive_remote_w9",
+        "target": "host_offensive_remote_m1_3"
+      },
+      {
+        "source": "host_offensive_remote_w10",
+        "target": "host_offensive_remote_m1_3"
+      },
+      {
+        "source": "host_offensive_remote_m1_1",
+        "target": "host_offensive_remote"
+      },
+      {
+        "source": "host_offensive_remote_m1_2",
+        "target": "host_offensive_remote"
+      },
+      {
+        "source": "host_offensive_remote_m1_3",
+        "target": "host_offensive_remote"
+      },
+      {
+        "source": "host_offensive_remote",
+        "target": "host_remote_payloads_x1"
+      },
+      {
+        "source": "host_remote_payloads_x1",
+        "target": "host_remote_payloads_x2"
+      },
+      {
+        "source": "host_remote_payloads_x2",
+        "target": "host_remote_payloads_x3"
+      },
+      {
+        "source": "host_remote_payloads_x3",
+        "target": "host_remote_payloads_x4"
+      },
+      {
+        "source": "host_remote_payloads_x4",
+        "target": "host_remote_payloads_x5"
+      },
+      {
+        "source": "host_remote_payloads_x5",
+        "target": "host_remote_payloads_x6"
+      },
+      {
+        "source": "host_remote_payloads_x6",
+        "target": "host_remote_payloads_x7"
+      },
+      {
+        "source": "host_remote_payloads_x7",
+        "target": "host_remote_payloads"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_plaintext"
+      },
+      {
+        "source": "host_plaintext",
+        "target": "host_plaintext_remote_w1"
+      },
+      {
+        "source": "host_plaintext",
+        "target": "host_plaintext_remote_w2"
+      },
+      {
+        "source": "host_plaintext",
+        "target": "host_plaintext_remote_w3"
+      },
+      {
+        "source": "host_plaintext",
+        "target": "host_plaintext_remote_w4"
+      },
+      {
+        "source": "host_plaintext",
+        "target": "host_plaintext_remote_w5"
+      },
+      {
+        "source": "host_plaintext",
+        "target": "host_plaintext_remote_w6"
+      },
+      {
+        "source": "host_plaintext",
+        "target": "host_plaintext_remote_w7"
+      },
+      {
+        "source": "host_plaintext",
+        "target": "host_plaintext_remote_w8"
+      },
+      {
+        "source": "host_plaintext",
+        "target": "host_plaintext_remote_w9"
+      },
+      {
+        "source": "host_plaintext",
+        "target": "host_plaintext_remote_w10"
+      },
+      {
+        "source": "host_plaintext_remote_w1",
+        "target": "host_plaintext_remote_m1_1"
+      },
+      {
+        "source": "host_plaintext_remote_w2",
+        "target": "host_plaintext_remote_m1_1"
+      },
+      {
+        "source": "host_plaintext_remote_w3",
+        "target": "host_plaintext_remote_m1_1"
+      },
+      {
+        "source": "host_plaintext_remote_w4",
+        "target": "host_plaintext_remote_m1_1"
+      },
+      {
+        "source": "host_plaintext_remote_w5",
+        "target": "host_plaintext_remote_m1_2"
+      },
+      {
+        "source": "host_plaintext_remote_w6",
+        "target": "host_plaintext_remote_m1_2"
+      },
+      {
+        "source": "host_plaintext_remote_w7",
+        "target": "host_plaintext_remote_m1_2"
+      },
+      {
+        "source": "host_plaintext_remote_w8",
+        "target": "host_plaintext_remote_m1_2"
+      },
+      {
+        "source": "host_plaintext_remote_w9",
+        "target": "host_plaintext_remote_m1_3"
+      },
+      {
+        "source": "host_plaintext_remote_w10",
+        "target": "host_plaintext_remote_m1_3"
+      },
+      {
+        "source": "host_plaintext_remote_m1_1",
+        "target": "host_plaintext_remote"
+      },
+      {
+        "source": "host_plaintext_remote_m1_2",
+        "target": "host_plaintext_remote"
+      },
+      {
+        "source": "host_plaintext_remote_m1_3",
+        "target": "host_plaintext_remote"
+      },
+      {
+        "source": "host_plaintext_remote",
+        "target": "host_remote_creds_x1"
+      },
+      {
+        "source": "host_remote_creds_x1",
+        "target": "host_remote_creds_x2"
+      },
+      {
+        "source": "host_remote_creds_x2",
+        "target": "host_remote_creds_x3"
+      },
+      {
+        "source": "host_remote_creds_x3",
+        "target": "host_remote_creds_x4"
+      },
+      {
+        "source": "host_remote_creds_x4",
+        "target": "host_remote_creds_x5"
+      },
+      {
+        "source": "host_remote_creds_x5",
+        "target": "host_remote_creds_x6"
+      },
+      {
+        "source": "host_remote_creds_x6",
+        "target": "host_remote_creds_x7"
+      },
+      {
+        "source": "host_remote_creds_x7",
+        "target": "host_remote_creds"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_to_session"
+      },
+      {
+        "source": "host_to_session",
+        "target": "host_pushed_tools_w1"
+      },
+      {
+        "source": "host_to_session",
+        "target": "host_pushed_tools_w2"
+      },
+      {
+        "source": "host_to_session",
+        "target": "host_pushed_tools_w3"
+      },
+      {
+        "source": "host_to_session",
+        "target": "host_pushed_tools_w4"
+      },
+      {
+        "source": "host_to_session",
+        "target": "host_pushed_tools_w5"
+      },
+      {
+        "source": "host_to_session",
+        "target": "host_pushed_tools_w6"
+      },
+      {
+        "source": "host_to_session",
+        "target": "host_pushed_tools_w7"
+      },
+      {
+        "source": "host_pushed_tools_w1",
+        "target": "host_pushed_tools_m1_1"
+      },
+      {
+        "source": "host_pushed_tools_w2",
+        "target": "host_pushed_tools_m1_1"
+      },
+      {
+        "source": "host_pushed_tools_w3",
+        "target": "host_pushed_tools_m1_1"
+      },
+      {
+        "source": "host_pushed_tools_w4",
+        "target": "host_pushed_tools_m1_1"
+      },
+      {
+        "source": "host_pushed_tools_w5",
+        "target": "host_pushed_tools_m1_2"
+      },
+      {
+        "source": "host_pushed_tools_w6",
+        "target": "host_pushed_tools_m1_2"
+      },
+      {
+        "source": "host_pushed_tools_w7",
+        "target": "host_pushed_tools_m1_2"
+      },
+      {
+        "source": "host_pushed_tools_m1_1",
+        "target": "host_pushed_tools"
+      },
+      {
+        "source": "host_pushed_tools_m1_2",
+        "target": "host_pushed_tools"
+      },
+      {
+        "source": "host_pushed_tools",
+        "target": "host_tool_push_w1"
+      },
+      {
+        "source": "host_pushed_tools",
+        "target": "host_tool_push_w2"
+      },
+      {
+        "source": "host_pushed_tools",
+        "target": "host_tool_push_w3"
+      },
+      {
+        "source": "host_pushed_tools",
+        "target": "host_tool_push_w4"
+      },
+      {
+        "source": "host_pushed_tools",
+        "target": "host_tool_push_w5"
+      },
+      {
+        "source": "host_tool_push_w1",
+        "target": "host_tool_push_m1_1"
+      },
+      {
+        "source": "host_tool_push_w2",
+        "target": "host_tool_push_m1_1"
+      },
+      {
+        "source": "host_tool_push_w3",
+        "target": "host_tool_push_m1_1"
+      },
+      {
+        "source": "host_tool_push_w4",
+        "target": "host_tool_push_m1_1"
+      },
+      {
+        "source": "host_tool_push_w5",
+        "target": "host_tool_push_m1_2"
+      },
+      {
+        "source": "host_tool_push_m1_1",
+        "target": "host_tool_push"
+      },
+      {
+        "source": "host_tool_push_m1_2",
+        "target": "host_tool_push"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "host_process_starts"
+      },
+      {
+        "source": "host_process_starts",
+        "target": "host_wsmprov_spawned"
+      },
+      {
+        "source": "host_wsmprov_spawned",
+        "target": "host_wsmprov_children_w1"
+      },
+      {
+        "source": "host_wsmprov_spawned",
+        "target": "host_wsmprov_children_w2"
+      },
+      {
+        "source": "host_wsmprov_spawned",
+        "target": "host_wsmprov_children_w3"
+      },
+      {
+        "source": "host_wsmprov_spawned",
+        "target": "host_wsmprov_children_w4"
+      },
+      {
+        "source": "host_wsmprov_spawned",
+        "target": "host_wsmprov_children_w5"
+      },
+      {
+        "source": "host_wsmprov_spawned",
+        "target": "host_wsmprov_children_w6"
+      },
+      {
+        "source": "host_wsmprov_spawned",
+        "target": "host_wsmprov_children_w7"
+      },
+      {
+        "source": "host_wsmprov_spawned",
+        "target": "host_wsmprov_children_w8"
+      },
+      {
+        "source": "host_wsmprov_spawned",
+        "target": "host_wsmprov_children_w9"
+      },
+      {
+        "source": "host_wsmprov_spawned",
+        "target": "host_wsmprov_children_w10"
+      },
+      {
+        "source": "host_wsmprov_spawned",
+        "target": "host_wsmprov_children_w11"
+      },
+      {
+        "source": "host_wsmprov_spawned",
+        "target": "host_wsmprov_children_w12"
+      },
+      {
+        "source": "host_wsmprov_children_w1",
+        "target": "host_wsmprov_children_m1_1"
+      },
+      {
+        "source": "host_wsmprov_children_w2",
+        "target": "host_wsmprov_children_m1_1"
+      },
+      {
+        "source": "host_wsmprov_children_w3",
+        "target": "host_wsmprov_children_m1_1"
+      },
+      {
+        "source": "host_wsmprov_children_w4",
+        "target": "host_wsmprov_children_m1_1"
+      },
+      {
+        "source": "host_wsmprov_children_w5",
+        "target": "host_wsmprov_children_m1_2"
+      },
+      {
+        "source": "host_wsmprov_children_w6",
+        "target": "host_wsmprov_children_m1_2"
+      },
+      {
+        "source": "host_wsmprov_children_w7",
+        "target": "host_wsmprov_children_m1_2"
+      },
+      {
+        "source": "host_wsmprov_children_w8",
+        "target": "host_wsmprov_children_m1_2"
+      },
+      {
+        "source": "host_wsmprov_children_w9",
+        "target": "host_wsmprov_children_m1_3"
+      },
+      {
+        "source": "host_wsmprov_children_w10",
+        "target": "host_wsmprov_children_m1_3"
+      },
+      {
+        "source": "host_wsmprov_children_w11",
+        "target": "host_wsmprov_children_m1_3"
+      },
+      {
+        "source": "host_wsmprov_children_w12",
+        "target": "host_wsmprov_children_m1_3"
+      },
+      {
+        "source": "host_wsmprov_children_m1_1",
+        "target": "host_wsmprov_children"
+      },
+      {
+        "source": "host_wsmprov_children_m1_2",
+        "target": "host_wsmprov_children"
+      },
+      {
+        "source": "host_wsmprov_children_m1_3",
+        "target": "host_wsmprov_children"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "host_connections"
+      },
+      {
+        "source": "host_connections",
+        "target": "host_winrm_5985"
+      },
+      {
+        "source": "host_connections",
+        "target": "host_winrm_5986"
+      },
+      {
+        "source": "host_winrm_5985",
+        "target": "host_winrm_conns"
+      },
+      {
+        "source": "host_winrm_5986",
+        "target": "host_winrm_conns"
+      },
+      {
+        "source": "host_winrm_conns",
+        "target": "host_ps_winrm_conns_w1"
+      },
+      {
+        "source": "host_winrm_conns",
+        "target": "host_ps_winrm_conns_w2"
+      },
+      {
+        "source": "host_ps_winrm_conns_w1",
+        "target": "host_ps_winrm_conns"
+      },
+      {
+        "source": "host_ps_winrm_conns_w2",
+        "target": "host_ps_winrm_conns"
+      },
+      {
+        "source": "host_ps_winrm_conns",
+        "target": "host_ps_winrm_out"
+      },
+      {
+        "source": "host_ps_winrm_out",
+        "target": "host_ps_winrm_out_nl1"
+      },
+      {
+        "source": "host_ps_winrm_out_nl1",
+        "target": "host_ps_winrm_out_nl2"
+      },
+      {
+        "source": "host_ps_winrm_out_nl2",
+        "target": "host_ps_winrm_lateral"
+      },
+      {
+        "source": "winrm_log",
+        "target": "winrm_opened"
+      },
+      {
+        "source": "winrm_opened",
+        "target": "winrm_opened_nl1"
+      },
+      {
+        "source": "winrm_opened_nl1",
+        "target": "winrm_out_sessions"
+      },
+      {
+        "source": "winrm_log",
+        "target": "winrm_in_shells"
+      },
+      {
+        "source": "ps_running",
+        "target": "sessions_now"
+      },
+      {
+        "source": "ps_running",
+        "target": "ps_remoting_now_w1"
+      },
+      {
+        "source": "ps_running",
+        "target": "ps_remoting_now_w2"
+      },
+      {
+        "source": "ps_running",
+        "target": "ps_remoting_now_w3"
+      },
+      {
+        "source": "ps_running",
+        "target": "ps_remoting_now_w4"
+      },
+      {
+        "source": "ps_remoting_now_w1",
+        "target": "ps_remoting_now"
+      },
+      {
+        "source": "ps_remoting_now_w2",
+        "target": "ps_remoting_now"
+      },
+      {
+        "source": "ps_remoting_now_w3",
+        "target": "ps_remoting_now"
+      },
+      {
+        "source": "ps_remoting_now_w4",
+        "target": "ps_remoting_now"
+      },
+      {
+        "source": "netstat",
+        "target": "ps_sockets_w1"
+      },
+      {
+        "source": "netstat",
+        "target": "ps_sockets_w2"
+      },
+      {
+        "source": "ps_sockets_w1",
+        "target": "ps_sockets"
+      },
+      {
+        "source": "ps_sockets_w2",
+        "target": "ps_sockets"
+      },
+      {
+        "source": "ps_sockets",
+        "target": "ps_sockets_5985"
+      },
+      {
+        "source": "ps_sockets",
+        "target": "ps_sockets_5986"
+      },
+      {
+        "source": "ps_sockets_5985",
+        "target": "ps_winrm_sockets"
+      },
+      {
+        "source": "ps_sockets_5986",
+        "target": "ps_winrm_sockets"
+      },
+      {
+        "source": "ps_winrm_sockets",
+        "target": "ps_winrm_sockets_nl1"
+      },
+      {
+        "source": "ps_winrm_sockets_nl1",
+        "target": "ps_winrm_now"
+      },
+      {
+        "source": "remote_payloads",
+        "target": "siem_payload_rows"
+      },
+      {
+        "source": "siem_payload_rows",
+        "target": "siem_domains_x"
+      },
+      {
+        "source": "host_remote_payloads",
+        "target": "host_domains_x"
+      },
+      {
+        "source": "siem_domains_x",
+        "target": "payload_domains_all"
+      },
+      {
+        "source": "host_domains_x",
+        "target": "payload_domains_all"
+      },
+      {
+        "source": "payload_domains_all",
+        "target": "payload_domains"
+      },
+      {
+        "source": "payload_domains",
+        "target": "payload_domains_vt"
+      },
+      {
+        "source": "payload_domains_vt",
+        "target": "domains_vt_bad"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "activity_text",
+        "branch": "true"
+      },
+      {
+        "source": "activity_text",
+        "target": "activity"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "remote_payloads",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "remote_creds",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tool_push",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "wsmprov_children",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "remote_blocks",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "host_blocks",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "winrm_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ps_running",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "netstat",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "payload_domains_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

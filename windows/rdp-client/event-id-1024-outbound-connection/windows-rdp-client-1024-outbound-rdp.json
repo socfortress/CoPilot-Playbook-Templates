@@ -1,0 +1,2472 @@
+{
+  "schema_version": 1,
+  "slug": "windows-rdp-client-1024-outbound-rdp",
+  "name": "RDPClient 1024: outbound Remote Desktop to other machines",
+  "description": "Use it on a Remote Desktop client alert (TerminalServices-RDPClient 1024 or 1102: this host connecting to another machine over RDP). It searches the host's last 24 hours in Wazuh for RDP connections opened by a process that is no Remote Desktop client, RDP to public addresses, and RDP attack command lines and tunnels (restricted admin outside Explorer, mstsc to localhost, .rdp files from mail, SharpRDP, RdpThief, pass-the-hash, SSH or PortProxy forwards to 3389); reads the host's own RDPClient log for connections to localhost or public addresses and its Sysmon log for the distinct servers reached; lists live RDP sessions, RDP tools and tunnels running, PortProxy rules and the accounts typed for Remote Desktop; and checks every public RDP address in SOCFortress Threat Intel and VirusTotal. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "rdp_out",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:3 AND data_win_eventdata_initiated:true AND data_win_eventdata_destinationPort:3389 AND NOT data_win_eventdata_destinationIp:(127.* OR 0\\:0\\:0\\:0\\:0\\:0\\:0\\:1 OR \\:\\:1)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "odd_client",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:3 AND data_win_eventdata_initiated:true AND data_win_eventdata_destinationPort:3389 AND NOT data_win_eventdata_destinationIp:(127.* OR 0\\:0\\:0\\:0\\:0\\:0\\:0\\:1 OR \\:\\:1) AND NOT data_win_eventdata_image:(*\\\\mstsc.exe OR *\\\\MSTSC.EXE OR *\\\\msrdc.exe OR *\\\\MSRDC.EXE OR *\\\\msrdcw.exe OR *\\\\MSRDCW.EXE OR *\\\\RdClient.Windows.exe OR *\\\\rdclient.windows.exe OR *\\\\RDCLIENT.WINDOWS.EXE OR *\\\\RDCMan.exe OR *\\\\rdcman.exe OR *\\\\RDCMAN.EXE OR *\\\\mRemoteNG.exe OR *\\\\mremoteng.exe OR *\\\\MREMOTENG.EXE OR *\\\\RoyalTS.exe OR *\\\\royalts.exe OR *\\\\ROYALTS.EXE OR *\\\\RemoteDesktopManager.exe OR *\\\\remotedesktopmanager.exe OR *\\\\REMOTEDESKTOPMANAGER.EXE OR *\\\\RemoteDesktopManager64.exe OR *\\\\remotedesktopmanager64.exe OR *\\\\REMOTEDESKTOPMANAGER64.EXE OR *\\\\svchost.exe OR *\\\\SVCHOST.EXE OR *\\\\SenseNdr.exe OR *\\\\sensendr.exe OR *\\\\SENSENDR.EXE OR *\\\\MsSense.exe OR *\\\\mssense.exe OR *\\\\MSSENSE.EXE OR *\\\\nessusd.exe OR *\\\\NESSUSD.EXE OR System OR *unknown?process*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "rdp_public",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:3 AND data_win_eventdata_initiated:true AND data_win_eventdata_destinationPort:3389 AND NOT data_win_eventdata_destinationIp:(127.* OR 0\\:0\\:0\\:0\\:0\\:0\\:0\\:1 OR \\:\\:1) AND ((data_win_eventdata_destinationIp:/[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+([:][0-9]+)?/ AND NOT data_win_eventdata_destinationIp:(0.* OR 10.* OR 127.* OR 169.254.* OR 192.168.* OR 192.0.0.* OR /172[.](1[6-9]|2[0-9]|3[01])[.].*/ OR /100[.](6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])[.].*/ OR /198[.]1[89][.].*/ OR /(22[4-9]|2[3-5][0-9])[.].*/)) OR data_win_eventdata_destinationIp:/[23][0-9a-fA-F]*:.*/)) OR (data_win_system_channel:*RDPClient* AND data_win_system_eventID:(1024 OR 1102) AND (data_win_eventdata_value:/[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+([:][0-9]+)?/ AND NOT data_win_eventdata_value:(0.* OR 10.* OR 127.* OR 169.254.* OR 192.168.* OR 192.0.0.* OR /172[.](1[6-9]|2[0-9]|3[01])[.].*/ OR /100[.](6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])[.].*/ OR /198[.]1[89][.].*/ OR /(22[4-9]|2[3-5][0-9])[.].*/)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "rdp_attack",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:1 AND ((data_win_eventdata_image:(*\\\\mstsc.exe OR *\\\\MSTSC.EXE) AND data_win_eventdata_commandLine:(*restrictedadmin* OR *restrictedAdmin* OR *RestrictedAdmin* OR *RESTRICTEDADMIN*) AND NOT data_win_eventdata_parentImage:(*\\\\explorer.exe OR *\\\\EXPLORER.EXE)) OR (data_win_eventdata_image:(*\\\\mstsc.exe OR *\\\\MSTSC.EXE) AND data_win_eventdata_commandLine:(*?v?127.* OR *?V?127.* OR *?v?localhost* OR *?V?localhost* OR *?v?LOCALHOST* OR *?V?LOCALHOST*)) OR (data_win_eventdata_image:(*\\\\mstsc.exe OR *\\\\MSTSC.EXE) AND data_win_eventdata_commandLine:(*.rdp* OR *.RDP*) AND data_win_eventdata_commandLine:(*Content.Outlook* OR *\\\\Olk\\\\* OR *\\\\Temp\\\\* OR *\\\\TEMP\\\\* OR *\\\\temp\\\\*)) OR data_win_eventdata_commandLine:(*SharpRDP* OR *sharprdp* OR *SHARPRDP* OR *RdpThief* OR *rdpthief* OR *RDPThief* OR *sekurlsa??pth* OR *SEKURLSA??PTH*) OR (data_win_eventdata_commandLine:(*plink* OR *Plink* OR *PLINK* OR *putty* OR *PuTTY* OR *PUTTY* OR *ssh* OR *SSH* OR *chisel* OR *Chisel* OR *CHISEL*) AND data_win_eventdata_commandLine:*3389*) OR (data_win_eventdata_commandLine:(*portproxy* OR *PortProxy* OR *PORTPROXY*) AND data_win_eventdata_commandLine:(*connectport?3389* OR *connectPort?3389* OR *CONNECTPORT?3389*)))) OR (data_win_system_channel:*RDPClient* AND data_win_system_eventID:(1024 OR 1102) AND data_win_eventdata_value:(127.* OR localhost* OR Localhost* OR LOCALHOST* OR \\:\\:1))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "client_events",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_channel:*RDPClient* AND data_win_system_eventID:(1024 OR 1102)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "client_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-TerminalServices-RDPClient%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(1024|1102)$\"}, {\"key\": \"ChannelRegex\", \"value\": \"RDPClient\"}]}"
+        }
+      },
+      {
+        "id": "client_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "client_log",
+            "path": "results"
+          },
+          "field": "EventData.Value",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "client_loop_1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "client_rows",
+            "path": "items"
+          },
+          "field": "EventData.Value",
+          "operator": "contains",
+          "compare": "127.0.0."
+        }
+      },
+      {
+        "id": "client_loop_2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "client_rows",
+            "path": "items"
+          },
+          "field": "EventData.Value",
+          "operator": "contains",
+          "compare": "localhost"
+        }
+      },
+      {
+        "id": "client_loop_3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "client_rows",
+            "path": "items"
+          },
+          "field": "EventData.Value",
+          "operator": "equals",
+          "compare": "::1"
+        }
+      },
+      {
+        "id": "client_tunnel",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "client_loop_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "client_loop_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "client_loop_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "client_x",
+        "type": "extract",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "item": "EventData.Value"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "client_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "client_public",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "client_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "sysmon_net",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^3$\"}, {\"key\": \"ChannelRegex\", \"value\": \"Sysmon\"}]}"
+        }
+      },
+      {
+        "id": "ep_3389",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.DestinationPort",
+          "operator": "equals",
+          "compare": "3389"
+        }
+      },
+      {
+        "id": "ep_initiated",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_3389",
+            "path": "items"
+          },
+          "field": "EventData.Initiated",
+          "operator": "contains",
+          "compare": "true"
+        }
+      },
+      {
+        "id": "ep_not_loop",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_initiated",
+            "path": "items"
+          },
+          "field": "EventData.DestinationIp",
+          "operator": "not_contains",
+          "compare": "127.0.0."
+        }
+      },
+      {
+        "id": "ep_out",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_not_loop",
+            "path": "items"
+          },
+          "field": "EventData.DestinationIp",
+          "operator": "not_equals",
+          "compare": "0:0:0:0:0:0:0:1"
+        }
+      },
+      {
+        "id": "ep_odd_client_1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_out",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "mstsc"
+        }
+      },
+      {
+        "id": "ep_odd_client_2",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_odd_client_1",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "msrdc"
+        }
+      },
+      {
+        "id": "ep_odd_client_3",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_odd_client_2",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "rdclient"
+        }
+      },
+      {
+        "id": "ep_odd_client_4",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_odd_client_3",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "rdcman"
+        }
+      },
+      {
+        "id": "ep_odd_client_5",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_odd_client_4",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "mremoteng"
+        }
+      },
+      {
+        "id": "ep_odd_client_6",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_odd_client_5",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "royalts"
+        }
+      },
+      {
+        "id": "ep_odd_client_7",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_odd_client_6",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "remotedesktopmanager"
+        }
+      },
+      {
+        "id": "ep_odd_client_8",
+        "type": "filter",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_odd_client_7",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "svchost"
+        }
+      },
+      {
+        "id": "ep_odd_client_9",
+        "type": "filter",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_odd_client_8",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "sensendr"
+        }
+      },
+      {
+        "id": "ep_odd_client_10",
+        "type": "filter",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_odd_client_9",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "mssense"
+        }
+      },
+      {
+        "id": "ep_odd_client",
+        "type": "filter",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_odd_client_10",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "nessusd"
+        }
+      },
+      {
+        "id": "ep_target_x",
+        "type": "extract",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "item": "EventData.DestinationIp"
+          },
+          "kind": "ipv4"
+        },
+        "foreach": {
+          "node": "ep_out",
+          "path": "items"
+        }
+      },
+      {
+        "id": "ep_targets_unique",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_target_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_targets",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_targets_unique",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "netstat",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Network.Netstat",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "live_estab",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "netstat",
+            "path": "results"
+          },
+          "field": "Status",
+          "operator": "equals",
+          "compare": "ESTAB"
+        }
+      },
+      {
+        "id": "live_rdp",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "live_estab",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\"Raddr.Port\": 3389,"
+        }
+      },
+      {
+        "id": "live_odd_1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "live_rdp",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "mstsc"
+        }
+      },
+      {
+        "id": "live_odd_2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "live_odd_1",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "msrdc"
+        }
+      },
+      {
+        "id": "live_odd_3",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "live_odd_2",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "rdclient"
+        }
+      },
+      {
+        "id": "live_odd_4",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "live_odd_3",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "rdcman"
+        }
+      },
+      {
+        "id": "live_odd_5",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "live_odd_4",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "mremoteng"
+        }
+      },
+      {
+        "id": "live_odd_6",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "live_odd_5",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "royalts"
+        }
+      },
+      {
+        "id": "live_odd_7",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "live_odd_6",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "remotedesktopmanager"
+        }
+      },
+      {
+        "id": "live_odd_8",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "live_odd_7",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "svchost"
+        }
+      },
+      {
+        "id": "live_odd_9",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "live_odd_8",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "sensendr"
+        }
+      },
+      {
+        "id": "live_odd_10",
+        "type": "filter",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "live_odd_9",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "mssense"
+        }
+      },
+      {
+        "id": "live_odd",
+        "type": "filter",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "live_odd_10",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "nessusd"
+        }
+      },
+      {
+        "id": "live_x",
+        "type": "extract",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "item": ""
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "live_rdp",
+          "path": "items"
+        }
+      },
+      {
+        "id": "live_public",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "live_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "processes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "rdp_tools_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "sharprdp"
+        }
+      },
+      {
+        "id": "rdp_tools_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "rdpthief"
+        }
+      },
+      {
+        "id": "rdp_tools_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "sekurlsa::pth"
+        }
+      },
+      {
+        "id": "rdp_tools",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "rdp_tools_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "rdp_tools_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "rdp_tools_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tunnel_tools_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "plink"
+        }
+      },
+      {
+        "id": "tunnel_tools_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "putty"
+        }
+      },
+      {
+        "id": "tunnel_tools_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "chisel"
+        }
+      },
+      {
+        "id": "tunnel_tools_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "ssh"
+        }
+      },
+      {
+        "id": "tunnel_tools",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "tunnel_tools_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tunnel_tools_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tunnel_tools_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tunnel_tools_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tunnel_rdp",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_tools",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "3389"
+        }
+      },
+      {
+        "id": "tools_now",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "rdp_tools",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tunnel_rdp",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "portproxy",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Registry.PortProxy",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "portproxy_rdp",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "portproxy",
+            "path": "results"
+          },
+          "field": "Destination",
+          "operator": "contains",
+          "compare": ":3389"
+        }
+      },
+      {
+        "id": "explicit",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.ExplicitLogon",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "rdp_creds",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "explicit",
+            "path": "results"
+          },
+          "field": "EventData.TargetInfo",
+          "operator": "contains",
+          "compare": "TERMSRV"
+        }
+      },
+      {
+        "id": "siem_public_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "rdp_public",
+            "path": "events"
+          },
+          "field": "",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "siem_ip_x",
+        "type": "extract",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "value": {
+            "item": ""
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "siem_public_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "public_ips_unique",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "client_public",
+            "optional": true,
+            "default": "",
+            "path": "items"
+          },
+          "source2": {
+            "node": "live_public",
+            "optional": true,
+            "default": "",
+            "path": "items"
+          },
+          "source3": {
+            "node": "siem_ip_x",
+            "optional": true,
+            "default": "",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "public_ips",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "public_ips_unique",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "public_ips_sf",
+        "type": "socfortress_intel",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "public_ips",
+          "path": "items"
+        }
+      },
+      {
+        "id": "public_ips_known",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "public_ips_sf",
+            "path": "items"
+          },
+          "field": "data.value",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "public_ips_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 4080,
+          "y": 740
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "public_ips",
+          "path": "items"
+        }
+      },
+      {
+        "id": "public_ips_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "public_ips_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "2"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Outbound Remote Desktop review (RDPClient 1024/1102) on this host, last 24 hours, in Wazuh:\n- Remote Desktop connections this host opened to another machine (Sysmon 3 to port 3389): {{1}}\n- Of them, opened by a process that is no Remote Desktop client (not mstsc, msrdc, RDCMan, mRemoteNG, Royal TS, Remote Desktop Manager, an RD Gateway or a network scanner): {{2}}\n- Remote Desktop to a public address (Sysmon 3, or an RDPClient 1024/1102 naming a public IPv4 address): {{3}}\n- Remote Desktop attack command lines or tunnels (mstsc /restrictedAdmin not started from Explorer, mstsc to 127.0.0.1 or localhost, a .rdp file from an Outlook attachment or a temporary folder, SharpRDP, RdpThief, sekurlsa::pth, an SSH/plink/chisel or PortProxy forward to 3389, an RDPClient connection to the host itself): {{4}}\n- RDPClient connection events (1024/1102) in Wazuh: {{5}} (0 can also mean this agent doesn't ship the RDPClient log: the host's own log is read below)\n- Earlier cases involving this host: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "rdp_out",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "odd_client",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "rdp_public",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "rdp_attack",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "client_events",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What the host's own logs show (the RDPClient log read whole, the Sysmon log's network connections):\n- Remote Desktop client connection events in the log (1024 attempts, 1102 transports): {{1}}\n- Of them, to 127.0.0.1 or localhost (Remote Desktop into a local port forward, a tunnel): {{2}}\n- Of them, to a public IPv4 address: {{3}}\n- Distinct servers reached on port 3389 in the Sysmon log (the first 200 connections; many from a workstation is how an intruder spreads, many from a jump host is its job): {{4}}\n- Of those connections, from a process that is no Remote Desktop client: {{5}}\n- PortProxy rules forwarding a port to 3389 (Remote Desktop relayed through this host): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "client_rows",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "client_tunnel",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "client_public",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "ep_targets",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "ep_odd_client",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "portproxy_rdp",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "intel_text",
+        "type": "format",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "The host now, threat intel and next steps for the outbound Remote Desktop review:\n- Remote Desktop sessions open now by a process that is no Remote Desktop client: {{1}}\n- Remote Desktop sessions open now to a public address: {{2}}\n- RDP attack tools or tunnels to 3389 running now (SharpRDP, RdpThief, sekurlsa::pth, plink, chisel, ssh): {{3}}\n- Logons with explicit credentials for Remote Desktop (4648 to TERMSRV/, each names the account typed): {{4}}\n- Public Remote Desktop addresses listed by SOCFortress Threat Intel: {{5}}\n- Public Remote Desktop addresses called malicious by more than 2 VirusTotal engines: {{6}}\nIf the connections weren't the user's: treat every account used from this host as stolen (the 4648 events and the target servers' 4624 type 10 and 1149 events name them) and reset their passwords, and the krbtgt account twice if one was a domain admin's; check every server this host reached for the same account's logons, new services, tasks and accounts; kill and remove SharpRDP, RdpThief and any tunnel (plink, chisel, ssh -L), delete PortProxy rules; block the public addresses at the perimeter and outbound 3389 to the internet; and if restricted admin was used, turn DisableRestrictedAdmin back on where it was switched off.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "live_odd",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "live_public",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "tools_now",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "rdp_creds",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "public_ips_known",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "public_ips_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "intel",
+        "type": "alert_comment",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "intel_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source1": {
+            "node": "odd_client",
+            "path": "events"
+          },
+          "source2": {
+            "node": "rdp_public",
+            "path": "events"
+          },
+          "source3": {
+            "node": "rdp_attack",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "client_tunnel",
+            "path": "items"
+          },
+          "source2": {
+            "node": "client_public",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_odd_client",
+            "path": "items"
+          },
+          "source4": {
+            "node": "portproxy_rdp",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "live_odd",
+            "path": "items"
+          },
+          "source2": {
+            "node": "live_public",
+            "path": "items"
+          },
+          "source3": {
+            "node": "rdp_tools",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tunnel_rdp",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 7280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "outbound-rdp-misuse-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 8880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1021.001"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 8880,
+          "y": 400
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Remote Desktop from this host by an unusual client, to a public address, through a tunnel or with attack tooling was found (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 9680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 9680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 9680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 10080,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 10480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 10880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 11280,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 10080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 10480,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8880,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "outbound-rdp-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "rdp_out",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "odd_client",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "rdp_public",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "rdp_attack",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "client_events",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "client_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_net",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "netstat",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "processes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "portproxy",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "explicit",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "public_ips_unique",
+        "branch": "true"
+      },
+      {
+        "source": "processes",
+        "target": "rdp_tools_w1"
+      },
+      {
+        "source": "processes",
+        "target": "rdp_tools_w2"
+      },
+      {
+        "source": "processes",
+        "target": "rdp_tools_w3"
+      },
+      {
+        "source": "rdp_tools_w1",
+        "target": "rdp_tools"
+      },
+      {
+        "source": "rdp_tools_w2",
+        "target": "rdp_tools"
+      },
+      {
+        "source": "rdp_tools_w3",
+        "target": "rdp_tools"
+      },
+      {
+        "source": "processes",
+        "target": "tunnel_tools_w1"
+      },
+      {
+        "source": "processes",
+        "target": "tunnel_tools_w2"
+      },
+      {
+        "source": "processes",
+        "target": "tunnel_tools_w3"
+      },
+      {
+        "source": "processes",
+        "target": "tunnel_tools_w4"
+      },
+      {
+        "source": "tunnel_tools_w1",
+        "target": "tunnel_tools"
+      },
+      {
+        "source": "tunnel_tools_w2",
+        "target": "tunnel_tools"
+      },
+      {
+        "source": "tunnel_tools_w3",
+        "target": "tunnel_tools"
+      },
+      {
+        "source": "tunnel_tools_w4",
+        "target": "tunnel_tools"
+      },
+      {
+        "source": "client_log",
+        "target": "client_rows"
+      },
+      {
+        "source": "client_rows",
+        "target": "client_loop_1"
+      },
+      {
+        "source": "client_rows",
+        "target": "client_loop_2"
+      },
+      {
+        "source": "client_rows",
+        "target": "client_loop_3"
+      },
+      {
+        "source": "client_loop_1",
+        "target": "client_tunnel"
+      },
+      {
+        "source": "client_loop_2",
+        "target": "client_tunnel"
+      },
+      {
+        "source": "client_loop_3",
+        "target": "client_tunnel"
+      },
+      {
+        "source": "client_rows",
+        "target": "client_x"
+      },
+      {
+        "source": "client_x",
+        "target": "client_public"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ep_3389"
+      },
+      {
+        "source": "ep_3389",
+        "target": "ep_initiated"
+      },
+      {
+        "source": "ep_initiated",
+        "target": "ep_not_loop"
+      },
+      {
+        "source": "ep_not_loop",
+        "target": "ep_out"
+      },
+      {
+        "source": "ep_out",
+        "target": "ep_odd_client_1"
+      },
+      {
+        "source": "ep_odd_client_1",
+        "target": "ep_odd_client_2"
+      },
+      {
+        "source": "ep_odd_client_2",
+        "target": "ep_odd_client_3"
+      },
+      {
+        "source": "ep_odd_client_3",
+        "target": "ep_odd_client_4"
+      },
+      {
+        "source": "ep_odd_client_4",
+        "target": "ep_odd_client_5"
+      },
+      {
+        "source": "ep_odd_client_5",
+        "target": "ep_odd_client_6"
+      },
+      {
+        "source": "ep_odd_client_6",
+        "target": "ep_odd_client_7"
+      },
+      {
+        "source": "ep_odd_client_7",
+        "target": "ep_odd_client_8"
+      },
+      {
+        "source": "ep_odd_client_8",
+        "target": "ep_odd_client_9"
+      },
+      {
+        "source": "ep_odd_client_9",
+        "target": "ep_odd_client_10"
+      },
+      {
+        "source": "ep_odd_client_10",
+        "target": "ep_odd_client"
+      },
+      {
+        "source": "ep_out",
+        "target": "ep_target_x"
+      },
+      {
+        "source": "ep_target_x",
+        "target": "ep_targets_unique"
+      },
+      {
+        "source": "ep_targets_unique",
+        "target": "ep_targets"
+      },
+      {
+        "source": "netstat",
+        "target": "live_estab"
+      },
+      {
+        "source": "live_estab",
+        "target": "live_rdp"
+      },
+      {
+        "source": "live_rdp",
+        "target": "live_odd_1"
+      },
+      {
+        "source": "live_odd_1",
+        "target": "live_odd_2"
+      },
+      {
+        "source": "live_odd_2",
+        "target": "live_odd_3"
+      },
+      {
+        "source": "live_odd_3",
+        "target": "live_odd_4"
+      },
+      {
+        "source": "live_odd_4",
+        "target": "live_odd_5"
+      },
+      {
+        "source": "live_odd_5",
+        "target": "live_odd_6"
+      },
+      {
+        "source": "live_odd_6",
+        "target": "live_odd_7"
+      },
+      {
+        "source": "live_odd_7",
+        "target": "live_odd_8"
+      },
+      {
+        "source": "live_odd_8",
+        "target": "live_odd_9"
+      },
+      {
+        "source": "live_odd_9",
+        "target": "live_odd_10"
+      },
+      {
+        "source": "live_odd_10",
+        "target": "live_odd"
+      },
+      {
+        "source": "live_rdp",
+        "target": "live_x"
+      },
+      {
+        "source": "live_x",
+        "target": "live_public"
+      },
+      {
+        "source": "tunnel_tools",
+        "target": "tunnel_rdp"
+      },
+      {
+        "source": "rdp_tools",
+        "target": "tools_now"
+      },
+      {
+        "source": "tunnel_rdp",
+        "target": "tools_now"
+      },
+      {
+        "source": "portproxy",
+        "target": "portproxy_rdp"
+      },
+      {
+        "source": "explicit",
+        "target": "rdp_creds"
+      },
+      {
+        "source": "rdp_public",
+        "target": "siem_public_rows"
+      },
+      {
+        "source": "siem_public_rows",
+        "target": "siem_ip_x"
+      },
+      {
+        "source": "public_ips_unique",
+        "target": "public_ips"
+      },
+      {
+        "source": "public_ips",
+        "target": "public_ips_sf"
+      },
+      {
+        "source": "public_ips_sf",
+        "target": "public_ips_known"
+      },
+      {
+        "source": "public_ips",
+        "target": "public_ips_vt"
+      },
+      {
+        "source": "public_ips_vt",
+        "target": "public_ips_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "intel_text",
+        "branch": "true"
+      },
+      {
+        "source": "intel_text",
+        "target": "intel"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "rdp_out",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "odd_client",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "rdp_public",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "rdp_attack",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "client_events",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "client_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "netstat",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "processes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "portproxy",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "explicit",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

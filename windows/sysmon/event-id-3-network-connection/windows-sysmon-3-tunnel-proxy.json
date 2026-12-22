@@ -1,0 +1,4158 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-3-tunnel-proxy",
+  "name": "Sysmon 3: tunnels and proxies (Tor, ngrok, cloudflared, SSH, chisel, frp)",
+  "description": "Use it on a Sysmon network connection alert (event 3) that points to a tunnel or proxy: Tor's ports, ngrok, cloudflared, plink or ssh reverse tunnels, chisel, frp, gost or ligolo. It searches the host's last 24 hours in Wazuh for connections by dedicated tunnelling tools run from outside Program Files, connections to Tor's SOCKS proxy or relays, tunnel command lines (ssh -R / -D, chisel R:, cloudflared tunnel, ngrok tcp) and DNS lookups of tunnelling services by anything but a browser; lists tunnel processes running now (renamed ones by their switches), live connections to Tor or Cloudflare's tunnel edge from a renamed binary, Tor SOCKS listeners and the host's own Sysmon log; checks the copies and the remote server in VirusTotal; and notes port proxy rules, Amcache and earlier cases. IT's Program Files connector, admins' ssh -L and browsers are left out. It posts the findings and next steps, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "tunnel_net",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:3 AND data_win_eventdata_image:(*\\\\tor.exe OR *\\\\Tor.exe OR *\\\\TOR.EXE OR *\\\\ngrok.exe OR *\\\\Ngrok.exe OR *\\\\NGROK.EXE OR *\\\\cloudflared*.exe OR *\\\\Cloudflared*.exe OR *\\\\CLOUDFLARED*.EXE OR *\\\\chisel*.exe OR *\\\\Chisel*.exe OR *\\\\CHISEL*.EXE OR *\\\\frpc.exe OR *\\\\frps.exe OR *\\\\FRPC.EXE OR *\\\\gost*.exe OR *\\\\revsocks*.exe OR *\\\\ligolo*.exe OR *\\\\iodine*.exe OR *\\\\dnscat*.exe OR *\\\\bore.exe OR *\\\\loclx.exe OR *\\\\zrok.exe OR *\\\\devtunnel.exe) AND NOT data_win_eventdata_image:(*Program?Files*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "tor_ports",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:3 AND ((data_win_eventdata_destinationPort:(9050 OR 9150) AND data_win_eventdata_destinationIp:(127.0.0.1 OR 0\\:0\\:0\\:0\\:0\\:0\\:0\\:1 OR \\:\\:1)) OR (data_win_eventdata_destinationPort:(9001 OR 9030) AND data_win_eventdata_initiated:true AND NOT data_win_eventdata_destinationIp:(10.* OR 192.168.* OR 172.16.* OR 172.17.* OR 172.18.* OR 172.19.* OR 172.2* OR 172.30.* OR 172.31.* OR 127.* OR 169.254.* OR fe80* OR fd* OR fc*) AND NOT data_win_eventdata_image:(*\\\\chrome.exe OR *\\\\msedge.exe OR *\\\\firefox.exe OR *\\\\iexplore.exe OR *\\\\brave.exe OR *\\\\opera.exe OR *\\\\Chrome.exe OR *\\\\MSEDGE.EXE OR *\\\\msedgewebview2.exe)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "tunnel_commands",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND ((data_win_eventdata_image:(*\\\\plink.exe OR *\\\\PLINK.EXE OR *\\\\Plink.exe OR *\\\\klink.exe OR *\\\\ssh.exe OR *\\\\SSH.EXE) AND data_win_eventdata_commandLine:/.*[ ]-[a-zA-Z]?[a-zA-Z]?[a-zA-Z]?[a-zA-Z]?[RD][ 0-9].*/) OR data_win_eventdata_commandLine:/.*[ ]R:(socks|[0-9]).*/ OR (data_win_eventdata_commandLine:(*tunnel*\\-\\-url* OR *tunnel*\\-\\-token* OR *tunnel?run* OR *trycloudflare* OR *cloudflared*service?install*) AND NOT data_win_eventdata_image:(*Program?Files*)) OR data_win_eventdata_commandLine:(*ngrok*?tcp?* OR *ngrok*?http?* OR *ngrok*?tls?* OR *ngrok*authtoken* OR *frpc* OR *FRPC* OR *chisel*?client?* OR *chisel*?server?* OR /.*[ ]-connect[ ].*[ ]-ignore-cert.*/ OR /.*[ ]-ignore-cert[ ].*[ ]-connect[ ].*/ OR *ligolo* OR *\\-L=socks* OR *\\-L?socks5* OR *\\-L=rtcp* OR *SocksPort* OR *socksport* OR *HiddenServiceDir* OR *HiddenServicePort*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "tunnel_dns",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:22 AND data_win_eventdata_queryName:(*.ngrok.io OR *.ngrok.com OR ngrok.com OR *.ngrok\\-agent.com OR *.ngrok\\-free.app OR *.ngrok\\-free.dev OR *.ngrok.app OR *.ngrok.dev OR *.trycloudflare.com OR *.argotunnel.com OR *.cftunnel.com OR serveo.net OR *.serveo.net OR *.serveousercontent.com OR localhost.run OR *.localhost.run OR *.lhr.life OR *.pinggy.io OR *.pinggy.link OR *.pinggy.online OR *.loclx.io OR *.localtonet.com OR bore.pub OR *.devtunnels.ms OR *.zrok.io OR *.tunnelto.dev OR *.playit.gg OR *.portmap.io OR *.portmap.host OR *torproject.org OR *tor2web*) AND NOT data_win_eventdata_image:(*\\\\chrome.exe OR *\\\\msedge.exe OR *\\\\firefox.exe OR *\\\\iexplore.exe OR *\\\\brave.exe OR *\\\\opera.exe OR *\\\\Chrome.exe OR *\\\\MSEDGE.EXE OR *\\\\msedgewebview2.exe OR *Program?Files*cloudflared*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "tunnel_all",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(1 OR 3) AND (data_win_eventdata_image:(*\\\\tor.exe OR *\\\\Tor.exe OR *\\\\TOR.EXE OR *\\\\ngrok.exe OR *\\\\Ngrok.exe OR *\\\\NGROK.EXE OR *\\\\cloudflared*.exe OR *\\\\Cloudflared*.exe OR *\\\\CLOUDFLARED*.EXE OR *\\\\chisel*.exe OR *\\\\Chisel*.exe OR *\\\\CHISEL*.EXE OR *\\\\frpc.exe OR *\\\\frps.exe OR *\\\\FRPC.EXE OR *\\\\gost*.exe OR *\\\\revsocks*.exe OR *\\\\ligolo*.exe OR *\\\\iodine*.exe OR *\\\\dnscat*.exe OR *\\\\bore.exe OR *\\\\loclx.exe OR *\\\\zrok.exe OR *\\\\devtunnel.exe OR *\\\\plink.exe OR *\\\\PLINK.EXE OR *\\\\Plink.exe OR *\\\\klink.exe OR *\\\\ssh.exe OR *\\\\SSH.EXE) OR data_win_eventdata_commandLine:(*portproxy* OR *PortProxy* OR *PORTPROXY*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "peer_sources",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "tunnel_net",
+            "path": "events"
+          },
+          "source2": {
+            "node": "tunnel_commands",
+            "path": "events"
+          },
+          "source3": {
+            "node": "tor_ports",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "peer_ip",
+        "type": "extract",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "peer_sources",
+            "path": "items"
+          },
+          "kind": "external_ipv4"
+        }
+      },
+      {
+        "id": "peer_found",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "peer_ip",
+            "path": "match"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "peer_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "node": "peer_ip",
+            "path": "match"
+          }
+        }
+      },
+      {
+        "id": "tunnel_procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "procs_named_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\tor.exe"
+        }
+      },
+      {
+        "id": "procs_named_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\ngrok"
+        }
+      },
+      {
+        "id": "procs_named_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\cloudflared"
+        }
+      },
+      {
+        "id": "procs_named_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\chisel"
+        }
+      },
+      {
+        "id": "procs_named_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\frpc"
+        }
+      },
+      {
+        "id": "procs_named_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\frps"
+        }
+      },
+      {
+        "id": "procs_named_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\gost"
+        }
+      },
+      {
+        "id": "procs_named_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\revsocks"
+        }
+      },
+      {
+        "id": "procs_named_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\ligolo"
+        }
+      },
+      {
+        "id": "procs_named_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\iodine"
+        }
+      },
+      {
+        "id": "procs_named_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\dnscat"
+        }
+      },
+      {
+        "id": "procs_named_w12",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\bore.exe"
+        }
+      },
+      {
+        "id": "procs_named_w13",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\loclx"
+        }
+      },
+      {
+        "id": "procs_named_w14",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\zrok"
+        }
+      },
+      {
+        "id": "procs_named_w15",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\devtunnel"
+        }
+      },
+      {
+        "id": "procs_named_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_named_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_named_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_named_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_named_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_named_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_named_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_named_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_named_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_named_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_named_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_named_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_named_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_named_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_named_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_named_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_named_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_named_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_named_w15",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_named",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_named_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_named_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_named_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_named_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_switched_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "r:socks"
+        }
+      },
+      {
+        "id": "procs_switched_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "socksport"
+        }
+      },
+      {
+        "id": "procs_switched_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "hiddenservice"
+        }
+      },
+      {
+        "id": "procs_switched_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "tunnel run"
+        }
+      },
+      {
+        "id": "procs_switched_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "tunnel --url"
+        }
+      },
+      {
+        "id": "procs_switched_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "run --token"
+        }
+      },
+      {
+        "id": "procs_switched_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "tcp 3389"
+        }
+      },
+      {
+        "id": "procs_switched_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-l=socks"
+        }
+      },
+      {
+        "id": "procs_switched_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-l socks5://"
+        }
+      },
+      {
+        "id": "procs_switched_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-l=rtcp://"
+        }
+      },
+      {
+        "id": "procs_switched_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-l rtcp://"
+        }
+      },
+      {
+        "id": "procs_switched_w12",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-l=relay+"
+        }
+      },
+      {
+        "id": "procs_switched_w13",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-f=socks5://"
+        }
+      },
+      {
+        "id": "procs_switched_w14",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-f socks5://"
+        }
+      },
+      {
+        "id": "procs_switched_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_switched_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_switched_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_switched_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_switched_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_switched_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_switched_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_switched_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_switched_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_switched_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_switched_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_switched_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_switched_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_switched_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_switched_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_switched_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_switched_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_switched_w14",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_switched",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_switched_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_switched_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_switched_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_switched_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_ssh_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "plink"
+        }
+      },
+      {
+        "id": "procs_ssh_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "klink"
+        }
+      },
+      {
+        "id": "procs_ssh_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "ssh.exe"
+        }
+      },
+      {
+        "id": "procs_ssh",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_ssh_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_ssh_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_ssh_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_ssh_r_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-r 0"
+        }
+      },
+      {
+        "id": "procs_ssh_r_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-r 1"
+        }
+      },
+      {
+        "id": "procs_ssh_r_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-r 2"
+        }
+      },
+      {
+        "id": "procs_ssh_r_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-r 3"
+        }
+      },
+      {
+        "id": "procs_ssh_r_w5",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-r 4"
+        }
+      },
+      {
+        "id": "procs_ssh_r_w6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-r 5"
+        }
+      },
+      {
+        "id": "procs_ssh_r_w7",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-r 6"
+        }
+      },
+      {
+        "id": "procs_ssh_r_w8",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-r 7"
+        }
+      },
+      {
+        "id": "procs_ssh_r_w9",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-r 8"
+        }
+      },
+      {
+        "id": "procs_ssh_r_w10",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-r 9"
+        }
+      },
+      {
+        "id": "procs_ssh_r_w11",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-r localhost"
+        }
+      },
+      {
+        "id": "procs_ssh_r_w12",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-r *"
+        }
+      },
+      {
+        "id": "procs_ssh_r_w13",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-nr 1"
+        }
+      },
+      {
+        "id": "procs_ssh_r_w14",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-nr 0"
+        }
+      },
+      {
+        "id": "procs_ssh_r_w15",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-fnr 1"
+        }
+      },
+      {
+        "id": "procs_ssh_r_w16",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-nfr 1"
+        }
+      },
+      {
+        "id": "procs_ssh_r_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_ssh_r_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_ssh_r_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_ssh_r_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_ssh_r_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_ssh_r_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_ssh_r_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_ssh_r_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_ssh_r_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_ssh_r_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_ssh_r_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_ssh_r_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_ssh_r_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_ssh_r_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_ssh_r_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_ssh_r_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_ssh_r_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_ssh_r_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_ssh_r_w15",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_ssh_r_w16",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_ssh_r",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_ssh_r_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_ssh_r_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_ssh_r_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_ssh_r_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_ssh_d_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-d 0"
+        }
+      },
+      {
+        "id": "procs_ssh_d_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-d 1"
+        }
+      },
+      {
+        "id": "procs_ssh_d_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-d 2"
+        }
+      },
+      {
+        "id": "procs_ssh_d_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-d 3"
+        }
+      },
+      {
+        "id": "procs_ssh_d_w5",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-d 4"
+        }
+      },
+      {
+        "id": "procs_ssh_d_w6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-d 5"
+        }
+      },
+      {
+        "id": "procs_ssh_d_w7",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-d 6"
+        }
+      },
+      {
+        "id": "procs_ssh_d_w8",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-d 7"
+        }
+      },
+      {
+        "id": "procs_ssh_d_w9",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-d 8"
+        }
+      },
+      {
+        "id": "procs_ssh_d_w10",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-d 9"
+        }
+      },
+      {
+        "id": "procs_ssh_d_w11",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-d localhost"
+        }
+      },
+      {
+        "id": "procs_ssh_d_w12",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-nd 1"
+        }
+      },
+      {
+        "id": "procs_ssh_d_w13",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-fnd 1"
+        }
+      },
+      {
+        "id": "procs_ssh_d_w14",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ssh",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-nfd 1"
+        }
+      },
+      {
+        "id": "procs_ssh_d_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_ssh_d_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_ssh_d_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_ssh_d_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_ssh_d_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_ssh_d_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_ssh_d_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_ssh_d_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_ssh_d_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_ssh_d_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_ssh_d_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_ssh_d_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_ssh_d_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_ssh_d_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_ssh_d_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_ssh_d_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_ssh_d_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_ssh_d_w14",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_ssh_d",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_ssh_d_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_ssh_d_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_ssh_d_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_ssh_d_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_ssh_tunnel",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_ssh_r",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_ssh_d",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_ligolo_flag",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "tunnel_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-ignore-cert"
+        }
+      },
+      {
+        "id": "procs_ligolo",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_ligolo_flag",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "-ignore-certificate"
+        }
+      },
+      {
+        "id": "procs_all",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_named",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_switched",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_ssh_tunnel",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_ligolo",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_unmanaged",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_all",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "\\Program Files"
+        }
+      },
+      {
+        "id": "procs_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "procs_unmanaged",
+          "path": "items"
+        }
+      },
+      {
+        "id": "procs_malicious",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "netstat",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Network.Netstat",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "net_estab",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "netstat",
+            "path": "results"
+          },
+          "field": "Status",
+          "operator": "equals",
+          "compare": "ESTAB"
+        }
+      },
+      {
+        "id": "net_9050",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "net_estab",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\"Raddr.Port\": 9050"
+        }
+      },
+      {
+        "id": "net_9150",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "net_estab",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\"Raddr.Port\": 9150"
+        }
+      },
+      {
+        "id": "net_9001",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "net_estab",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\"Raddr.Port\": 9001"
+        }
+      },
+      {
+        "id": "net_relay_0",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "net_9001",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "not_contains",
+          "compare": "\"Raddr.IP\": \"10."
+        }
+      },
+      {
+        "id": "net_relay_1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "net_relay_0",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "not_contains",
+          "compare": "\"Raddr.IP\": \"192.168."
+        }
+      },
+      {
+        "id": "net_relay_2",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "net_relay_1",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "not_contains",
+          "compare": "\"Raddr.IP\": \"172."
+        }
+      },
+      {
+        "id": "net_relay_3",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "net_relay_2",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "not_contains",
+          "compare": "\"Raddr.IP\": \"127."
+        }
+      },
+      {
+        "id": "net_relay_4",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "net_relay_3",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "chrome"
+        }
+      },
+      {
+        "id": "net_relay_5",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "net_relay_4",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "msedge"
+        }
+      },
+      {
+        "id": "net_relay_6",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "net_relay_5",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "firefox"
+        }
+      },
+      {
+        "id": "net_7844",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "net_estab",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\"Raddr.Port\": 7844"
+        }
+      },
+      {
+        "id": "net_cf_renamed",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "net_7844",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "cloudflared"
+        }
+      },
+      {
+        "id": "net_live",
+        "type": "merge",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "net_9050",
+            "path": "items"
+          },
+          "source2": {
+            "node": "net_9150",
+            "path": "items"
+          },
+          "source3": {
+            "node": "net_relay_6",
+            "path": "items"
+          },
+          "source4": {
+            "node": "net_cf_renamed",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "listening",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Network.ListeningPorts",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "listen_9050",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "listening",
+            "path": "results"
+          },
+          "field": "Port",
+          "operator": "equals",
+          "compare": "9050"
+        }
+      },
+      {
+        "id": "listen_9150",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "listening",
+            "path": "results"
+          },
+          "field": "Port",
+          "operator": "equals",
+          "compare": "9150"
+        }
+      },
+      {
+        "id": "listen_tor",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source1": {
+            "node": "listen_9050",
+            "path": "items"
+          },
+          "source2": {
+            "node": "listen_9150",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "listen_socks",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "listening",
+            "path": "results"
+          },
+          "field": "Port",
+          "operator": "equals",
+          "compare": "1080"
+        }
+      },
+      {
+        "id": "portproxy",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Registry.PortProxy",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "proxy_rules",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "portproxy",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "amcache",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Detection.Amcache",
+          "parameters": "{\"env\": [{\"key\": \"NameRegex\", \"value\": \"(?i)^(tor|ngrok|cloudflared[\\\\w.-]*|chisel[\\\\w.-]*|frp[cs]|gost[\\\\w.-]*|revsocks[\\\\w.-]*|ligolo[\\\\w.-]*|iodine|dnscat2?[\\\\w.-]*|bore|loclx|zrok|devtunnel)\\\\.exe$\"}]}"
+        }
+      },
+      {
+        "id": "amcache_unmanaged",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6690
+        },
+        "inputs": {
+          "source": {
+            "node": "amcache",
+            "path": "results"
+          },
+          "field": "EntryPath",
+          "operator": "not_contains",
+          "compare": "program files"
+        }
+      },
+      {
+        "id": "amcache_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "ioc": {
+            "item": "SHA1"
+          }
+        },
+        "foreach": {
+          "node": "amcache_unmanaged",
+          "path": "items"
+        }
+      },
+      {
+        "id": "amcache_malicious",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "amcache_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "sysmon_net",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^3$\"}]}"
+        }
+      },
+      {
+        "id": "ev_9050",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6860
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.DestinationPort",
+          "operator": "equals",
+          "compare": "9050"
+        }
+      },
+      {
+        "id": "ev_9150",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7030
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.DestinationPort",
+          "operator": "equals",
+          "compare": "9150"
+        }
+      },
+      {
+        "id": "ev_7844",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7200
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_net",
+            "path": "results"
+          },
+          "field": "EventData.DestinationPort",
+          "operator": "equals",
+          "compare": "7844"
+        }
+      },
+      {
+        "id": "ev_cf_unmanaged",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "ev_7844",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\Program Files"
+        }
+      },
+      {
+        "id": "ev_signals",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 6180
+        },
+        "inputs": {
+          "source1": {
+            "node": "ev_9050",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ev_9150",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ev_cf_unmanaged",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Tunnel and proxy review (Sysmon 3, T1572 / T1090) on this host, last 24 hours:\n- Network connections in Wazuh by a dedicated tunnelling tool run from outside Program Files (Tor, ngrok, cloudflared, chisel, frp, gost, ligolo, revsocks, iodine, dnscat2, bore, LocalXpose, zrok, dev tunnels): {{1}}\n- Connections to Tor: a local Tor SOCKS proxy (127.0.0.1:9050 or Tor Browser's 9150) or a Tor relay port (9001/9030) on the internet, not from a browser: {{2}}\n- Tunnel command lines (ssh or plink reverse -R or SOCKS -D, chisel R:, cloudflared tunnel outside Program Files, cloudflared service install, ngrok tcp/http/authtoken, frpc, gost, ligolo, Tor SocksPort/HiddenService): {{3}}\n- DNS lookups of tunnelling services by a process other than a browser (ngrok, trycloudflare, argotunnel, serveo, localhost.run, pinggy, LocalXpose, bore, dev tunnels, zrok, torproject.org, Tor2web): {{4}}\n- Tunnel or proxy processes running now outside Program Files (by name or by their tunnel switches, so renamed copies count): {{5}}\n- Live connections now to a Tor SOCKS port, to a Tor relay port (9001) outside the network, or to Cloudflare's tunnel edge (7844) from a process not named cloudflared: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "tunnel_net",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "tor_ports",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "tunnel_commands",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "tunnel_dns",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "procs_unmanaged",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "net_live",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Host context for the tunnel and proxy review:\n- A Tor SOCKS proxy listening on this host (port 9050 or 9150): {{1}}\n- In the host's own Sysmon log (connections Wazuh may have missed): to Tor's SOCKS ports, or to Cloudflare's tunnel edge (7844) from outside Program Files: {{2}}\n- Tunnel or proxy processes running now from any folder, IT's Program Files connector included: {{3}}\n- Port proxy rules (netsh interface portproxy: traffic relayed through this host): {{4}}\n- A SOCKS proxy listening on port 1080 (ssh -D, gost, chisel): {{5}}\n- Starts and connections of tunnel-capable tools in Wazuh, IT's cloudflared and admins' SSH or PuTTY included, and port proxy commands: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "listen_tor",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "ev_signals",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "procs_all",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "proxy_rules",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "listen_socks",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "tunnel_all",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Threat intel and next steps for the tunnel and proxy review:\n- Tunnel processes running outside Program Files that VirusTotal engines flag as malicious: {{1}}\n- Copies of tunnelling tools outside Program Files recorded by Amcache (runs older than 24 hours included): {{2}}\n- Of them, flagged as malicious by VirusTotal engines: {{3}}\n- VirusTotal engines flagging the tunnel's remote server (the first internet address in those connections and command lines): {{4}}\n- Earlier cases involving this host: {{5}}\nNext: ask IT whether this tunnel is approved (a Cloudflare Tunnel connector, a vendor's support tunnel). If not, treat the host as reachable from outside: find what the tunnel exposed (a reverse -R or a cloudflared --url to localhost:3389 or 445 means RDP or SMB was reachable from the internet) and review the RDP and network logons (Security 4624 type 10 and 3) since it started; block the remote server's address and the tunnelling services' domains at the proxy and firewall; remove the binary, its scheduled task or service and any port proxy rule (netsh interface portproxy delete); reset the passwords of the accounts that ran it or logged on through it; and search every other host for the same file hash and remote address. Tor traffic from a server is a finding on its own: find the process that used the SOCKS port.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "procs_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "amcache_unmanaged",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "amcache_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "peer_vt",
+            "optional": true,
+            "default": "no tunnel connection to look up",
+            "path": "last_analysis_stats.malicious"
+          },
+          "value5": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 7370
+        },
+        "inputs": {
+          "source1": {
+            "node": "tunnel_net",
+            "path": "events"
+          },
+          "source2": {
+            "node": "tor_ports",
+            "path": "events"
+          },
+          "source3": {
+            "node": "tunnel_commands",
+            "path": "events"
+          },
+          "source4": {
+            "node": "tunnel_dns",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_unmanaged",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_malicious",
+            "path": "items"
+          },
+          "source3": {
+            "node": "amcache_malicious",
+            "path": "items"
+          },
+          "source4": {
+            "node": "listen_tor",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 5680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "net_live",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ev_signals",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "tunnel-or-proxy-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1572"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1090"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Evidence of a tunnel or proxy out of this host (Tor, ngrok, cloudflared, an SSH reverse tunnel, chisel, frp) was found (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "tunnel-proxy-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 7540
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tunnel_net",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tor_ports",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tunnel_commands",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tunnel_dns",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tunnel_all",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tunnel_procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "netstat",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "listening",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "portproxy",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "amcache",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_net",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "tunnel_net",
+        "target": "peer_sources"
+      },
+      {
+        "source": "tunnel_commands",
+        "target": "peer_sources"
+      },
+      {
+        "source": "tor_ports",
+        "target": "peer_sources"
+      },
+      {
+        "source": "peer_sources",
+        "target": "peer_ip"
+      },
+      {
+        "source": "peer_ip",
+        "target": "peer_found"
+      },
+      {
+        "source": "peer_found",
+        "target": "peer_vt",
+        "branch": "true"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_named_w1"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_named_w2"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_named_w3"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_named_w4"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_named_w5"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_named_w6"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_named_w7"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_named_w8"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_named_w9"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_named_w10"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_named_w11"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_named_w12"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_named_w13"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_named_w14"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_named_w15"
+      },
+      {
+        "source": "procs_named_w1",
+        "target": "procs_named_m1_1"
+      },
+      {
+        "source": "procs_named_w2",
+        "target": "procs_named_m1_1"
+      },
+      {
+        "source": "procs_named_w3",
+        "target": "procs_named_m1_1"
+      },
+      {
+        "source": "procs_named_w4",
+        "target": "procs_named_m1_1"
+      },
+      {
+        "source": "procs_named_w5",
+        "target": "procs_named_m1_2"
+      },
+      {
+        "source": "procs_named_w6",
+        "target": "procs_named_m1_2"
+      },
+      {
+        "source": "procs_named_w7",
+        "target": "procs_named_m1_2"
+      },
+      {
+        "source": "procs_named_w8",
+        "target": "procs_named_m1_2"
+      },
+      {
+        "source": "procs_named_w9",
+        "target": "procs_named_m1_3"
+      },
+      {
+        "source": "procs_named_w10",
+        "target": "procs_named_m1_3"
+      },
+      {
+        "source": "procs_named_w11",
+        "target": "procs_named_m1_3"
+      },
+      {
+        "source": "procs_named_w12",
+        "target": "procs_named_m1_3"
+      },
+      {
+        "source": "procs_named_w13",
+        "target": "procs_named_m1_4"
+      },
+      {
+        "source": "procs_named_w14",
+        "target": "procs_named_m1_4"
+      },
+      {
+        "source": "procs_named_w15",
+        "target": "procs_named_m1_4"
+      },
+      {
+        "source": "procs_named_m1_1",
+        "target": "procs_named"
+      },
+      {
+        "source": "procs_named_m1_2",
+        "target": "procs_named"
+      },
+      {
+        "source": "procs_named_m1_3",
+        "target": "procs_named"
+      },
+      {
+        "source": "procs_named_m1_4",
+        "target": "procs_named"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_switched_w1"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_switched_w2"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_switched_w3"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_switched_w4"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_switched_w5"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_switched_w6"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_switched_w7"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_switched_w8"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_switched_w9"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_switched_w10"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_switched_w11"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_switched_w12"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_switched_w13"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_switched_w14"
+      },
+      {
+        "source": "procs_switched_w1",
+        "target": "procs_switched_m1_1"
+      },
+      {
+        "source": "procs_switched_w2",
+        "target": "procs_switched_m1_1"
+      },
+      {
+        "source": "procs_switched_w3",
+        "target": "procs_switched_m1_1"
+      },
+      {
+        "source": "procs_switched_w4",
+        "target": "procs_switched_m1_1"
+      },
+      {
+        "source": "procs_switched_w5",
+        "target": "procs_switched_m1_2"
+      },
+      {
+        "source": "procs_switched_w6",
+        "target": "procs_switched_m1_2"
+      },
+      {
+        "source": "procs_switched_w7",
+        "target": "procs_switched_m1_2"
+      },
+      {
+        "source": "procs_switched_w8",
+        "target": "procs_switched_m1_2"
+      },
+      {
+        "source": "procs_switched_w9",
+        "target": "procs_switched_m1_3"
+      },
+      {
+        "source": "procs_switched_w10",
+        "target": "procs_switched_m1_3"
+      },
+      {
+        "source": "procs_switched_w11",
+        "target": "procs_switched_m1_3"
+      },
+      {
+        "source": "procs_switched_w12",
+        "target": "procs_switched_m1_3"
+      },
+      {
+        "source": "procs_switched_w13",
+        "target": "procs_switched_m1_4"
+      },
+      {
+        "source": "procs_switched_w14",
+        "target": "procs_switched_m1_4"
+      },
+      {
+        "source": "procs_switched_m1_1",
+        "target": "procs_switched"
+      },
+      {
+        "source": "procs_switched_m1_2",
+        "target": "procs_switched"
+      },
+      {
+        "source": "procs_switched_m1_3",
+        "target": "procs_switched"
+      },
+      {
+        "source": "procs_switched_m1_4",
+        "target": "procs_switched"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_ssh_w1"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_ssh_w2"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_ssh_w3"
+      },
+      {
+        "source": "procs_ssh_w1",
+        "target": "procs_ssh"
+      },
+      {
+        "source": "procs_ssh_w2",
+        "target": "procs_ssh"
+      },
+      {
+        "source": "procs_ssh_w3",
+        "target": "procs_ssh"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_r_w1"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_r_w2"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_r_w3"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_r_w4"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_r_w5"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_r_w6"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_r_w7"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_r_w8"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_r_w9"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_r_w10"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_r_w11"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_r_w12"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_r_w13"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_r_w14"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_r_w15"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_r_w16"
+      },
+      {
+        "source": "procs_ssh_r_w1",
+        "target": "procs_ssh_r_m1_1"
+      },
+      {
+        "source": "procs_ssh_r_w2",
+        "target": "procs_ssh_r_m1_1"
+      },
+      {
+        "source": "procs_ssh_r_w3",
+        "target": "procs_ssh_r_m1_1"
+      },
+      {
+        "source": "procs_ssh_r_w4",
+        "target": "procs_ssh_r_m1_1"
+      },
+      {
+        "source": "procs_ssh_r_w5",
+        "target": "procs_ssh_r_m1_2"
+      },
+      {
+        "source": "procs_ssh_r_w6",
+        "target": "procs_ssh_r_m1_2"
+      },
+      {
+        "source": "procs_ssh_r_w7",
+        "target": "procs_ssh_r_m1_2"
+      },
+      {
+        "source": "procs_ssh_r_w8",
+        "target": "procs_ssh_r_m1_2"
+      },
+      {
+        "source": "procs_ssh_r_w9",
+        "target": "procs_ssh_r_m1_3"
+      },
+      {
+        "source": "procs_ssh_r_w10",
+        "target": "procs_ssh_r_m1_3"
+      },
+      {
+        "source": "procs_ssh_r_w11",
+        "target": "procs_ssh_r_m1_3"
+      },
+      {
+        "source": "procs_ssh_r_w12",
+        "target": "procs_ssh_r_m1_3"
+      },
+      {
+        "source": "procs_ssh_r_w13",
+        "target": "procs_ssh_r_m1_4"
+      },
+      {
+        "source": "procs_ssh_r_w14",
+        "target": "procs_ssh_r_m1_4"
+      },
+      {
+        "source": "procs_ssh_r_w15",
+        "target": "procs_ssh_r_m1_4"
+      },
+      {
+        "source": "procs_ssh_r_w16",
+        "target": "procs_ssh_r_m1_4"
+      },
+      {
+        "source": "procs_ssh_r_m1_1",
+        "target": "procs_ssh_r"
+      },
+      {
+        "source": "procs_ssh_r_m1_2",
+        "target": "procs_ssh_r"
+      },
+      {
+        "source": "procs_ssh_r_m1_3",
+        "target": "procs_ssh_r"
+      },
+      {
+        "source": "procs_ssh_r_m1_4",
+        "target": "procs_ssh_r"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_d_w1"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_d_w2"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_d_w3"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_d_w4"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_d_w5"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_d_w6"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_d_w7"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_d_w8"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_d_w9"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_d_w10"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_d_w11"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_d_w12"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_d_w13"
+      },
+      {
+        "source": "procs_ssh",
+        "target": "procs_ssh_d_w14"
+      },
+      {
+        "source": "procs_ssh_d_w1",
+        "target": "procs_ssh_d_m1_1"
+      },
+      {
+        "source": "procs_ssh_d_w2",
+        "target": "procs_ssh_d_m1_1"
+      },
+      {
+        "source": "procs_ssh_d_w3",
+        "target": "procs_ssh_d_m1_1"
+      },
+      {
+        "source": "procs_ssh_d_w4",
+        "target": "procs_ssh_d_m1_1"
+      },
+      {
+        "source": "procs_ssh_d_w5",
+        "target": "procs_ssh_d_m1_2"
+      },
+      {
+        "source": "procs_ssh_d_w6",
+        "target": "procs_ssh_d_m1_2"
+      },
+      {
+        "source": "procs_ssh_d_w7",
+        "target": "procs_ssh_d_m1_2"
+      },
+      {
+        "source": "procs_ssh_d_w8",
+        "target": "procs_ssh_d_m1_2"
+      },
+      {
+        "source": "procs_ssh_d_w9",
+        "target": "procs_ssh_d_m1_3"
+      },
+      {
+        "source": "procs_ssh_d_w10",
+        "target": "procs_ssh_d_m1_3"
+      },
+      {
+        "source": "procs_ssh_d_w11",
+        "target": "procs_ssh_d_m1_3"
+      },
+      {
+        "source": "procs_ssh_d_w12",
+        "target": "procs_ssh_d_m1_3"
+      },
+      {
+        "source": "procs_ssh_d_w13",
+        "target": "procs_ssh_d_m1_4"
+      },
+      {
+        "source": "procs_ssh_d_w14",
+        "target": "procs_ssh_d_m1_4"
+      },
+      {
+        "source": "procs_ssh_d_m1_1",
+        "target": "procs_ssh_d"
+      },
+      {
+        "source": "procs_ssh_d_m1_2",
+        "target": "procs_ssh_d"
+      },
+      {
+        "source": "procs_ssh_d_m1_3",
+        "target": "procs_ssh_d"
+      },
+      {
+        "source": "procs_ssh_d_m1_4",
+        "target": "procs_ssh_d"
+      },
+      {
+        "source": "procs_ssh_r",
+        "target": "procs_ssh_tunnel"
+      },
+      {
+        "source": "procs_ssh_d",
+        "target": "procs_ssh_tunnel"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "procs_ligolo_flag"
+      },
+      {
+        "source": "procs_ligolo_flag",
+        "target": "procs_ligolo"
+      },
+      {
+        "source": "procs_named",
+        "target": "procs_all"
+      },
+      {
+        "source": "procs_switched",
+        "target": "procs_all"
+      },
+      {
+        "source": "procs_ssh_tunnel",
+        "target": "procs_all"
+      },
+      {
+        "source": "procs_ligolo",
+        "target": "procs_all"
+      },
+      {
+        "source": "procs_all",
+        "target": "procs_unmanaged"
+      },
+      {
+        "source": "procs_unmanaged",
+        "target": "procs_vt"
+      },
+      {
+        "source": "procs_vt",
+        "target": "procs_malicious"
+      },
+      {
+        "source": "netstat",
+        "target": "net_estab"
+      },
+      {
+        "source": "net_estab",
+        "target": "net_9050"
+      },
+      {
+        "source": "net_estab",
+        "target": "net_9150"
+      },
+      {
+        "source": "net_estab",
+        "target": "net_9001"
+      },
+      {
+        "source": "net_estab",
+        "target": "net_7844"
+      },
+      {
+        "source": "net_9001",
+        "target": "net_relay_0"
+      },
+      {
+        "source": "net_relay_0",
+        "target": "net_relay_1"
+      },
+      {
+        "source": "net_relay_1",
+        "target": "net_relay_2"
+      },
+      {
+        "source": "net_relay_2",
+        "target": "net_relay_3"
+      },
+      {
+        "source": "net_relay_3",
+        "target": "net_relay_4"
+      },
+      {
+        "source": "net_relay_4",
+        "target": "net_relay_5"
+      },
+      {
+        "source": "net_relay_5",
+        "target": "net_relay_6"
+      },
+      {
+        "source": "net_7844",
+        "target": "net_cf_renamed"
+      },
+      {
+        "source": "net_9050",
+        "target": "net_live"
+      },
+      {
+        "source": "net_9150",
+        "target": "net_live"
+      },
+      {
+        "source": "net_relay_6",
+        "target": "net_live"
+      },
+      {
+        "source": "net_cf_renamed",
+        "target": "net_live"
+      },
+      {
+        "source": "listening",
+        "target": "listen_9050"
+      },
+      {
+        "source": "listening",
+        "target": "listen_9150"
+      },
+      {
+        "source": "listen_9050",
+        "target": "listen_tor"
+      },
+      {
+        "source": "listen_9150",
+        "target": "listen_tor"
+      },
+      {
+        "source": "listening",
+        "target": "listen_socks"
+      },
+      {
+        "source": "portproxy",
+        "target": "proxy_rules"
+      },
+      {
+        "source": "amcache",
+        "target": "amcache_unmanaged"
+      },
+      {
+        "source": "amcache_unmanaged",
+        "target": "amcache_vt"
+      },
+      {
+        "source": "amcache_vt",
+        "target": "amcache_malicious"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ev_9050"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ev_9150"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "ev_7844"
+      },
+      {
+        "source": "ev_7844",
+        "target": "ev_cf_unmanaged"
+      },
+      {
+        "source": "ev_9050",
+        "target": "ev_signals"
+      },
+      {
+        "source": "ev_9150",
+        "target": "ev_signals"
+      },
+      {
+        "source": "ev_cf_unmanaged",
+        "target": "ev_signals"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "tunnel_net",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tor_ports",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tunnel_commands",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tunnel_dns",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tunnel_all",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tunnel_procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "netstat",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "listening",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "portproxy",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "amcache",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_net",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

@@ -1,0 +1,5548 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-5-security-tool-terminated",
+  "name": "Sysmon 5: security tools terminated (AV, EDR, Sysmon, Wazuh, Velociraptor)",
+  "description": "Use it on a Sysmon process terminated alert (event 5) for a security tool: MsMpEng.exe, MsSense.exe, Sysmon, the Wazuh agent, Velociraptor or another EDR sensor. It searches the host's last 24 hours in Wazuh for commands that kill, stop, disable or unload a security tool (taskkill, sc, net stop, Stop-Service, fltmc, Sysmon -u), leaving out the Wazuh agent's own restart and Defender's updates, and for security services that terminated unexpectedly or were set to Disabled; reads the host's own Sysmon log for the same commands and for vulnerable drivers EDR killers load, and its System log for security services that died, were stopped or disabled and for restarts; lists the security services Disabled or not running now, and EDR killer tools run or running, the running ones looked up in VirusTotal. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "tool_exits",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_providerName:Microsoft-Windows-Sysmon AND data_win_system_eventID:5 AND data_win_eventdata_image:(*\\\\MsMpEng.exe OR *\\\\msmpeng.exe OR *\\\\MSMPENG.EXE OR *\\\\MsSense.exe OR *\\\\SenseIR.exe OR *\\\\NisSrv.exe OR *\\\\Sysmon64.exe OR *\\\\Sysmon.exe OR *\\\\sysmon64.exe OR *\\\\wazuh-agent.exe OR *\\\\ossec-agent.exe OR *\\\\Velociraptor.exe OR *\\\\velociraptor.exe OR *\\\\CSFalconService.exe OR *\\\\SentinelAgent.exe OR *\\\\SentinelServiceHost.exe OR *\\\\RepMgr.exe OR *\\\\CylanceSvc.exe OR *\\\\SavService.exe OR *\\\\ekrn.exe OR *\\\\MBAMService.exe)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "kill_commands",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_providerName:Microsoft-Windows-Sysmon AND data_win_system_eventID:1 AND ((data_win_eventdata_commandLine:(*kill* OR *Kill* OR *KILL* OR *stop* OR *Stop* OR *STOP* OR *disabled* OR *Disabled* OR *DISABLED* OR *delete* OR *Delete* OR *DELETE* OR *terminate* OR *Terminate* OR *TERMINATE* OR *unload* OR *Unload* OR *UNLOAD* OR *dcsvc* OR *Remove-Service* OR *remove-service*) AND data_win_eventdata_commandLine:(*MsMpEng* OR *msmpeng* OR *MSMPENG* OR *WinDefend* OR *windefend* OR *WINDEFEND* OR *MsSense* OR *mssense* OR *?Sense OR *?Sense?* OR *SenseIR* OR *WdNisSvc* OR *NisSrv* OR *Sysmon* OR *sysmon* OR *SYSMON* OR *Wazuh* OR *wazuh* OR *WAZUH* OR *OssecSvc* OR *ossec* OR *OSSEC* OR *Velociraptor* OR *velociraptor* OR *VELOCIRAPTOR* OR *CSFalcon* OR *csfalcon* OR *CSAgent* OR *SentinelAgent* OR *sentinelagent* OR *SentinelOne* OR *CbDefense* OR *RepMgr* OR *CylanceSvc* OR *SAVService* OR *SepMasterService* OR *ekrn* OR *MBAMService*)) OR (data_win_eventdata_image:(*\\\\Sysmon64.exe OR *\\\\Sysmon.exe OR *\\\\sysmon64.exe OR *\\\\sysmon.exe OR *\\\\SYSMON64.EXE OR *\\\\SYSMON.EXE) AND data_win_eventdata_commandLine:(*?-u OR *?-u?* OR *?-U OR *?-U?*) AND NOT data_win_eventdata_commandLine:(*?-c OR *?-c?* OR *?-i OR *?-i?* OR *?-C?* OR *?-I?*))) AND NOT data_win_eventdata_image:(*\\\\net1.exe OR *\\\\NET1.EXE) AND NOT data_win_eventdata_parentImage:(*ossec-agent*active-response* OR *Windows?Defender*Platform*MsMpEng.exe) AND NOT data_win_eventdata_parentCommandLine:*?\\/c?net?stop?Wazuh",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "service_tamper",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_channel:System AND ((data_win_system_eventID:(7031 OR 7034) AND data_win_eventdata_param1:(*Defender* OR *Sysmon* OR *Wazuh* OR *Velociraptor* OR *CrowdStrike* OR *Falcon* OR *SentinelOne* OR *Sentinel?Agent* OR *Carbon?Black* OR *Cylance* OR *Sophos* OR *Symantec* OR *ESET* OR *Malwarebytes* OR *OSSEC*)) OR (data_win_system_eventID:7040 AND data_win_eventdata_param3:(disabled OR Disabled) AND data_win_eventdata_param4:(WinDefend OR Sense OR WdNisSvc OR MpsSvc OR Sysmon64 OR Sysmon OR WazuhSvc OR OssecSvc OR Velociraptor OR CSFalconService OR CSAgent OR SentinelAgent OR CbDefense OR CylanceSvc OR SAVService OR SepMasterService OR ekrn OR MBAMService)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "restarts",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_channel:System AND data_win_system_eventID:(1074 OR 6006 OR 6008)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sysmon_events",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(4|5|6)$\"}]}"
+        }
+      },
+      {
+        "id": "host_tool_exits_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "MsMpEng"
+        }
+      },
+      {
+        "id": "host_tool_exits_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "Sysmon"
+        }
+      },
+      {
+        "id": "host_tool_exits_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "wazuh-agent"
+        }
+      },
+      {
+        "id": "host_tool_exits_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "Velociraptor"
+        }
+      },
+      {
+        "id": "host_tool_exits_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "MsSense"
+        }
+      },
+      {
+        "id": "host_tool_exits_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "CSFalcon"
+        }
+      },
+      {
+        "id": "host_tool_exits_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "SentinelAgent"
+        }
+      },
+      {
+        "id": "host_tool_exits_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "ossec-agent"
+        }
+      },
+      {
+        "id": "host_tool_exits_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_tool_exits_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_tool_exits_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_tool_exits_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_tool_exits_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_tool_exits_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_tool_exits_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_tool_exits_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_tool_exits_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_tool_exits_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_tool_exits",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_tool_exits_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_tool_exits_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "byovd_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.ImageLoaded",
+          "operator": "contains",
+          "compare": "zam64"
+        }
+      },
+      {
+        "id": "byovd_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.ImageLoaded",
+          "operator": "contains",
+          "compare": "zamguard"
+        }
+      },
+      {
+        "id": "byovd_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.ImageLoaded",
+          "operator": "contains",
+          "compare": "aswArPot"
+        }
+      },
+      {
+        "id": "byovd_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.ImageLoaded",
+          "operator": "contains",
+          "compare": "truesight"
+        }
+      },
+      {
+        "id": "byovd_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.ImageLoaded",
+          "operator": "contains",
+          "compare": "gmer"
+        }
+      },
+      {
+        "id": "byovd_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.ImageLoaded",
+          "operator": "contains",
+          "compare": "mhyprot"
+        }
+      },
+      {
+        "id": "byovd_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.ImageLoaded",
+          "operator": "contains",
+          "compare": "dbutil_2_3"
+        }
+      },
+      {
+        "id": "byovd_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.ImageLoaded",
+          "operator": "contains",
+          "compare": "RTCore64"
+        }
+      },
+      {
+        "id": "byovd_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "byovd_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "byovd_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "byovd_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "byovd_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "byovd_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "byovd_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "byovd_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "byovd_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "byovd_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "byovd",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "byovd_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "byovd_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "byovd_where_1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "byovd",
+            "path": "items"
+          },
+          "field": "EventData.ImageLoaded",
+          "operator": "not_contains",
+          "compare": "\\System32\\drivers\\"
+        }
+      },
+      {
+        "id": "byovd_unusual",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "byovd_where_1",
+            "path": "items"
+          },
+          "field": "EventData.ImageLoaded",
+          "operator": "not_contains",
+          "compare": "\\Program Files"
+        }
+      },
+      {
+        "id": "sysmon_state_1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_events",
+            "path": "results"
+          },
+          "field": "EventData.State",
+          "operator": "contains",
+          "compare": "Stopped"
+        }
+      },
+      {
+        "id": "sysmon_stopped",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_state_1",
+            "path": "items"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "4"
+        }
+      },
+      {
+        "id": "sysmon_procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^1$\"}]}"
+        }
+      },
+      {
+        "id": "verbs_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "kill"
+        }
+      },
+      {
+        "id": "verbs_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "stop"
+        }
+      },
+      {
+        "id": "verbs_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "disabled"
+        }
+      },
+      {
+        "id": "verbs_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "delete"
+        }
+      },
+      {
+        "id": "verbs_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "terminate"
+        }
+      },
+      {
+        "id": "verbs_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "unload"
+        }
+      },
+      {
+        "id": "verbs_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "dcsvc"
+        }
+      },
+      {
+        "id": "verbs_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Remove-Service"
+        }
+      },
+      {
+        "id": "verbs_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "verbs_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "verbs_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "verbs_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "verbs_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "verbs_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "verbs_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "verbs_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "verbs_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "verbs_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "verbs",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "verbs_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "verbs_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "targets_a_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "MsMpEng"
+        }
+      },
+      {
+        "id": "targets_a_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "WinDefend"
+        }
+      },
+      {
+        "id": "targets_a_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Sysmon"
+        }
+      },
+      {
+        "id": "targets_a_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Wazuh"
+        }
+      },
+      {
+        "id": "targets_a_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "ossec"
+        }
+      },
+      {
+        "id": "targets_a_w6",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Velociraptor"
+        }
+      },
+      {
+        "id": "targets_a_w7",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "MsSense"
+        }
+      },
+      {
+        "id": "targets_a_w8",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "SenseIR"
+        }
+      },
+      {
+        "id": "targets_a_w9",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "WdNisSvc"
+        }
+      },
+      {
+        "id": "targets_a_w10",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "NisSrv"
+        }
+      },
+      {
+        "id": "targets_a_w11",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "CSFalcon"
+        }
+      },
+      {
+        "id": "targets_a_w12",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "CSAgent"
+        }
+      },
+      {
+        "id": "targets_a_w13",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "SentinelAgent"
+        }
+      },
+      {
+        "id": "targets_a_w14",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "SentinelOne"
+        }
+      },
+      {
+        "id": "targets_a_w15",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "CylanceSvc"
+        }
+      },
+      {
+        "id": "targets_a_w16",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "CbDefense"
+        }
+      },
+      {
+        "id": "targets_a_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "targets_a_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "targets_a_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "targets_a_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "targets_a_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "targets_a_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "targets_a_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "targets_a_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "targets_a_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "targets_a_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "targets_a_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "targets_a_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "targets_a_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "targets_a_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "targets_a_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "targets_a_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "targets_a_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "targets_a_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "targets_a_w15",
+            "path": "items"
+          },
+          "source4": {
+            "node": "targets_a_w16",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "targets_a",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "targets_a_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "targets_a_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "targets_a_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "targets_a_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "targets_b_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "SAVService"
+        }
+      },
+      {
+        "id": "targets_b_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "SepMasterService"
+        }
+      },
+      {
+        "id": "targets_b_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "ekrn"
+        }
+      },
+      {
+        "id": "targets_b_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "MBAMService"
+        }
+      },
+      {
+        "id": "targets_b_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "verbs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "RepMgr"
+        }
+      },
+      {
+        "id": "targets_b_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "targets_b_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "targets_b_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "targets_b_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "targets_b_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "targets_b_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "targets_b_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "targets_b",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "targets_b_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "targets_b_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sysmon_cli_1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "sysmon"
+        }
+      },
+      {
+        "id": "sysmon_cli_2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_cli_1",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-u"
+        }
+      },
+      {
+        "id": "sysmon_cli_3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_cli_2",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "-c"
+        }
+      },
+      {
+        "id": "sysmon_uninstall",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_cli_3",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "-i"
+        }
+      },
+      {
+        "id": "kill_candidates",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "targets_a",
+            "path": "items"
+          },
+          "source2": {
+            "node": "targets_b",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "kill_or_uninstall",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "kill_candidates",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sysmon_uninstall",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "expected_1",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "kill_or_uninstall",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\net1.exe"
+        }
+      },
+      {
+        "id": "expected_2",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "expected_1",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "not_contains",
+          "compare": "\\active-response\\bin\\"
+        }
+      },
+      {
+        "id": "expected_3",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "expected_2",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "not_contains",
+          "compare": "\\Windows Defender\\Platform\\"
+        }
+      },
+      {
+        "id": "host_kill",
+        "type": "filter",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "expected_3",
+            "path": "items"
+          },
+          "field": "EventData.ParentCommandLine",
+          "operator": "not_contains",
+          "compare": "/c net stop Wazuh"
+        }
+      },
+      {
+        "id": "system_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/System.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(7031|7034|7036|7040|1074|6006|6008)$\"}]}"
+        }
+      },
+      {
+        "id": "died_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "7034"
+        }
+      },
+      {
+        "id": "died_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "7031"
+        }
+      },
+      {
+        "id": "died",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "died_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "died_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_unexpected_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "died",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Defender"
+        }
+      },
+      {
+        "id": "svc_unexpected_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "died",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Sysmon"
+        }
+      },
+      {
+        "id": "svc_unexpected_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "died",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Wazuh"
+        }
+      },
+      {
+        "id": "svc_unexpected_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "died",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Velociraptor"
+        }
+      },
+      {
+        "id": "svc_unexpected_w5",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "died",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "CrowdStrike"
+        }
+      },
+      {
+        "id": "svc_unexpected_w6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "died",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "SentinelOne"
+        }
+      },
+      {
+        "id": "svc_unexpected_w7",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "died",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Sophos"
+        }
+      },
+      {
+        "id": "svc_unexpected_w8",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "died",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Cylance"
+        }
+      },
+      {
+        "id": "svc_unexpected_w9",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "died",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Carbon Black"
+        }
+      },
+      {
+        "id": "svc_unexpected_w10",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "died",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Symantec"
+        }
+      },
+      {
+        "id": "svc_unexpected_w11",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "died",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "ESET"
+        }
+      },
+      {
+        "id": "svc_unexpected_w12",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "died",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Malwarebytes"
+        }
+      },
+      {
+        "id": "svc_unexpected_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 3970
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_unexpected_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_unexpected_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_unexpected_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "svc_unexpected_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_unexpected_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 4140
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_unexpected_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_unexpected_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_unexpected_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "svc_unexpected_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_unexpected_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 4310
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_unexpected_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_unexpected_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_unexpected_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "svc_unexpected_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_unexpected",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_unexpected_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_unexpected_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_unexpected_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "start_type_1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventData.param3",
+          "operator": "contains",
+          "compare": "disabled"
+        }
+      },
+      {
+        "id": "set_disabled",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "start_type_1",
+            "path": "items"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "7040"
+        }
+      },
+      {
+        "id": "svc_set_disabled_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "set_disabled",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Defender"
+        }
+      },
+      {
+        "id": "svc_set_disabled_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "set_disabled",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Sysmon"
+        }
+      },
+      {
+        "id": "svc_set_disabled_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "set_disabled",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Wazuh"
+        }
+      },
+      {
+        "id": "svc_set_disabled_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "set_disabled",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Velociraptor"
+        }
+      },
+      {
+        "id": "svc_set_disabled_w5",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "set_disabled",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "CrowdStrike"
+        }
+      },
+      {
+        "id": "svc_set_disabled_w6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "set_disabled",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "SentinelOne"
+        }
+      },
+      {
+        "id": "svc_set_disabled_w7",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "set_disabled",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Sophos"
+        }
+      },
+      {
+        "id": "svc_set_disabled_w8",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "set_disabled",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Cylance"
+        }
+      },
+      {
+        "id": "svc_set_disabled_w9",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "set_disabled",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Carbon Black"
+        }
+      },
+      {
+        "id": "svc_set_disabled_w10",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "set_disabled",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Symantec"
+        }
+      },
+      {
+        "id": "svc_set_disabled_w11",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "set_disabled",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "ESET"
+        }
+      },
+      {
+        "id": "svc_set_disabled_w12",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "set_disabled",
+            "path": "items"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Malwarebytes"
+        }
+      },
+      {
+        "id": "svc_set_disabled_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 4480
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_set_disabled_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_set_disabled_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_set_disabled_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "svc_set_disabled_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_set_disabled_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 4650
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_set_disabled_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_set_disabled_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_set_disabled_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "svc_set_disabled_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_set_disabled_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 4820
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_set_disabled_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_set_disabled_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_set_disabled_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "svc_set_disabled_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_set_disabled",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_set_disabled_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_set_disabled_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_set_disabled_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_events_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Defender"
+        }
+      },
+      {
+        "id": "svc_events_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Sysmon"
+        }
+      },
+      {
+        "id": "svc_events_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Wazuh"
+        }
+      },
+      {
+        "id": "svc_events_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Velociraptor"
+        }
+      },
+      {
+        "id": "svc_events_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "CrowdStrike"
+        }
+      },
+      {
+        "id": "svc_events_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "SentinelOne"
+        }
+      },
+      {
+        "id": "svc_events_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Sophos"
+        }
+      },
+      {
+        "id": "svc_events_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Cylance"
+        }
+      },
+      {
+        "id": "svc_events_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Carbon Black"
+        }
+      },
+      {
+        "id": "svc_events_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Symantec"
+        }
+      },
+      {
+        "id": "svc_events_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6690
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "ESET"
+        }
+      },
+      {
+        "id": "svc_events_w12",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6860
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventData.param1",
+          "operator": "contains",
+          "compare": "Malwarebytes"
+        }
+      },
+      {
+        "id": "svc_events_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_events_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_events_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_events_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "svc_events_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_events_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_events_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_events_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_events_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "svc_events_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_events_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_events_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_events_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_events_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "svc_events_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_events",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 4820
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_events_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_events_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_events_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_stop_1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_events",
+            "path": "items"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "7036"
+        }
+      },
+      {
+        "id": "svc_stopped",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_stop_1",
+            "path": "items"
+          },
+          "field": "EventData.param2",
+          "operator": "contains",
+          "compare": "stopped"
+        }
+      },
+      {
+        "id": "host_restarts_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7030
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "1074"
+        }
+      },
+      {
+        "id": "host_restarts_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7200
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "6006"
+        }
+      },
+      {
+        "id": "host_restarts_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7370
+        },
+        "inputs": {
+          "source": {
+            "node": "system_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "6008"
+        }
+      },
+      {
+        "id": "host_restarts",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_restarts_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_restarts_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_restarts_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "services",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Services",
+          "parameters": "{\"env\": [{\"key\": \"NameRegex\", \"value\": \"(?i)^(WinDefend|Sense|WdNisSvc|Sysmon64|Sysmon|WazuhSvc|OssecSvc|Velociraptor|CSFalconService|CSAgent|SentinelAgent|CbDefense|CylanceSvc|SAVService|SepMasterService|ekrn|MBAMService)$\"}]}"
+        }
+      },
+      {
+        "id": "disabled_1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7540
+        },
+        "inputs": {
+          "source": {
+            "node": "services",
+            "path": "results"
+          },
+          "field": "StartMode",
+          "operator": "equals",
+          "compare": "Disabled"
+        }
+      },
+      {
+        "id": "services_disabled",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "disabled_1",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_equals",
+          "compare": "WdNisSvc"
+        }
+      },
+      {
+        "id": "down_1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7710
+        },
+        "inputs": {
+          "source": {
+            "node": "services",
+            "path": "results"
+          },
+          "field": "State",
+          "operator": "not_equals",
+          "compare": "Running"
+        }
+      },
+      {
+        "id": "down_2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "down_1",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_equals",
+          "compare": "WinDefend"
+        }
+      },
+      {
+        "id": "down_3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "down_2",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_equals",
+          "compare": "Sense"
+        }
+      },
+      {
+        "id": "agents_down",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "down_3",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_equals",
+          "compare": "WdNisSvc"
+        }
+      },
+      {
+        "id": "prefetch",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Prefetch",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "killers_now",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"ProcessRegex\", \"value\": \"(?i)^(pchunter|powertool|gmer|backstab|defendercontrol|dcontrol|killav|edrkill|aukill|terminator|spyboy|blackout|edrsandblast|processhacker|systeminformer|pskill|nsudo)\"}]}"
+        }
+      },
+      {
+        "id": "killers_run_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7880
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "pchunter"
+        }
+      },
+      {
+        "id": "killers_run_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8050
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "powertool"
+        }
+      },
+      {
+        "id": "killers_run_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8220
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "gmer"
+        }
+      },
+      {
+        "id": "killers_run_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8390
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "backstab"
+        }
+      },
+      {
+        "id": "killers_run_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8560
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "defendercontrol"
+        }
+      },
+      {
+        "id": "killers_run_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8730
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "dcontrol"
+        }
+      },
+      {
+        "id": "killers_run_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8900
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "killav"
+        }
+      },
+      {
+        "id": "killers_run_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9070
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "edrkill"
+        }
+      },
+      {
+        "id": "killers_run_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9240
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "aukill"
+        }
+      },
+      {
+        "id": "killers_run_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9410
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "terminator"
+        }
+      },
+      {
+        "id": "killers_run_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9580
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "spyboy"
+        }
+      },
+      {
+        "id": "killers_run_w12",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9750
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "blackout"
+        }
+      },
+      {
+        "id": "killers_run_w13",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9920
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "edrsandblast"
+        }
+      },
+      {
+        "id": "killers_run_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source1": {
+            "node": "killers_run_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "killers_run_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "killers_run_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "killers_run_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "killers_run_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source1": {
+            "node": "killers_run_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "killers_run_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "killers_run_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "killers_run_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "killers_run_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source1": {
+            "node": "killers_run_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "killers_run_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "killers_run_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "killers_run_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "killers_run_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source1": {
+            "node": "killers_run_w13",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "killers_run",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 5160
+        },
+        "inputs": {
+          "source1": {
+            "node": "killers_run_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "killers_run_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "killers_run_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "killers_run_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dual_run_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 10090
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "processhacker"
+        }
+      },
+      {
+        "id": "dual_run_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 10260
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "systeminformer"
+        }
+      },
+      {
+        "id": "dual_run_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 10430
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "pskill"
+        }
+      },
+      {
+        "id": "dual_run_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 10600
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "nsudo"
+        }
+      },
+      {
+        "id": "dual_run",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source1": {
+            "node": "dual_run_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dual_run_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "dual_run_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "dual_run_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "kn_off_1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 10770
+        },
+        "inputs": {
+          "source": {
+            "node": "killers_now",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "processhacker"
+        }
+      },
+      {
+        "id": "kn_off_2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "kn_off_1",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "systeminformer"
+        }
+      },
+      {
+        "id": "kn_off_3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "kn_off_2",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "pskill"
+        }
+      },
+      {
+        "id": "killers_running",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "kn_off_3",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "nsudo"
+        }
+      },
+      {
+        "id": "dual_running_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 10940
+        },
+        "inputs": {
+          "source": {
+            "node": "killers_now",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "processhacker"
+        }
+      },
+      {
+        "id": "dual_running_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 11110
+        },
+        "inputs": {
+          "source": {
+            "node": "killers_now",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "systeminformer"
+        }
+      },
+      {
+        "id": "dual_running_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 11280
+        },
+        "inputs": {
+          "source": {
+            "node": "killers_now",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "pskill"
+        }
+      },
+      {
+        "id": "dual_running_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 11450
+        },
+        "inputs": {
+          "source": {
+            "node": "killers_now",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "nsudo"
+        }
+      },
+      {
+        "id": "dual_running",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source1": {
+            "node": "dual_running_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dual_running_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "dual_running_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "dual_running_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "killer_tools",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "killers_run",
+            "path": "items"
+          },
+          "source2": {
+            "node": "killers_running",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dual_use_tools",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 5500
+        },
+        "inputs": {
+          "source1": {
+            "node": "dual_run",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dual_running",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "killers_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3280,
+          "y": 1930
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "killers_running",
+          "path": "items"
+        }
+      },
+      {
+        "id": "killers_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "killers_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "requested_stops",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_stopped",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sysmon_stopped",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Security tool termination review (Sysmon 5, process terminated) on this host (Wazuh: the last 24 hours; the host's own logs: as far back as they go):\n- Commands that kill, stop, disable, delete or unload a security tool (taskkill, sc, net stop, Stop-Service, fltmc, Sysmon -u), in Wazuh: {{1}}\n- Security services that terminated unexpectedly (7031/7034: their process was killed or crashed) or were set to Disabled (7040), in Wazuh: {{2}}\n- The same kill commands in the host's own Sysmon log (kept even when the Wazuh agent was killed first): {{3}}\n- Security services that terminated unexpectedly, in the host's System log: {{4}}\n- Security services set to Disabled, in the host's System log: {{5}}\n- Vulnerable drivers that EDR killers use (zam64, zamguard, aswArPot, truesight, gmer, mhyprot, dbutil, RTCore64) loaded from outside System32\\drivers and Program Files, where the products that ship them load them: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "kill_commands",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "service_tamper",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "host_kill",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "svc_unexpected",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "svc_set_disabled",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "byovd_unusual",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Was it a restart? Security tools ending on this host (Wazuh: the last 24 hours; the host's own logs: as far back as they go):\n- Security tools that exited (Sysmon 5), in Wazuh: {{1}}\n- Security tools that exited, in the host's Sysmon log (Defender, Sysmon, Wazuh, Velociraptor, EDR sensors): {{2}}\n- Restarts or shutdowns (1074, 6006, 6008), in Wazuh: {{3}}\n- Restarts or shutdowns, in the host's System log: {{4}}\n- Security services stopped on request (7036), or Sysmon recording its own service stopped (Sysmon 4), in the host's logs: {{5}}\n- Earlier cases involving this host: {{6}}\nTools that exited with no restart around them were not ended by a reboot; a stop on request after a configuration push or an update is normal, a kill or an unexpected termination is not.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "tool_exits",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "host_tool_exits",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "restarts",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "host_restarts",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "requested_stops",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "The host's defences now, and what to do:\n- Security services set to Disabled now: {{1}}\n- Monitoring agents not running now (Sysmon, Wazuh, an EDR sensor; Defender left out, it stops when another antivirus takes over): {{2}}\n- EDR killer tools that have run, from Prefetch (no time limit; Windows Server keeps no Prefetch by default) (Backstab, EDRKillShifter, AuKill, Terminator, PCHunter, PowerTool, GMER, DefenderControl): {{3}}\n- EDR killer tools running now: {{4}}\n- EDR killer tools running now that VirusTotal engines flag as malicious: {{5}}\n- Administrators' process tools run or running (Process Hacker, System Informer, PsKill, NSudo; not counted as evidence, though attackers also use them to kill security tools): {{6}}\nIf the tools were killed on purpose, treat it as the run-up to ransomware: contain the host; restart and re-enable every security service that is down or Disabled (and set Defender's Tamper Protection on); remove the killer tool and any vulnerable driver it loaded (sc query type= driver, then sc delete); find the account that ran the commands (the Sysmon 1 User) and reset it; Wazuh saw nothing while its agent was down, so read that gap from the host's own logs (Velociraptor: Sysmon, Security, PowerShell) for what the attacker did next; and search every other host for the same commands, tools and driver in the last 7 days.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "services_disabled",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "agents_down",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "killers_run",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "killers_running",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "killers_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "dual_use_tools",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 11620
+        },
+        "inputs": {
+          "source1": {
+            "node": "kill_commands",
+            "path": "events"
+          },
+          "source2": {
+            "node": "service_tamper",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_kill",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_unexpected",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_set_disabled",
+            "path": "items"
+          },
+          "source4": {
+            "node": "byovd_unusual",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "services_disabled",
+            "path": "items"
+          },
+          "source2": {
+            "node": "agents_down",
+            "path": "items"
+          },
+          "source3": {
+            "node": "killer_tools",
+            "path": "items"
+          },
+          "source4": {
+            "node": "killers_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "security-tool-killed-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1562.001"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 7680,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1489"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 7680,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Evidence that this host's security tools were killed or disabled was found (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 8480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 9680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 10080,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 9280,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7680,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "security-tool-exit-reviewed-no-tampering"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 11790
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tool_exits",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "kill_commands",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "service_tamper",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "restarts",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_events",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "system_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "services",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prefetch",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "killers_now",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "verbs_w1"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "verbs_w2"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "verbs_w3"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "verbs_w4"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "verbs_w5"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "verbs_w6"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "verbs_w7"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "verbs_w8"
+      },
+      {
+        "source": "verbs_w1",
+        "target": "verbs_m1_1"
+      },
+      {
+        "source": "verbs_w2",
+        "target": "verbs_m1_1"
+      },
+      {
+        "source": "verbs_w3",
+        "target": "verbs_m1_1"
+      },
+      {
+        "source": "verbs_w4",
+        "target": "verbs_m1_1"
+      },
+      {
+        "source": "verbs_w5",
+        "target": "verbs_m1_2"
+      },
+      {
+        "source": "verbs_w6",
+        "target": "verbs_m1_2"
+      },
+      {
+        "source": "verbs_w7",
+        "target": "verbs_m1_2"
+      },
+      {
+        "source": "verbs_w8",
+        "target": "verbs_m1_2"
+      },
+      {
+        "source": "verbs_m1_1",
+        "target": "verbs"
+      },
+      {
+        "source": "verbs_m1_2",
+        "target": "verbs"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_a_w1"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_a_w2"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_a_w3"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_a_w4"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_a_w5"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_a_w6"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_a_w7"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_a_w8"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_a_w9"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_a_w10"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_a_w11"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_a_w12"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_a_w13"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_a_w14"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_a_w15"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_a_w16"
+      },
+      {
+        "source": "targets_a_w1",
+        "target": "targets_a_m1_1"
+      },
+      {
+        "source": "targets_a_w2",
+        "target": "targets_a_m1_1"
+      },
+      {
+        "source": "targets_a_w3",
+        "target": "targets_a_m1_1"
+      },
+      {
+        "source": "targets_a_w4",
+        "target": "targets_a_m1_1"
+      },
+      {
+        "source": "targets_a_w5",
+        "target": "targets_a_m1_2"
+      },
+      {
+        "source": "targets_a_w6",
+        "target": "targets_a_m1_2"
+      },
+      {
+        "source": "targets_a_w7",
+        "target": "targets_a_m1_2"
+      },
+      {
+        "source": "targets_a_w8",
+        "target": "targets_a_m1_2"
+      },
+      {
+        "source": "targets_a_w9",
+        "target": "targets_a_m1_3"
+      },
+      {
+        "source": "targets_a_w10",
+        "target": "targets_a_m1_3"
+      },
+      {
+        "source": "targets_a_w11",
+        "target": "targets_a_m1_3"
+      },
+      {
+        "source": "targets_a_w12",
+        "target": "targets_a_m1_3"
+      },
+      {
+        "source": "targets_a_w13",
+        "target": "targets_a_m1_4"
+      },
+      {
+        "source": "targets_a_w14",
+        "target": "targets_a_m1_4"
+      },
+      {
+        "source": "targets_a_w15",
+        "target": "targets_a_m1_4"
+      },
+      {
+        "source": "targets_a_w16",
+        "target": "targets_a_m1_4"
+      },
+      {
+        "source": "targets_a_m1_1",
+        "target": "targets_a"
+      },
+      {
+        "source": "targets_a_m1_2",
+        "target": "targets_a"
+      },
+      {
+        "source": "targets_a_m1_3",
+        "target": "targets_a"
+      },
+      {
+        "source": "targets_a_m1_4",
+        "target": "targets_a"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_b_w1"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_b_w2"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_b_w3"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_b_w4"
+      },
+      {
+        "source": "verbs",
+        "target": "targets_b_w5"
+      },
+      {
+        "source": "targets_b_w1",
+        "target": "targets_b_m1_1"
+      },
+      {
+        "source": "targets_b_w2",
+        "target": "targets_b_m1_1"
+      },
+      {
+        "source": "targets_b_w3",
+        "target": "targets_b_m1_1"
+      },
+      {
+        "source": "targets_b_w4",
+        "target": "targets_b_m1_1"
+      },
+      {
+        "source": "targets_b_w5",
+        "target": "targets_b_m1_2"
+      },
+      {
+        "source": "targets_b_m1_1",
+        "target": "targets_b"
+      },
+      {
+        "source": "targets_b_m1_2",
+        "target": "targets_b"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "sysmon_cli_1"
+      },
+      {
+        "source": "sysmon_cli_1",
+        "target": "sysmon_cli_2"
+      },
+      {
+        "source": "sysmon_cli_2",
+        "target": "sysmon_cli_3"
+      },
+      {
+        "source": "sysmon_cli_3",
+        "target": "sysmon_uninstall"
+      },
+      {
+        "source": "targets_a",
+        "target": "kill_candidates"
+      },
+      {
+        "source": "targets_b",
+        "target": "kill_candidates"
+      },
+      {
+        "source": "kill_candidates",
+        "target": "kill_or_uninstall"
+      },
+      {
+        "source": "sysmon_uninstall",
+        "target": "kill_or_uninstall"
+      },
+      {
+        "source": "kill_or_uninstall",
+        "target": "expected_1"
+      },
+      {
+        "source": "expected_1",
+        "target": "expected_2"
+      },
+      {
+        "source": "expected_2",
+        "target": "expected_3"
+      },
+      {
+        "source": "expected_3",
+        "target": "host_kill"
+      },
+      {
+        "source": "system_log",
+        "target": "died_w1"
+      },
+      {
+        "source": "system_log",
+        "target": "died_w2"
+      },
+      {
+        "source": "died_w1",
+        "target": "died"
+      },
+      {
+        "source": "died_w2",
+        "target": "died"
+      },
+      {
+        "source": "died",
+        "target": "svc_unexpected_w1"
+      },
+      {
+        "source": "died",
+        "target": "svc_unexpected_w2"
+      },
+      {
+        "source": "died",
+        "target": "svc_unexpected_w3"
+      },
+      {
+        "source": "died",
+        "target": "svc_unexpected_w4"
+      },
+      {
+        "source": "died",
+        "target": "svc_unexpected_w5"
+      },
+      {
+        "source": "died",
+        "target": "svc_unexpected_w6"
+      },
+      {
+        "source": "died",
+        "target": "svc_unexpected_w7"
+      },
+      {
+        "source": "died",
+        "target": "svc_unexpected_w8"
+      },
+      {
+        "source": "died",
+        "target": "svc_unexpected_w9"
+      },
+      {
+        "source": "died",
+        "target": "svc_unexpected_w10"
+      },
+      {
+        "source": "died",
+        "target": "svc_unexpected_w11"
+      },
+      {
+        "source": "died",
+        "target": "svc_unexpected_w12"
+      },
+      {
+        "source": "svc_unexpected_w1",
+        "target": "svc_unexpected_m1_1"
+      },
+      {
+        "source": "svc_unexpected_w2",
+        "target": "svc_unexpected_m1_1"
+      },
+      {
+        "source": "svc_unexpected_w3",
+        "target": "svc_unexpected_m1_1"
+      },
+      {
+        "source": "svc_unexpected_w4",
+        "target": "svc_unexpected_m1_1"
+      },
+      {
+        "source": "svc_unexpected_w5",
+        "target": "svc_unexpected_m1_2"
+      },
+      {
+        "source": "svc_unexpected_w6",
+        "target": "svc_unexpected_m1_2"
+      },
+      {
+        "source": "svc_unexpected_w7",
+        "target": "svc_unexpected_m1_2"
+      },
+      {
+        "source": "svc_unexpected_w8",
+        "target": "svc_unexpected_m1_2"
+      },
+      {
+        "source": "svc_unexpected_w9",
+        "target": "svc_unexpected_m1_3"
+      },
+      {
+        "source": "svc_unexpected_w10",
+        "target": "svc_unexpected_m1_3"
+      },
+      {
+        "source": "svc_unexpected_w11",
+        "target": "svc_unexpected_m1_3"
+      },
+      {
+        "source": "svc_unexpected_w12",
+        "target": "svc_unexpected_m1_3"
+      },
+      {
+        "source": "svc_unexpected_m1_1",
+        "target": "svc_unexpected"
+      },
+      {
+        "source": "svc_unexpected_m1_2",
+        "target": "svc_unexpected"
+      },
+      {
+        "source": "svc_unexpected_m1_3",
+        "target": "svc_unexpected"
+      },
+      {
+        "source": "system_log",
+        "target": "start_type_1"
+      },
+      {
+        "source": "start_type_1",
+        "target": "set_disabled"
+      },
+      {
+        "source": "set_disabled",
+        "target": "svc_set_disabled_w1"
+      },
+      {
+        "source": "set_disabled",
+        "target": "svc_set_disabled_w2"
+      },
+      {
+        "source": "set_disabled",
+        "target": "svc_set_disabled_w3"
+      },
+      {
+        "source": "set_disabled",
+        "target": "svc_set_disabled_w4"
+      },
+      {
+        "source": "set_disabled",
+        "target": "svc_set_disabled_w5"
+      },
+      {
+        "source": "set_disabled",
+        "target": "svc_set_disabled_w6"
+      },
+      {
+        "source": "set_disabled",
+        "target": "svc_set_disabled_w7"
+      },
+      {
+        "source": "set_disabled",
+        "target": "svc_set_disabled_w8"
+      },
+      {
+        "source": "set_disabled",
+        "target": "svc_set_disabled_w9"
+      },
+      {
+        "source": "set_disabled",
+        "target": "svc_set_disabled_w10"
+      },
+      {
+        "source": "set_disabled",
+        "target": "svc_set_disabled_w11"
+      },
+      {
+        "source": "set_disabled",
+        "target": "svc_set_disabled_w12"
+      },
+      {
+        "source": "svc_set_disabled_w1",
+        "target": "svc_set_disabled_m1_1"
+      },
+      {
+        "source": "svc_set_disabled_w2",
+        "target": "svc_set_disabled_m1_1"
+      },
+      {
+        "source": "svc_set_disabled_w3",
+        "target": "svc_set_disabled_m1_1"
+      },
+      {
+        "source": "svc_set_disabled_w4",
+        "target": "svc_set_disabled_m1_1"
+      },
+      {
+        "source": "svc_set_disabled_w5",
+        "target": "svc_set_disabled_m1_2"
+      },
+      {
+        "source": "svc_set_disabled_w6",
+        "target": "svc_set_disabled_m1_2"
+      },
+      {
+        "source": "svc_set_disabled_w7",
+        "target": "svc_set_disabled_m1_2"
+      },
+      {
+        "source": "svc_set_disabled_w8",
+        "target": "svc_set_disabled_m1_2"
+      },
+      {
+        "source": "svc_set_disabled_w9",
+        "target": "svc_set_disabled_m1_3"
+      },
+      {
+        "source": "svc_set_disabled_w10",
+        "target": "svc_set_disabled_m1_3"
+      },
+      {
+        "source": "svc_set_disabled_w11",
+        "target": "svc_set_disabled_m1_3"
+      },
+      {
+        "source": "svc_set_disabled_w12",
+        "target": "svc_set_disabled_m1_3"
+      },
+      {
+        "source": "svc_set_disabled_m1_1",
+        "target": "svc_set_disabled"
+      },
+      {
+        "source": "svc_set_disabled_m1_2",
+        "target": "svc_set_disabled"
+      },
+      {
+        "source": "svc_set_disabled_m1_3",
+        "target": "svc_set_disabled"
+      },
+      {
+        "source": "system_log",
+        "target": "svc_events_w1"
+      },
+      {
+        "source": "system_log",
+        "target": "svc_events_w2"
+      },
+      {
+        "source": "system_log",
+        "target": "svc_events_w3"
+      },
+      {
+        "source": "system_log",
+        "target": "svc_events_w4"
+      },
+      {
+        "source": "system_log",
+        "target": "svc_events_w5"
+      },
+      {
+        "source": "system_log",
+        "target": "svc_events_w6"
+      },
+      {
+        "source": "system_log",
+        "target": "svc_events_w7"
+      },
+      {
+        "source": "system_log",
+        "target": "svc_events_w8"
+      },
+      {
+        "source": "system_log",
+        "target": "svc_events_w9"
+      },
+      {
+        "source": "system_log",
+        "target": "svc_events_w10"
+      },
+      {
+        "source": "system_log",
+        "target": "svc_events_w11"
+      },
+      {
+        "source": "system_log",
+        "target": "svc_events_w12"
+      },
+      {
+        "source": "svc_events_w1",
+        "target": "svc_events_m1_1"
+      },
+      {
+        "source": "svc_events_w2",
+        "target": "svc_events_m1_1"
+      },
+      {
+        "source": "svc_events_w3",
+        "target": "svc_events_m1_1"
+      },
+      {
+        "source": "svc_events_w4",
+        "target": "svc_events_m1_1"
+      },
+      {
+        "source": "svc_events_w5",
+        "target": "svc_events_m1_2"
+      },
+      {
+        "source": "svc_events_w6",
+        "target": "svc_events_m1_2"
+      },
+      {
+        "source": "svc_events_w7",
+        "target": "svc_events_m1_2"
+      },
+      {
+        "source": "svc_events_w8",
+        "target": "svc_events_m1_2"
+      },
+      {
+        "source": "svc_events_w9",
+        "target": "svc_events_m1_3"
+      },
+      {
+        "source": "svc_events_w10",
+        "target": "svc_events_m1_3"
+      },
+      {
+        "source": "svc_events_w11",
+        "target": "svc_events_m1_3"
+      },
+      {
+        "source": "svc_events_w12",
+        "target": "svc_events_m1_3"
+      },
+      {
+        "source": "svc_events_m1_1",
+        "target": "svc_events"
+      },
+      {
+        "source": "svc_events_m1_2",
+        "target": "svc_events"
+      },
+      {
+        "source": "svc_events_m1_3",
+        "target": "svc_events"
+      },
+      {
+        "source": "svc_events",
+        "target": "svc_stop_1"
+      },
+      {
+        "source": "svc_stop_1",
+        "target": "svc_stopped"
+      },
+      {
+        "source": "system_log",
+        "target": "host_restarts_w1"
+      },
+      {
+        "source": "system_log",
+        "target": "host_restarts_w2"
+      },
+      {
+        "source": "system_log",
+        "target": "host_restarts_w3"
+      },
+      {
+        "source": "host_restarts_w1",
+        "target": "host_restarts"
+      },
+      {
+        "source": "host_restarts_w2",
+        "target": "host_restarts"
+      },
+      {
+        "source": "host_restarts_w3",
+        "target": "host_restarts"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "host_tool_exits_w1"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "host_tool_exits_w2"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "host_tool_exits_w3"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "host_tool_exits_w4"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "host_tool_exits_w5"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "host_tool_exits_w6"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "host_tool_exits_w7"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "host_tool_exits_w8"
+      },
+      {
+        "source": "host_tool_exits_w1",
+        "target": "host_tool_exits_m1_1"
+      },
+      {
+        "source": "host_tool_exits_w2",
+        "target": "host_tool_exits_m1_1"
+      },
+      {
+        "source": "host_tool_exits_w3",
+        "target": "host_tool_exits_m1_1"
+      },
+      {
+        "source": "host_tool_exits_w4",
+        "target": "host_tool_exits_m1_1"
+      },
+      {
+        "source": "host_tool_exits_w5",
+        "target": "host_tool_exits_m1_2"
+      },
+      {
+        "source": "host_tool_exits_w6",
+        "target": "host_tool_exits_m1_2"
+      },
+      {
+        "source": "host_tool_exits_w7",
+        "target": "host_tool_exits_m1_2"
+      },
+      {
+        "source": "host_tool_exits_w8",
+        "target": "host_tool_exits_m1_2"
+      },
+      {
+        "source": "host_tool_exits_m1_1",
+        "target": "host_tool_exits"
+      },
+      {
+        "source": "host_tool_exits_m1_2",
+        "target": "host_tool_exits"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "byovd_w1"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "byovd_w2"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "byovd_w3"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "byovd_w4"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "byovd_w5"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "byovd_w6"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "byovd_w7"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "byovd_w8"
+      },
+      {
+        "source": "byovd_w1",
+        "target": "byovd_m1_1"
+      },
+      {
+        "source": "byovd_w2",
+        "target": "byovd_m1_1"
+      },
+      {
+        "source": "byovd_w3",
+        "target": "byovd_m1_1"
+      },
+      {
+        "source": "byovd_w4",
+        "target": "byovd_m1_1"
+      },
+      {
+        "source": "byovd_w5",
+        "target": "byovd_m1_2"
+      },
+      {
+        "source": "byovd_w6",
+        "target": "byovd_m1_2"
+      },
+      {
+        "source": "byovd_w7",
+        "target": "byovd_m1_2"
+      },
+      {
+        "source": "byovd_w8",
+        "target": "byovd_m1_2"
+      },
+      {
+        "source": "byovd_m1_1",
+        "target": "byovd"
+      },
+      {
+        "source": "byovd_m1_2",
+        "target": "byovd"
+      },
+      {
+        "source": "byovd",
+        "target": "byovd_where_1"
+      },
+      {
+        "source": "byovd_where_1",
+        "target": "byovd_unusual"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "sysmon_state_1"
+      },
+      {
+        "source": "sysmon_state_1",
+        "target": "sysmon_stopped"
+      },
+      {
+        "source": "prefetch",
+        "target": "killers_run_w1"
+      },
+      {
+        "source": "prefetch",
+        "target": "killers_run_w2"
+      },
+      {
+        "source": "prefetch",
+        "target": "killers_run_w3"
+      },
+      {
+        "source": "prefetch",
+        "target": "killers_run_w4"
+      },
+      {
+        "source": "prefetch",
+        "target": "killers_run_w5"
+      },
+      {
+        "source": "prefetch",
+        "target": "killers_run_w6"
+      },
+      {
+        "source": "prefetch",
+        "target": "killers_run_w7"
+      },
+      {
+        "source": "prefetch",
+        "target": "killers_run_w8"
+      },
+      {
+        "source": "prefetch",
+        "target": "killers_run_w9"
+      },
+      {
+        "source": "prefetch",
+        "target": "killers_run_w10"
+      },
+      {
+        "source": "prefetch",
+        "target": "killers_run_w11"
+      },
+      {
+        "source": "prefetch",
+        "target": "killers_run_w12"
+      },
+      {
+        "source": "prefetch",
+        "target": "killers_run_w13"
+      },
+      {
+        "source": "killers_run_w1",
+        "target": "killers_run_m1_1"
+      },
+      {
+        "source": "killers_run_w2",
+        "target": "killers_run_m1_1"
+      },
+      {
+        "source": "killers_run_w3",
+        "target": "killers_run_m1_1"
+      },
+      {
+        "source": "killers_run_w4",
+        "target": "killers_run_m1_1"
+      },
+      {
+        "source": "killers_run_w5",
+        "target": "killers_run_m1_2"
+      },
+      {
+        "source": "killers_run_w6",
+        "target": "killers_run_m1_2"
+      },
+      {
+        "source": "killers_run_w7",
+        "target": "killers_run_m1_2"
+      },
+      {
+        "source": "killers_run_w8",
+        "target": "killers_run_m1_2"
+      },
+      {
+        "source": "killers_run_w9",
+        "target": "killers_run_m1_3"
+      },
+      {
+        "source": "killers_run_w10",
+        "target": "killers_run_m1_3"
+      },
+      {
+        "source": "killers_run_w11",
+        "target": "killers_run_m1_3"
+      },
+      {
+        "source": "killers_run_w12",
+        "target": "killers_run_m1_3"
+      },
+      {
+        "source": "killers_run_w13",
+        "target": "killers_run_m1_4"
+      },
+      {
+        "source": "killers_run_m1_1",
+        "target": "killers_run"
+      },
+      {
+        "source": "killers_run_m1_2",
+        "target": "killers_run"
+      },
+      {
+        "source": "killers_run_m1_3",
+        "target": "killers_run"
+      },
+      {
+        "source": "killers_run_m1_4",
+        "target": "killers_run"
+      },
+      {
+        "source": "prefetch",
+        "target": "dual_run_w1"
+      },
+      {
+        "source": "prefetch",
+        "target": "dual_run_w2"
+      },
+      {
+        "source": "prefetch",
+        "target": "dual_run_w3"
+      },
+      {
+        "source": "prefetch",
+        "target": "dual_run_w4"
+      },
+      {
+        "source": "dual_run_w1",
+        "target": "dual_run"
+      },
+      {
+        "source": "dual_run_w2",
+        "target": "dual_run"
+      },
+      {
+        "source": "dual_run_w3",
+        "target": "dual_run"
+      },
+      {
+        "source": "dual_run_w4",
+        "target": "dual_run"
+      },
+      {
+        "source": "killers_now",
+        "target": "kn_off_1"
+      },
+      {
+        "source": "kn_off_1",
+        "target": "kn_off_2"
+      },
+      {
+        "source": "kn_off_2",
+        "target": "kn_off_3"
+      },
+      {
+        "source": "kn_off_3",
+        "target": "killers_running"
+      },
+      {
+        "source": "killers_now",
+        "target": "dual_running_w1"
+      },
+      {
+        "source": "killers_now",
+        "target": "dual_running_w2"
+      },
+      {
+        "source": "killers_now",
+        "target": "dual_running_w3"
+      },
+      {
+        "source": "killers_now",
+        "target": "dual_running_w4"
+      },
+      {
+        "source": "dual_running_w1",
+        "target": "dual_running"
+      },
+      {
+        "source": "dual_running_w2",
+        "target": "dual_running"
+      },
+      {
+        "source": "dual_running_w3",
+        "target": "dual_running"
+      },
+      {
+        "source": "dual_running_w4",
+        "target": "dual_running"
+      },
+      {
+        "source": "killers_run",
+        "target": "killer_tools"
+      },
+      {
+        "source": "killers_running",
+        "target": "killer_tools"
+      },
+      {
+        "source": "dual_run",
+        "target": "dual_use_tools"
+      },
+      {
+        "source": "dual_running",
+        "target": "dual_use_tools"
+      },
+      {
+        "source": "killers_running",
+        "target": "killers_vt"
+      },
+      {
+        "source": "killers_vt",
+        "target": "killers_malicious"
+      },
+      {
+        "source": "services",
+        "target": "down_1"
+      },
+      {
+        "source": "down_1",
+        "target": "down_2"
+      },
+      {
+        "source": "down_2",
+        "target": "down_3"
+      },
+      {
+        "source": "down_3",
+        "target": "agents_down"
+      },
+      {
+        "source": "svc_stopped",
+        "target": "requested_stops"
+      },
+      {
+        "source": "sysmon_stopped",
+        "target": "requested_stops"
+      },
+      {
+        "source": "services",
+        "target": "disabled_1"
+      },
+      {
+        "source": "disabled_1",
+        "target": "services_disabled"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "tool_exits",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "kill_commands",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "service_tamper",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "restarts",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_events",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "system_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "services",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "prefetch",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "killers_now",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

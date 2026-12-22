@@ -1,0 +1,2462 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-23-anti-forensics-cleanup",
+  "name": "Sysmon 23/26: anti-forensics cleanup (logs cleared, tools and traces deleted)",
+  "description": "Use it on a Sysmon file deletion alert (event 23 or 26), above all one on Prefetch, the PowerShell history, an event log or a tool in a user folder, or on an event log cleared alert. It searches the host's last 24 hours in Wazuh for forensic artifacts deleted (Prefetch, ConsoleHost_history.txt, .evtx; Windows' and Disk Cleanup's housekeeping left out), event logs cleared (1102/104, wevtutil cl, Clear-EventLog), wiping commands (SDelete, cipher /w, fsutil usn deletejournal) and tools deleted by a shell, looked up in VirusTotal by the hash Sysmon recorded; reads the host's own Sysmon, Security and System logs and its NTFS change journal for the same, and how many Prefetch files are left. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "deletes",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_channel:Microsoft-Windows-Sysmon\\/Operational AND data_win_system_eventID:(23 OR 26)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "artifact_deletes",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_channel:Microsoft-Windows-Sysmon\\/Operational AND data_win_system_eventID:(23 OR 26) AND ((data_win_eventdata_targetFilename:(*Prefetch* OR *prefetch* OR *PREFETCH*) AND data_win_eventdata_targetFilename:(*.pf OR *.PF)) OR data_win_eventdata_targetFilename:(*ConsoleHost_history.txt OR *consolehost_history.txt OR *CONSOLEHOST_HISTORY.TXT) OR (data_win_eventdata_targetFilename:(*winevt* OR *Winevt* OR *WINEVT*) AND data_win_eventdata_targetFilename:(*.evtx OR *.EVTX) AND NOT data_win_eventdata_targetFilename:(*Archive-* OR *archive-*))) AND NOT data_win_eventdata_image:(*\\\\svchost.exe OR *\\\\SVCHOST.EXE OR *\\\\Svchost.exe OR *\\\\cleanmgr.exe OR *\\\\CLEANMGR.EXE OR *\\\\DelProf2.exe OR *\\\\delprof2.exe OR *\\\\DELPROF2.EXE) AND NOT data_win_eventdata_targetFilename:(*Windows.old* OR *WINDOWS.OLD* OR *windows.old* OR *Windows.Old*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "log_clearing",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(((data_win_system_channel:Security AND data_win_system_eventID:1102) OR (data_win_system_eventID:104 AND data_win_system_providerName:(Microsoft-Windows-Eventlog OR Eventlog))) OR (data_win_system_channel:Microsoft-Windows-Sysmon\\/Operational AND data_win_system_eventID:1 AND data_win_eventdata_commandLine:(*wevtutil?cl?* OR *wevtutil.exe?cl?* OR *WEVTUTIL?CL?* OR *WEVTUTIL.EXE?CL?* OR *wevtutil.exe???cl?* OR *wevtutil?clear-log* OR *wevtutil.exe?clear-log* OR *wevtutil.exe???clear-log* OR *Clear-EventLog* OR *clear-eventlog* OR *CLEAR-EVENTLOG* OR *Clear-Eventlog* OR *.ClearLog* OR *.clearlog*)) OR (data_win_system_eventID:4104 AND data_win_eventdata_scriptBlockText:(*wevtutil?cl?* OR *wevtutil.exe?cl?* OR *WEVTUTIL?CL?* OR *WEVTUTIL.EXE?CL?* OR *wevtutil.exe???cl?* OR *wevtutil?clear-log* OR *wevtutil.exe?clear-log* OR *wevtutil.exe???clear-log* OR *Clear-EventLog* OR *clear-eventlog* OR *CLEAR-EVENTLOG* OR *Clear-Eventlog* OR *.ClearLog* OR *.clearlog*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "wipe_commands",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "((data_win_system_channel:Microsoft-Windows-Sysmon\\/Operational AND data_win_system_eventID:1 AND ((data_win_eventdata_commandLine:(*sdelete* OR *SDelete* OR *SDELETE*) AND NOT data_win_eventdata_commandLine:(*?-z* OR *?-Z* OR *?\\/z*)) OR (data_win_eventdata_commandLine:(*cipher* OR *CIPHER*) AND data_win_eventdata_commandLine:(*\\/w\\:* OR *\\/W\\:*)) OR data_win_eventdata_commandLine:(*deletejournal* OR *DeleteJournal* OR *DELETEJOURNAL* OR *SaveNothing*) OR (data_win_eventdata_commandLine:(*Prefetch\\\\* OR *prefetch\\\\* OR *PREFETCH\\\\* OR *\\\\Prefetch OR *\\\\prefetch OR *\\\\PREFETCH OR *\\\\Prefetch? OR *\\\\prefetch?) AND data_win_eventdata_commandLine:(*del?* OR *Del?* OR *DEL?* OR *Remove-Item* OR *remove-item* OR *REMOVE-ITEM* OR *rmdir* OR *RMDIR*)) OR (data_win_eventdata_commandLine:(*ConsoleHost_history* OR *consolehost_history* OR *HistorySavePath*) AND data_win_eventdata_commandLine:(*del?* OR *Del?* OR *DEL?* OR *Remove-Item* OR *remove-item* OR *REMOVE-ITEM* OR *rmdir* OR *RMDIR* OR *rm?\\(* OR *ri?\\(* OR *Clear-Content*)))) OR (data_win_system_eventID:4104 AND (data_win_eventdata_scriptBlockText:*SaveNothing* OR data_win_eventdata_scriptBlockText:(*Remove-Item*HistorySavePath* OR *remove-item*HistorySavePath* OR *Remove-Item*ConsoleHost_history* OR *remove-item*consolehost_history* OR *rm?\\(Get-PSRead* OR *ri?\\(Get-PSRead* OR *del?\\(Get-PSRead* OR *Clear-Content*HistorySavePath* OR *Clear-Content*ConsoleHost_history*) OR (data_win_eventdata_scriptBlockText:(*Prefetch\\\\* OR *prefetch\\\\* OR *PREFETCH\\\\* OR *\\\\Prefetch OR *\\\\prefetch OR *\\\\PREFETCH OR *\\\\Prefetch? OR *\\\\prefetch?) AND data_win_eventdata_scriptBlockText:(*Remove-Item*Prefetch* OR *remove-item*prefetch* OR *Remove-Item*PREFETCH* OR *del?C\\:*Prefetch* OR *rm?C\\:*Prefetch* OR *del?$env\\:*Prefetch* OR *rm?$env\\:*Prefetch*)))))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "tool_deletes",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_channel:Microsoft-Windows-Sysmon\\/Operational AND data_win_system_eventID:(23 OR 26) AND data_win_eventdata_image:(*\\\\cmd.exe OR *\\\\CMD.EXE OR *\\\\Cmd.exe OR *\\\\powershell.exe OR *\\\\POWERSHELL.EXE OR *\\\\PowerShell.exe OR *\\\\pwsh.exe OR *\\\\wscript.exe OR *\\\\WScript.exe OR *\\\\cscript.exe OR *\\\\mshta.exe OR *\\\\rundll32.exe) AND data_win_eventdata_targetFilename:(*.exe OR *.EXE OR *.dll OR *.DLL OR *.ps1 OR *.PS1 OR *.bat OR *.BAT OR *.vbs OR *.VBS OR *.hta OR *.js OR *.dmp OR *.DMP OR *.zip OR *.ZIP OR *.7z OR *.rar OR *.RAR)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "siem_tools_hashed",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "tool_deletes",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_hashes",
+          "operator": "contains",
+          "compare": "SHA256="
+        }
+      },
+      {
+        "id": "siem_tools_x",
+        "type": "extract",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "data_win_eventdata_hashes"
+          },
+          "kind": "sha256"
+        },
+        "foreach": {
+          "node": "siem_tools_hashed",
+          "path": "items"
+        }
+      },
+      {
+        "id": "siem_tools_unique",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "siem_tools_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "siem_tools_hashes",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "siem_tools_unique",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "siem_tools_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "siem_tools_hashes",
+          "path": "items"
+        }
+      },
+      {
+        "id": "siem_tools_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "siem_tools_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "sysmon_deletes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(23|26)$\"}]}"
+        }
+      },
+      {
+        "id": "ep_prefetch",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_deletes",
+            "path": "results"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": "\\Prefetch\\"
+        }
+      },
+      {
+        "id": "ep_history",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_deletes",
+            "path": "results"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": "ConsoleHost_history"
+        }
+      },
+      {
+        "id": "ep_evtx",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_deletes",
+            "path": "results"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": "\\winevt\\Logs\\"
+        }
+      },
+      {
+        "id": "ep_evtx_live",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_evtx",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "not_contains",
+          "compare": "\\Archive-"
+        }
+      },
+      {
+        "id": "ep_artifacts",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_prefetch",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_history",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_evtx_live",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_not_svchost",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_artifacts",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\svchost.exe"
+        }
+      },
+      {
+        "id": "ep_not_cleanmgr",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_not_svchost",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\cleanmgr.exe"
+        }
+      },
+      {
+        "id": "ep_not_delprof",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_not_cleanmgr",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\delprof2.exe"
+        }
+      },
+      {
+        "id": "ep_forensic",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_not_delprof",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "not_contains",
+          "compare": "\\Windows.old\\"
+        }
+      },
+      {
+        "id": "ep_recycle",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_deletes",
+            "path": "results"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": "$Recycle.Bin"
+        }
+      },
+      {
+        "id": "ep_recycle_not_explorer",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_recycle",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\explorer.exe"
+        }
+      },
+      {
+        "id": "ep_recycle_other",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_recycle_not_explorer",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\cleanmgr.exe"
+        }
+      },
+      {
+        "id": "ep_by_cmd",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_deletes",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\cmd.exe"
+        }
+      },
+      {
+        "id": "ep_by_powershell",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_deletes",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\powershell"
+        }
+      },
+      {
+        "id": "ep_by_pwsh",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_deletes",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\pwsh.exe"
+        }
+      },
+      {
+        "id": "ep_by_script",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_deletes",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "script.exe"
+        }
+      },
+      {
+        "id": "ep_by_shell",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_by_cmd",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_by_powershell",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_by_pwsh",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_by_script",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_shell_files",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_by_shell",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "not_contains",
+          "compare": "\\Prefetch\\"
+        }
+      },
+      {
+        "id": "ep_shell_tools_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_shell_files",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": ".exe"
+        }
+      },
+      {
+        "id": "ep_shell_tools_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_shell_files",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": ".dll"
+        }
+      },
+      {
+        "id": "ep_shell_tools_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_shell_files",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": ".ps1"
+        }
+      },
+      {
+        "id": "ep_shell_tools_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_shell_files",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": ".bat"
+        }
+      },
+      {
+        "id": "ep_shell_tools_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_shell_files",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": ".vbs"
+        }
+      },
+      {
+        "id": "ep_shell_tools_w6",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_shell_files",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": ".hta"
+        }
+      },
+      {
+        "id": "ep_shell_tools_w7",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_shell_files",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": ".js"
+        }
+      },
+      {
+        "id": "ep_shell_tools_w8",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_shell_files",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": ".dmp"
+        }
+      },
+      {
+        "id": "ep_shell_tools_w9",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_shell_files",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": ".zip"
+        }
+      },
+      {
+        "id": "ep_shell_tools_w10",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_shell_files",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": ".7z"
+        }
+      },
+      {
+        "id": "ep_shell_tools_w11",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_shell_files",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": ".rar"
+        }
+      },
+      {
+        "id": "ep_shell_tools_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_shell_tools_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_shell_tools_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_shell_tools_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_shell_tools_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_shell_tools_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_shell_tools_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_shell_tools_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_shell_tools_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_shell_tools_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_shell_tools_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_shell_tools_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_shell_tools_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_shell_tools_w11",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_shell_tools",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_shell_tools_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_shell_tools_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_shell_tools_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_tools_hashed",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_shell_tools",
+            "path": "items"
+          },
+          "field": "EventData.Hashes",
+          "operator": "contains",
+          "compare": "SHA256="
+        }
+      },
+      {
+        "id": "ep_tools_x",
+        "type": "extract",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "EventData.Hashes"
+          },
+          "kind": "sha256"
+        },
+        "foreach": {
+          "node": "ep_tools_hashed",
+          "path": "items"
+        }
+      },
+      {
+        "id": "ep_tools_unique",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_tools_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_tools_hashes",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_tools_unique",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "ep_tools_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "ep_tools_hashes",
+          "path": "items"
+        }
+      },
+      {
+        "id": "ep_tools_malicious",
+        "type": "filter",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_tools_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "cleared_logs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/{Security,System}.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(1102|104)$\"}]}"
+        }
+      },
+      {
+        "id": "cleared_found",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "cleared_logs",
+            "path": "results"
+          },
+          "field": "System.Provider.Name",
+          "operator": "contains",
+          "compare": "Eventlog"
+        }
+      },
+      {
+        "id": "usn",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Usn",
+          "parameters": "{\"env\": [{\"key\": \"FileNameRegex\", \"value\": \"(?i:\\\\.pf|consolehost_history\\\\.txt|\\\\.evtx)$|^\\\\$[IR][0-9A-Za-z]{6}|^(?-i:A{2,}(?:\\\\.A+)*|A+(?:\\\\.A+)+|Z{2,}(?:\\\\.Z+)*|Z+(?:\\\\.Z+)+)$\"}]}"
+        }
+      },
+      {
+        "id": "usn_history",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "usn",
+            "path": "results"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": "ConsoleHost_history"
+        }
+      },
+      {
+        "id": "usn_history_deleted",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "usn_history",
+            "path": "items"
+          },
+          "field": "Reason",
+          "operator": "contains",
+          "compare": "FILE_DELETE"
+        }
+      },
+      {
+        "id": "usn_evtx",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "usn",
+            "path": "results"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": ".evtx"
+        }
+      },
+      {
+        "id": "usn_evtx_deleted",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "usn_evtx",
+            "path": "items"
+          },
+          "field": "Reason",
+          "operator": "contains",
+          "compare": "FILE_DELETE"
+        }
+      },
+      {
+        "id": "usn_evtx_not_archive",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "usn_evtx_deleted",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "not_contains",
+          "compare": "Archive-"
+        }
+      },
+      {
+        "id": "usn_evtx_in_logs",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "usn_evtx_not_archive",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\winevt\\Logs\\"
+        }
+      },
+      {
+        "id": "usn_evtx_live",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "usn_evtx_in_logs",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "not_contains",
+          "compare": "\\Windows.old\\"
+        }
+      },
+      {
+        "id": "usn_zzz",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "usn",
+            "path": "results"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": "ZZ"
+        }
+      },
+      {
+        "id": "usn_zzz_not_pf",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "usn_zzz",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "not_contains",
+          "compare": ".pf"
+        }
+      },
+      {
+        "id": "usn_zzz_not_log",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "usn_zzz_not_pf",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "not_contains",
+          "compare": ".evtx"
+        }
+      },
+      {
+        "id": "usn_zzz_not_bin",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "usn_zzz_not_log",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "not_contains",
+          "compare": "$"
+        }
+      },
+      {
+        "id": "usn_sdelete",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "usn_zzz_not_bin",
+            "path": "items"
+          },
+          "field": "Reason",
+          "operator": "contains",
+          "compare": "FILE_DELETE"
+        }
+      },
+      {
+        "id": "usn_wiped",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "usn_evtx_live",
+            "path": "items"
+          },
+          "source2": {
+            "node": "usn_sdelete",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "usn_deleted",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "usn",
+            "path": "results"
+          },
+          "field": "Reason",
+          "operator": "contains",
+          "compare": "FILE_DELETE"
+        }
+      },
+      {
+        "id": "usn_prefetch_deleted",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "usn_deleted",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": ".pf"
+        }
+      },
+      {
+        "id": "usn_recycle_deleted",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "usn_deleted",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": "$"
+        }
+      },
+      {
+        "id": "prefetch",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Prefetch",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "prefetch_left",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "sdelete_ran",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "SDELETE"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Anti-forensics review (Sysmon 23/26, file deletion) on this host, in Wazuh, last 24 hours:\n- File deletions Sysmon logged (23/26), of any file: {{1}}\n- Forensic artifacts deleted: Prefetch files, PowerShell's ConsoleHost_history.txt or live .evtx event logs (housekeeping left out: Windows' own svchost, Disk Cleanup, DelProf2, and removing Windows.old after an update): {{2}}\n- Event logs cleared: Windows' own 1102/104 records and wevtutil cl / Clear-EventLog commands: {{3}}\n- Wiping commands: SDelete on files, cipher /w, fsutil usn deletejournal, deleting Prefetch or the PowerShell history or turning it off: {{4}}\n- Executables, scripts, dumps or archives deleted by cmd, PowerShell, a script host, mshta or rundll32: {{5}}\n- Of those deleted files, ones VirusTotal engines flag as malicious (by the SHA-256 Sysmon recorded): {{6}}\nThe file names, deleting processes and command lines are in the search blocks' events.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "deletes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "artifact_deletes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "log_clearing",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "wipe_commands",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "tool_deletes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "siem_tools_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What the host itself shows (its Sysmon, Security and System logs and its NTFS change journal, as far back as each goes, which keep what the SIEM may have missed):\n- Forensic artifacts deleted in the host's Sysmon log (Prefetch, PowerShell history, live .evtx; the same housekeeping left out): {{1}}\n- Files deleted by a shell or script host that VirusTotal engines flag as malicious: {{2}}\n- Event logs cleared, as the Security and System logs record it (1102 audit log cleared, 104 log file cleared): {{3}}\n- Change journal: live .evtx event log files deleted, and files wiped by SDelete (renamed to all-Z names and deleted): {{4}}\n- Change journal: PowerShell history files (ConsoleHost_history.txt) deleted, by anything (deleting a whole user profile deletes it too, so it counts here, not in the verdict): {{5}}\n- Change journal: Prefetch files deleted (Windows trims old ones too: many at once is cleanup): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "ep_forensic",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "ep_tools_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "cleared_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "usn_wiped",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "usn_history_deleted",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "usn_prefetch_deleted",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 2880,
+          "y": 2610
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Context (not in the verdict): Recycle Bin emptied by something other than Explorer or Disk Cleanup, in the host's Sysmon log (maintenance scripts do it too): {{5}}; Recycle Bin entries deleted in the change journal (a user emptying it too): {{1}}; SDelete has a Prefetch file on this host (it ran here, an administrator's or not): {{2}}; Prefetch files left on the host now (a workstation keeps hundreds, a handful means the folder was emptied; Windows Server keeps none by default): {{4}}; earlier cases involving this host: {{3}}.\nWhat to do if cleanup is confirmed:\n1. Treat it as the end of an intrusion, not the start: someone with administrator rights was on this host and hid what they did. Contain the host before anything else is destroyed.\n2. Find what was hidden: the deleted files' names and SHA-256 (for a Sysmon 23 event Sysmon kept a copy in its archive folder, C:\\Sysmon by default: secure it), the commands run before the cleanup (Wazuh keeps the Sysmon 1 and 4104 events the host no longer has), and the logons before the logs were cleared (the 1102/104 events name the account that cleared them).\n3. Reset the password of the account that cleared the logs or ran the cleanup, and of every account that logged on to this host in the attack window; review that account's logons on other hosts.\n4. Hunt the other hosts for the same deleted hashes, the same tool names and the same cleanup commands: an operator cleans every host they touched.\n5. Preserve what is left before any reimage: the change journal and Volume Shadow Copies may still hold the deleted files and logs.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "usn_recycle_deleted",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "sdelete_ran",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "prefetch_left",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "ep_recycle_other",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 3280,
+          "y": 1250
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "artifact_deletes",
+            "path": "events"
+          },
+          "source2": {
+            "node": "log_clearing",
+            "path": "events"
+          },
+          "source3": {
+            "node": "wipe_commands",
+            "path": "events"
+          },
+          "source4": {
+            "node": "siem_tools_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_forensic",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cleared_found",
+            "path": "items"
+          },
+          "source3": {
+            "node": "usn_wiped",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_tools_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "anti-forensics-cleanup-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1070.004"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 7680,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1070.001"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 7680,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Anti-forensics cleanup (logs cleared, forensic artifacts or attacker tools deleted or wiped) was found on this host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 8480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 9680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 10080,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 9280,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "file-deletion-reviewed-no-anti-forensics"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "deletes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "artifact_deletes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "log_clearing",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "wipe_commands",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tool_deletes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_deletes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "cleared_logs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "usn",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prefetch",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "tool_deletes",
+        "target": "siem_tools_hashed"
+      },
+      {
+        "source": "siem_tools_hashed",
+        "target": "siem_tools_x"
+      },
+      {
+        "source": "siem_tools_x",
+        "target": "siem_tools_unique"
+      },
+      {
+        "source": "siem_tools_unique",
+        "target": "siem_tools_hashes"
+      },
+      {
+        "source": "siem_tools_hashes",
+        "target": "siem_tools_vt"
+      },
+      {
+        "source": "siem_tools_vt",
+        "target": "siem_tools_malicious"
+      },
+      {
+        "source": "sysmon_deletes",
+        "target": "ep_prefetch"
+      },
+      {
+        "source": "sysmon_deletes",
+        "target": "ep_history"
+      },
+      {
+        "source": "sysmon_deletes",
+        "target": "ep_evtx"
+      },
+      {
+        "source": "ep_evtx",
+        "target": "ep_evtx_live"
+      },
+      {
+        "source": "ep_prefetch",
+        "target": "ep_artifacts"
+      },
+      {
+        "source": "ep_history",
+        "target": "ep_artifacts"
+      },
+      {
+        "source": "ep_evtx_live",
+        "target": "ep_artifacts"
+      },
+      {
+        "source": "ep_artifacts",
+        "target": "ep_not_svchost"
+      },
+      {
+        "source": "ep_not_svchost",
+        "target": "ep_not_cleanmgr"
+      },
+      {
+        "source": "ep_not_cleanmgr",
+        "target": "ep_not_delprof"
+      },
+      {
+        "source": "ep_not_delprof",
+        "target": "ep_forensic"
+      },
+      {
+        "source": "sysmon_deletes",
+        "target": "ep_recycle"
+      },
+      {
+        "source": "ep_recycle",
+        "target": "ep_recycle_not_explorer"
+      },
+      {
+        "source": "ep_recycle_not_explorer",
+        "target": "ep_recycle_other"
+      },
+      {
+        "source": "sysmon_deletes",
+        "target": "ep_by_cmd"
+      },
+      {
+        "source": "sysmon_deletes",
+        "target": "ep_by_powershell"
+      },
+      {
+        "source": "sysmon_deletes",
+        "target": "ep_by_pwsh"
+      },
+      {
+        "source": "sysmon_deletes",
+        "target": "ep_by_script"
+      },
+      {
+        "source": "ep_by_cmd",
+        "target": "ep_by_shell"
+      },
+      {
+        "source": "ep_by_powershell",
+        "target": "ep_by_shell"
+      },
+      {
+        "source": "ep_by_pwsh",
+        "target": "ep_by_shell"
+      },
+      {
+        "source": "ep_by_script",
+        "target": "ep_by_shell"
+      },
+      {
+        "source": "ep_by_shell",
+        "target": "ep_shell_files"
+      },
+      {
+        "source": "ep_shell_files",
+        "target": "ep_shell_tools_w1"
+      },
+      {
+        "source": "ep_shell_files",
+        "target": "ep_shell_tools_w2"
+      },
+      {
+        "source": "ep_shell_files",
+        "target": "ep_shell_tools_w3"
+      },
+      {
+        "source": "ep_shell_files",
+        "target": "ep_shell_tools_w4"
+      },
+      {
+        "source": "ep_shell_files",
+        "target": "ep_shell_tools_w5"
+      },
+      {
+        "source": "ep_shell_files",
+        "target": "ep_shell_tools_w6"
+      },
+      {
+        "source": "ep_shell_files",
+        "target": "ep_shell_tools_w7"
+      },
+      {
+        "source": "ep_shell_files",
+        "target": "ep_shell_tools_w8"
+      },
+      {
+        "source": "ep_shell_files",
+        "target": "ep_shell_tools_w9"
+      },
+      {
+        "source": "ep_shell_files",
+        "target": "ep_shell_tools_w10"
+      },
+      {
+        "source": "ep_shell_files",
+        "target": "ep_shell_tools_w11"
+      },
+      {
+        "source": "ep_shell_tools_w1",
+        "target": "ep_shell_tools_m1_1"
+      },
+      {
+        "source": "ep_shell_tools_w2",
+        "target": "ep_shell_tools_m1_1"
+      },
+      {
+        "source": "ep_shell_tools_w3",
+        "target": "ep_shell_tools_m1_1"
+      },
+      {
+        "source": "ep_shell_tools_w4",
+        "target": "ep_shell_tools_m1_1"
+      },
+      {
+        "source": "ep_shell_tools_w5",
+        "target": "ep_shell_tools_m1_2"
+      },
+      {
+        "source": "ep_shell_tools_w6",
+        "target": "ep_shell_tools_m1_2"
+      },
+      {
+        "source": "ep_shell_tools_w7",
+        "target": "ep_shell_tools_m1_2"
+      },
+      {
+        "source": "ep_shell_tools_w8",
+        "target": "ep_shell_tools_m1_2"
+      },
+      {
+        "source": "ep_shell_tools_w9",
+        "target": "ep_shell_tools_m1_3"
+      },
+      {
+        "source": "ep_shell_tools_w10",
+        "target": "ep_shell_tools_m1_3"
+      },
+      {
+        "source": "ep_shell_tools_w11",
+        "target": "ep_shell_tools_m1_3"
+      },
+      {
+        "source": "ep_shell_tools_m1_1",
+        "target": "ep_shell_tools"
+      },
+      {
+        "source": "ep_shell_tools_m1_2",
+        "target": "ep_shell_tools"
+      },
+      {
+        "source": "ep_shell_tools_m1_3",
+        "target": "ep_shell_tools"
+      },
+      {
+        "source": "ep_shell_tools",
+        "target": "ep_tools_hashed"
+      },
+      {
+        "source": "ep_tools_hashed",
+        "target": "ep_tools_x"
+      },
+      {
+        "source": "ep_tools_x",
+        "target": "ep_tools_unique"
+      },
+      {
+        "source": "ep_tools_unique",
+        "target": "ep_tools_hashes"
+      },
+      {
+        "source": "ep_tools_hashes",
+        "target": "ep_tools_vt"
+      },
+      {
+        "source": "ep_tools_vt",
+        "target": "ep_tools_malicious"
+      },
+      {
+        "source": "cleared_logs",
+        "target": "cleared_found"
+      },
+      {
+        "source": "usn",
+        "target": "usn_history"
+      },
+      {
+        "source": "usn_history",
+        "target": "usn_history_deleted"
+      },
+      {
+        "source": "usn",
+        "target": "usn_evtx"
+      },
+      {
+        "source": "usn_evtx",
+        "target": "usn_evtx_deleted"
+      },
+      {
+        "source": "usn_evtx_deleted",
+        "target": "usn_evtx_not_archive"
+      },
+      {
+        "source": "usn_evtx_not_archive",
+        "target": "usn_evtx_in_logs"
+      },
+      {
+        "source": "usn_evtx_in_logs",
+        "target": "usn_evtx_live"
+      },
+      {
+        "source": "usn",
+        "target": "usn_zzz"
+      },
+      {
+        "source": "usn_zzz",
+        "target": "usn_zzz_not_pf"
+      },
+      {
+        "source": "usn_zzz_not_pf",
+        "target": "usn_zzz_not_log"
+      },
+      {
+        "source": "usn_zzz_not_log",
+        "target": "usn_zzz_not_bin"
+      },
+      {
+        "source": "usn_zzz_not_bin",
+        "target": "usn_sdelete"
+      },
+      {
+        "source": "usn_evtx_live",
+        "target": "usn_wiped"
+      },
+      {
+        "source": "usn_sdelete",
+        "target": "usn_wiped"
+      },
+      {
+        "source": "usn",
+        "target": "usn_deleted"
+      },
+      {
+        "source": "usn_deleted",
+        "target": "usn_prefetch_deleted"
+      },
+      {
+        "source": "usn_deleted",
+        "target": "usn_recycle_deleted"
+      },
+      {
+        "source": "prefetch",
+        "target": "prefetch_left"
+      },
+      {
+        "source": "prefetch",
+        "target": "sdelete_ran"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "deletes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "artifact_deletes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "log_clearing",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "wipe_commands",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tool_deletes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_deletes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "cleared_logs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "usn",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "prefetch",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

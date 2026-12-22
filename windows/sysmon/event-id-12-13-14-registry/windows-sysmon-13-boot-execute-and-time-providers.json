@@ -1,0 +1,2492 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-13-boot-execute-and-time-providers",
+  "name": "Sysmon 13: BootExecute, time provider and LSA package autostarts",
+  "description": "Use it on a Sysmon registry alert (events 12, 13, 14) on the Session Manager's BootExecute, SetupExecute, Execute, S0InitialCommand or PendingFileRenameOperations, a W32Time TimeProviders DllName, or the LSA Authentication, Security or Notification Packages. It searches the host's last 7 days in Wazuh for boot values set to anything but the stock autochk, hand-written file renames, time providers added or pointed at another DLL, LSA package lists rewritten outside an installer, and commands writing these values; reads the Session Manager, LSA and time provider keys as they are now and the host's own Sysmon log for the same writes; checks the modules loaded now in LSASS and svchost that aren't trusted-signed in VirusTotal; and notes renames waiting for the next boot, password filters and earlier cases. It posts the findings and next steps, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "boot_values",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:13 AND ((data_win_eventdata_targetObject:(*Session?Manager* OR *session?manager* OR *SESSION?MANAGER*) AND (data_win_eventdata_targetObject:(*Execute OR *execute OR *EXECUTE OR *ExecuteNoPnpSync OR *executenopnpsync OR *EXECUTENOPNPSYNC OR *S0InitialCommand OR *s0initialcommand OR *S0INITIALCOMMAND) AND NOT data_win_eventdata_targetObject:(*RunLevelExecute OR *runlevelexecute OR *RUNLEVELEXECUTE)) AND NOT data_win_eventdata_details:(autocheck?autochk?\\* OR AUTOCHECK?AUTOCHK?\\* OR *Empty* OR *EMPTY* OR *empty*) AND NOT data_win_eventdata_image:(*\\\\chkntfs.exe OR *\\\\CHKNTFS.EXE OR *\\\\chkdsk.exe OR *\\\\CHKDSK.EXE OR *\\\\TiWorker.exe OR *\\\\tiworker.exe OR *\\\\TIWORKER.EXE OR *\\\\TrustedInstaller.exe OR *\\\\trustedinstaller.exe OR *\\\\TRUSTEDINSTALLER.EXE OR *Avast?Software* OR *avast?software* OR *AVAST?SOFTWARE* OR *\\\\AVG\\\\* OR *\\\\avg\\\\*)) OR (data_win_eventdata_targetObject:(*PendingFileRenameOperations* OR *pendingfilerenameoperations* OR *PENDINGFILERENAMEOPERATIONS*) AND data_win_eventdata_image:(*\\\\reg.exe OR *\\\\REG.EXE OR *\\\\powershell.exe OR *\\\\POWERSHELL.EXE OR *\\\\pwsh.exe OR *\\\\PWSH.EXE OR *\\\\cmd.exe OR *\\\\CMD.EXE OR *\\\\wscript.exe OR *\\\\WSCRIPT.EXE OR *\\\\cscript.exe OR *\\\\CSCRIPT.EXE OR *\\\\mshta.exe OR *\\\\MSHTA.EXE OR *\\\\rundll32.exe OR *\\\\RUNDLL32.EXE OR *\\\\regsvr32.exe OR *\\\\REGSVR32.EXE)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "time_provider",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_eventdata_targetObject:(*TimeProviders* OR *timeproviders* OR *TIMEPROVIDERS*) AND ((data_win_system_eventID:13 AND data_win_eventdata_targetObject:(*DllName OR *dllname OR *DLLNAME) AND NOT data_win_eventdata_details:(*ystem32*w32time.dll OR *YSTEM32*W32TIME.DLL OR *ystem32*W32Time.dll OR *ystem32*vmictimeprovider.dll OR *YSTEM32*VMICTIMEPROVIDER.DLL OR *ystem32*VMICTimeProvider.dll)) OR (data_win_system_eventID:12 AND data_win_eventdata_eventType:CreateKey AND NOT data_win_eventdata_targetObject:(*TimeProviders OR *timeproviders OR *TIMEPROVIDERS OR *NtpClient OR *ntpclient OR *NTPCLIENT OR *NtpServer OR *ntpserver OR *NTPSERVER OR *VMICTimeProvider OR *vmictimeprovider OR *VMICTIMEPROVIDER))))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "lsa_packages",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:13 AND data_win_eventdata_targetObject:(*Control\\\\\\\\Lsa* OR *control\\\\\\\\lsa* OR *CONTROL\\\\\\\\LSA*) AND data_win_eventdata_targetObject:(*Authentication?Packages OR *authentication?packages OR *AUTHENTICATION?PACKAGES OR *Security?Packages OR *security?packages OR *SECURITY?PACKAGES OR *Notification?Packages OR *notification?packages OR *NOTIFICATION?PACKAGES) AND NOT data_win_eventdata_image:(*\\\\msiexec.exe OR *\\\\MSIEXEC.EXE OR *\\\\TiWorker.exe OR *\\\\tiworker.exe OR *\\\\TIWORKER.EXE OR *\\\\TrustedInstaller.exe OR *\\\\trustedinstaller.exe OR *\\\\TRUSTEDINSTALLER.EXE)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "autostart_commands",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:(*BootExecute* OR *bootexecute* OR *BOOTEXECUTE* OR *SetupExecute* OR *setupexecute* OR *SETUPEXECUTE* OR *S0InitialCommand* OR *s0initialcommand* OR *S0INITIALCOMMAND* OR *PlatformExecute* OR *platformexecute* OR *PLATFORMEXECUTE* OR *PendingFileRenameOperations* OR *pendingfilerenameoperations* OR *PENDINGFILERENAMEOPERATIONS* OR *TimeProviders*DllName* OR *timeproviders*dllname* OR *TIMEPROVIDERS*DLLNAME* OR *Authentication?Packages* OR *authentication?packages* OR *AUTHENTICATION?PACKAGES* OR *Security?Packages* OR *security?packages* OR *SECURITY?PACKAGES* OR *Notification?Packages* OR *notification?packages* OR *NOTIFICATION?PACKAGES*) AND data_win_eventdata_commandLine:(*reg?add* OR *REG?ADD* OR *reg.exe?add* OR *REG.EXE?ADD* OR *Set-ItemProperty* OR *set-itemproperty* OR *SET-ITEMPROPERTY* OR *New-Item* OR *new-item* OR *NEW-ITEM*)) OR (data_win_system_eventID:4104 AND data_win_eventdata_scriptBlockText:(*BootExecute* OR *bootexecute* OR *BOOTEXECUTE* OR *SetupExecute* OR *setupexecute* OR *SETUPEXECUTE* OR *S0InitialCommand* OR *s0initialcommand* OR *S0INITIALCOMMAND* OR *PlatformExecute* OR *platformexecute* OR *PLATFORMEXECUTE* OR *PendingFileRenameOperations* OR *pendingfilerenameoperations* OR *PENDINGFILERENAMEOPERATIONS* OR *TimeProviders*DllName* OR *timeproviders*dllname* OR *TIMEPROVIDERS*DLLNAME* OR *Authentication?Packages* OR *authentication?packages* OR *AUTHENTICATION?PACKAGES* OR *Security?Packages* OR *security?packages* OR *SECURITY?PACKAGES* OR *Notification?Packages* OR *notification?packages* OR *NOTIFICATION?PACKAGES*) AND data_win_eventdata_scriptBlockText:(*Set-ItemProperty* OR *set-itemproperty* OR *SET-ITEMPROPERTY* OR *New-Item* OR *new-item* OR *NEW-ITEM* OR *SetValue* OR *setvalue* OR *SETVALUE*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "autostart_writes",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(12 OR 13 OR 14) AND NOT data_win_eventdata_eventType:CreateKey AND ((data_win_eventdata_targetObject:(*Session?Manager* OR *session?manager* OR *SESSION?MANAGER*) AND ((data_win_eventdata_targetObject:(*Execute OR *execute OR *EXECUTE OR *ExecuteNoPnpSync OR *executenopnpsync OR *EXECUTENOPNPSYNC OR *S0InitialCommand OR *s0initialcommand OR *S0INITIALCOMMAND) AND NOT data_win_eventdata_targetObject:(*RunLevelExecute OR *runlevelexecute OR *RUNLEVELEXECUTE)) OR data_win_eventdata_targetObject:(*PendingFileRenameOperations* OR *pendingfilerenameoperations* OR *PENDINGFILERENAMEOPERATIONS*))) OR data_win_eventdata_targetObject:(*TimeProviders* OR *timeproviders* OR *TIMEPROVIDERS*) OR (data_win_eventdata_targetObject:(*Control\\\\\\\\Lsa* OR *control\\\\\\\\lsa* OR *CONTROL\\\\\\\\LSA*) AND data_win_eventdata_targetObject:(*Authentication?Packages OR *authentication?packages OR *AUTHENTICATION?PACKAGES OR *Security?Packages OR *security?packages OR *SECURITY?PACKAGES OR *Notification?Packages OR *notification?packages OR *NOTIFICATION?PACKAGES)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "reg_now",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Registry.BackupRestore",
+          "parameters": "{\"env\": [{\"key\": \"KeyGlob\", \"value\": \"HKEY_LOCAL_MACHINE\\\\SYSTEM\\\\CurrentControlSet\\\\{Control\\\\Session Manager,Control\\\\Lsa,Control\\\\Lsa\\\\OSConfig,Services\\\\W32Time\\\\TimeProviders\\\\*}\\\\*\"}]}"
+        }
+      },
+      {
+        "id": "be_value",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "reg_now",
+            "path": "results"
+          },
+          "field": "KeyName",
+          "operator": "equals",
+          "compare": "BootExecute"
+        }
+      },
+      {
+        "id": "be_not_stock_list",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "be_value",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "[\"autocheck autochk *\"]"
+        }
+      },
+      {
+        "id": "be_not_stock",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "be_not_stock_list",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "autocheck autochk *"
+        }
+      },
+      {
+        "id": "be_extra_entry",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "be_not_stock",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "\", \""
+        }
+      },
+      {
+        "id": "be_no_autochk",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "be_not_stock",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_contains",
+          "compare": "autochk"
+        }
+      },
+      {
+        "id": "be_changed",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "be_extra_entry",
+            "path": "items"
+          },
+          "source2": {
+            "node": "be_no_autochk",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "be_odd",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "be_changed",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_contains",
+          "compare": "aswBoot"
+        }
+      },
+      {
+        "id": "ox_execute",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "reg_now",
+            "path": "results"
+          },
+          "field": "KeyName",
+          "operator": "contains",
+          "compare": "Execute"
+        }
+      },
+      {
+        "id": "ox_not_boot",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ox_execute",
+            "path": "items"
+          },
+          "field": "KeyName",
+          "operator": "not_equals",
+          "compare": "BootExecute"
+        }
+      },
+      {
+        "id": "ox_not_runlevel",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ox_not_boot",
+            "path": "items"
+          },
+          "field": "KeyName",
+          "operator": "not_equals",
+          "compare": "RunLevelExecute"
+        }
+      },
+      {
+        "id": "ox_initial",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "reg_now",
+            "path": "results"
+          },
+          "field": "KeyName",
+          "operator": "equals",
+          "compare": "S0InitialCommand"
+        }
+      },
+      {
+        "id": "ox_values",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ox_not_runlevel",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ox_initial",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ox_set",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ox_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "other_boot_set",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ox_set",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "[\"\"]"
+        }
+      },
+      {
+        "id": "tp_dlls",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "reg_now",
+            "path": "results"
+          },
+          "field": "KeyName",
+          "operator": "equals",
+          "compare": "DllName"
+        }
+      },
+      {
+        "id": "tp_provider_dlls",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "tp_dlls",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\TimeProviders\\"
+        }
+      },
+      {
+        "id": "tp_not_w32time",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "tp_provider_dlls",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_contains",
+          "compare": "system32\\w32time.dll"
+        }
+      },
+      {
+        "id": "tp_odd",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "tp_not_w32time",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_contains",
+          "compare": "system32\\vmictimeprovider.dll"
+        }
+      },
+      {
+        "id": "auth_packages",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "reg_now",
+            "path": "results"
+          },
+          "field": "KeyName",
+          "operator": "equals",
+          "compare": "Authentication Packages"
+        }
+      },
+      {
+        "id": "auth_not_stock",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "auth_packages",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "[\"msv1_0\"]"
+        }
+      },
+      {
+        "id": "auth_odd",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "auth_not_stock",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "msv1_0"
+        }
+      },
+      {
+        "id": "sec_packages",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "reg_now",
+            "path": "results"
+          },
+          "field": "KeyName",
+          "operator": "equals",
+          "compare": "Security Packages"
+        }
+      },
+      {
+        "id": "sec_lsa",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_packages",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "not_contains",
+          "compare": "\\OSConfig\\"
+        }
+      },
+      {
+        "id": "sec_set",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_lsa",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "sec_not_quotes",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_set",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "[\"\\\"\\\"\"]"
+        }
+      },
+      {
+        "id": "sec_not_empty",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_not_quotes",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "[\"\"]"
+        }
+      },
+      {
+        "id": "sec_odd",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_not_empty",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "\"\""
+        }
+      },
+      {
+        "id": "notif_packages",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "reg_now",
+            "path": "results"
+          },
+          "field": "KeyName",
+          "operator": "equals",
+          "compare": "Notification Packages"
+        }
+      },
+      {
+        "id": "notif_not_scecli",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "notif_packages",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "[\"scecli\"]"
+        }
+      },
+      {
+        "id": "notif_not_scecli_text",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "notif_not_scecli",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "scecli"
+        }
+      },
+      {
+        "id": "notif_not_rras",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "notif_not_scecli_text",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "[\"scecli\", \"rassfm\"]"
+        }
+      },
+      {
+        "id": "notif_odd",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "notif_not_rras",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "[\"rassfm\", \"scecli\"]"
+        }
+      },
+      {
+        "id": "packages_odd",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "sec_odd",
+            "path": "items"
+          },
+          "source2": {
+            "node": "notif_odd",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "pfro_values",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "reg_now",
+            "path": "results"
+          },
+          "field": "KeyName",
+          "operator": "contains",
+          "compare": "PendingFileRenameOperations"
+        }
+      },
+      {
+        "id": "pfro_pending",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "pfro_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "sysmon_registry",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(12|13|14)$\"}]}"
+        }
+      },
+      {
+        "id": "ep_sm",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "\\Session Manager\\"
+        }
+      },
+      {
+        "id": "ep_sm_set",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_sm",
+            "path": "items"
+          },
+          "field": "EventData.Details",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "ep_boot_values_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_sm_set",
+            "path": "items"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "Execute"
+        }
+      },
+      {
+        "id": "ep_boot_values_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_sm_set",
+            "path": "items"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "S0InitialCommand"
+        }
+      },
+      {
+        "id": "ep_boot_values",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_boot_values_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_boot_values_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_boot_1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_boot_values",
+            "path": "items"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "not_contains",
+          "compare": "RunLevelExecute"
+        }
+      },
+      {
+        "id": "ep_boot_2",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_boot_1",
+            "path": "items"
+          },
+          "field": "EventData.Details",
+          "operator": "not_equals",
+          "compare": "autocheck autochk *"
+        }
+      },
+      {
+        "id": "ep_boot_3",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_boot_2",
+            "path": "items"
+          },
+          "field": "EventData.Details",
+          "operator": "not_contains",
+          "compare": "(Empty)"
+        }
+      },
+      {
+        "id": "ep_boot_4",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_boot_3",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\chkntfs.exe"
+        }
+      },
+      {
+        "id": "ep_boot_5",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_boot_4",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\chkdsk.exe"
+        }
+      },
+      {
+        "id": "ep_boot_6",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_boot_5",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\TiWorker.exe"
+        }
+      },
+      {
+        "id": "ep_boot_7",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_boot_6",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\TrustedInstaller.exe"
+        }
+      },
+      {
+        "id": "ep_boot_8",
+        "type": "filter",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_boot_7",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\Avast Software\\"
+        }
+      },
+      {
+        "id": "ep_boot_9",
+        "type": "filter",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_boot_8",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\AVG\\"
+        }
+      },
+      {
+        "id": "ep_tp",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "\\TimeProviders\\"
+        }
+      },
+      {
+        "id": "ep_tp_dll",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_tp",
+            "path": "items"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "\\DllName"
+        }
+      },
+      {
+        "id": "ep_tp_not_w32time",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_tp_dll",
+            "path": "items"
+          },
+          "field": "EventData.Details",
+          "operator": "not_contains",
+          "compare": "system32\\w32time.dll"
+        }
+      },
+      {
+        "id": "ep_tp_odd",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_tp_not_w32time",
+            "path": "items"
+          },
+          "field": "EventData.Details",
+          "operator": "not_contains",
+          "compare": "system32\\vmictimeprovider.dll"
+        }
+      },
+      {
+        "id": "ep_lsa_1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "\\Control\\Lsa\\"
+        }
+      },
+      {
+        "id": "ep_lsa_2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_lsa_1",
+            "path": "items"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "Packages"
+        }
+      },
+      {
+        "id": "ep_lsa_3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_lsa_2",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\msiexec.exe"
+        }
+      },
+      {
+        "id": "ep_lsa_4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_lsa_3",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\TiWorker.exe"
+        }
+      },
+      {
+        "id": "ep_lsa_5",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_lsa_4",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\TrustedInstaller.exe"
+        }
+      },
+      {
+        "id": "ep_autostarts",
+        "type": "merge",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_boot_9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_tp_odd",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_lsa_5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "loaded_now",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.DLLs",
+          "parameters": "{\"env\": [{\"key\": \"ProcessRegex\", \"value\": \"^(lsass|svchost)\\\\.exe$\"}, {\"key\": \"Calculate_Hash\", \"value\": \"Y\"}, {\"key\": \"CertificateInfo\", \"value\": \"Y\"}]}"
+        }
+      },
+      {
+        "id": "untrusted_modules",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "loaded_now",
+            "path": "results"
+          },
+          "field": "Certinfo.Trusted",
+          "operator": "not_equals",
+          "compare": "trusted"
+        }
+      },
+      {
+        "id": "lsass_untrusted",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "untrusted_modules",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "equals",
+          "compare": "lsass.exe"
+        }
+      },
+      {
+        "id": "svchost_untrusted",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "untrusted_modules",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "equals",
+          "compare": "svchost.exe"
+        }
+      },
+      {
+        "id": "svchost_odd",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "svchost_untrusted",
+            "path": "items"
+          },
+          "field": "ModulePath",
+          "operator": "not_contains",
+          "compare": "\\Program Files"
+        }
+      },
+      {
+        "id": "modules_to_check",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "lsass_untrusted",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svchost_odd",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "modules_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3280,
+          "y": 1080
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "modules_to_check",
+          "path": "items"
+        }
+      },
+      {
+        "id": "modules_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "modules_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Boot-time and LSA autostart review (Session Manager BootExecute, W32Time time providers, LSA packages; Sysmon 13) on this host, Wazuh, last 7 days:\n- Session Manager boot values (BootExecute, SetupExecute, Execute, S0InitialCommand) set to anything but the stock autocheck autochk * by something other than chkntfs or Windows servicing, or PendingFileRenameOperations written by reg.exe, a shell or a script host: {{1}}\n- A W32Time time provider added, or a provider's DllName set to a DLL other than System32's w32time.dll or vmictimeprovider.dll: {{2}}\n- LSA Authentication, Security or Notification package lists rewritten by something other than an installer: {{3}}\n- Command lines or PowerShell script blocks writing one of these values (reg add, Set-ItemProperty, New-ItemProperty): {{4}}\n- Every write to these values, whoever made it (Windows servicing and installers included, for the baseline): {{5}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "boot_values",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "time_provider",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "lsa_packages",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "autostart_commands",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "autostart_writes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Boot-time and LSA autostarts on the host itself (Velociraptor):\n- BootExecute in the registry now with a second program beside autochk, or without autochk (stock: autocheck autochk *): {{1}}\n- SetupExecute, Execute, PlatformExecute, BootExecuteNoPnpSync or S0InitialCommand set now (empty on a stock Windows): {{2}}\n- Time providers whose DllName now names a DLL other than System32's w32time.dll or vmictimeprovider.dll: {{3}}\n- Authentication Packages holding more than msv1_0 now: {{4}}\n- The same registrations written, in the host's Sysmon log (events 12-14): {{5}}\n- Modules loaded now in lsass.exe that aren't trusted-signed (an added LSA package runs inside LSASS; while LSA protection is on, LSASS can't be listed and this reads 0): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "be_odd",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "other_boot_set",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "tp_odd",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "auth_odd",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "ep_autostarts",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "lsass_untrusted",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Host context and next steps for the boot-time and LSA autostart review:\n- Modules in lsass.exe or svchost.exe that VirusTotal engines flag as malicious: {{1}}\n- Modules not trusted-signed in svchost.exe outside Program Files (a time provider loads in the Windows Time service's svchost): {{2}}\n- LSA Security or Notification package lists that differ from stock (a password filter sees every password change in clear text: check each DLL belongs to an installed product): {{3}}\n- File renames or deletions waiting for the next boot (PendingFileRenameOperations; installers queue these too): {{4}}\n- Earlier cases involving this host: {{5}}\nIf one is confirmed: do not reboot the host until it is handled (the boot values and renames run at the next boot, before any security product). Export, then restore the value: BootExecute to autocheck autochk * and the other Session Manager boot values empty; delete the added TimeProviders\\<name> key (or set the DllName back to %SystemRoot%\\System32\\w32time.dll) and restart the Windows Time service; remove the added name from the LSA package list, then reboot (the DLL stays loaded in LSASS until then). Keep each DLL or native program the value named for analysis and search Wazuh for its name and hash on every other host. Find what wrote the value (the Sysmon 13 Image, its parent and account): these keys need administrator rights, so treat that account as compromised. An LSA package saw every logon on this host: reset the passwords of every account that logged on since.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "modules_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "svchost_odd",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "packages_odd",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "pfro_pending",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "boot_values",
+            "path": "events"
+          },
+          "source2": {
+            "node": "time_provider",
+            "path": "events"
+          },
+          "source3": {
+            "node": "lsa_packages",
+            "path": "events"
+          },
+          "source4": {
+            "node": "autostart_commands",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "be_odd",
+            "path": "items"
+          },
+          "source2": {
+            "node": "other_boot_set",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tp_odd",
+            "path": "items"
+          },
+          "source4": {
+            "node": "auth_odd",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_autostarts",
+            "path": "items"
+          },
+          "source2": {
+            "node": "lsass_untrusted",
+            "path": "items"
+          },
+          "source3": {
+            "node": "modules_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "boot-or-lsa-autostart-persistence-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1547.001"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1547.003"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1547.002"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 8480,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {
+          "question": "A Session Manager boot value, W32Time time provider or LSA package autostart was found on this host (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 9280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 9280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 9680,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 10080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 10480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 10880,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 9680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 10080,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "boot-execute-time-provider-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "boot_values",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "time_provider",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "lsa_packages",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "autostart_commands",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "autostart_writes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "reg_now",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_registry",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "loaded_now",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "reg_now",
+        "target": "be_value"
+      },
+      {
+        "source": "be_value",
+        "target": "be_not_stock_list"
+      },
+      {
+        "source": "be_not_stock_list",
+        "target": "be_not_stock"
+      },
+      {
+        "source": "be_not_stock",
+        "target": "be_extra_entry"
+      },
+      {
+        "source": "be_not_stock",
+        "target": "be_no_autochk"
+      },
+      {
+        "source": "be_extra_entry",
+        "target": "be_changed"
+      },
+      {
+        "source": "be_no_autochk",
+        "target": "be_changed"
+      },
+      {
+        "source": "be_changed",
+        "target": "be_odd"
+      },
+      {
+        "source": "reg_now",
+        "target": "ox_execute"
+      },
+      {
+        "source": "ox_execute",
+        "target": "ox_not_boot"
+      },
+      {
+        "source": "ox_not_boot",
+        "target": "ox_not_runlevel"
+      },
+      {
+        "source": "reg_now",
+        "target": "ox_initial"
+      },
+      {
+        "source": "ox_not_runlevel",
+        "target": "ox_values"
+      },
+      {
+        "source": "ox_initial",
+        "target": "ox_values"
+      },
+      {
+        "source": "ox_values",
+        "target": "ox_set"
+      },
+      {
+        "source": "ox_set",
+        "target": "other_boot_set"
+      },
+      {
+        "source": "reg_now",
+        "target": "tp_dlls"
+      },
+      {
+        "source": "tp_dlls",
+        "target": "tp_provider_dlls"
+      },
+      {
+        "source": "tp_provider_dlls",
+        "target": "tp_not_w32time"
+      },
+      {
+        "source": "tp_not_w32time",
+        "target": "tp_odd"
+      },
+      {
+        "source": "reg_now",
+        "target": "auth_packages"
+      },
+      {
+        "source": "auth_packages",
+        "target": "auth_not_stock"
+      },
+      {
+        "source": "auth_not_stock",
+        "target": "auth_odd"
+      },
+      {
+        "source": "reg_now",
+        "target": "sec_packages"
+      },
+      {
+        "source": "sec_packages",
+        "target": "sec_lsa"
+      },
+      {
+        "source": "sec_lsa",
+        "target": "sec_set"
+      },
+      {
+        "source": "sec_set",
+        "target": "sec_not_quotes"
+      },
+      {
+        "source": "sec_not_quotes",
+        "target": "sec_not_empty"
+      },
+      {
+        "source": "sec_not_empty",
+        "target": "sec_odd"
+      },
+      {
+        "source": "reg_now",
+        "target": "notif_packages"
+      },
+      {
+        "source": "notif_packages",
+        "target": "notif_not_scecli"
+      },
+      {
+        "source": "notif_not_scecli",
+        "target": "notif_not_scecli_text"
+      },
+      {
+        "source": "notif_not_scecli_text",
+        "target": "notif_not_rras"
+      },
+      {
+        "source": "notif_not_rras",
+        "target": "notif_odd"
+      },
+      {
+        "source": "sec_odd",
+        "target": "packages_odd"
+      },
+      {
+        "source": "notif_odd",
+        "target": "packages_odd"
+      },
+      {
+        "source": "reg_now",
+        "target": "pfro_values"
+      },
+      {
+        "source": "pfro_values",
+        "target": "pfro_pending"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "ep_sm"
+      },
+      {
+        "source": "ep_sm",
+        "target": "ep_sm_set"
+      },
+      {
+        "source": "ep_sm_set",
+        "target": "ep_boot_values_w1"
+      },
+      {
+        "source": "ep_sm_set",
+        "target": "ep_boot_values_w2"
+      },
+      {
+        "source": "ep_boot_values_w1",
+        "target": "ep_boot_values"
+      },
+      {
+        "source": "ep_boot_values_w2",
+        "target": "ep_boot_values"
+      },
+      {
+        "source": "ep_boot_values",
+        "target": "ep_boot_1"
+      },
+      {
+        "source": "ep_boot_1",
+        "target": "ep_boot_2"
+      },
+      {
+        "source": "ep_boot_2",
+        "target": "ep_boot_3"
+      },
+      {
+        "source": "ep_boot_3",
+        "target": "ep_boot_4"
+      },
+      {
+        "source": "ep_boot_4",
+        "target": "ep_boot_5"
+      },
+      {
+        "source": "ep_boot_5",
+        "target": "ep_boot_6"
+      },
+      {
+        "source": "ep_boot_6",
+        "target": "ep_boot_7"
+      },
+      {
+        "source": "ep_boot_7",
+        "target": "ep_boot_8"
+      },
+      {
+        "source": "ep_boot_8",
+        "target": "ep_boot_9"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "ep_tp"
+      },
+      {
+        "source": "ep_tp",
+        "target": "ep_tp_dll"
+      },
+      {
+        "source": "ep_tp_dll",
+        "target": "ep_tp_not_w32time"
+      },
+      {
+        "source": "ep_tp_not_w32time",
+        "target": "ep_tp_odd"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "ep_lsa_1"
+      },
+      {
+        "source": "ep_lsa_1",
+        "target": "ep_lsa_2"
+      },
+      {
+        "source": "ep_lsa_2",
+        "target": "ep_lsa_3"
+      },
+      {
+        "source": "ep_lsa_3",
+        "target": "ep_lsa_4"
+      },
+      {
+        "source": "ep_lsa_4",
+        "target": "ep_lsa_5"
+      },
+      {
+        "source": "ep_boot_9",
+        "target": "ep_autostarts"
+      },
+      {
+        "source": "ep_tp_odd",
+        "target": "ep_autostarts"
+      },
+      {
+        "source": "ep_lsa_5",
+        "target": "ep_autostarts"
+      },
+      {
+        "source": "loaded_now",
+        "target": "untrusted_modules"
+      },
+      {
+        "source": "untrusted_modules",
+        "target": "lsass_untrusted"
+      },
+      {
+        "source": "untrusted_modules",
+        "target": "svchost_untrusted"
+      },
+      {
+        "source": "svchost_untrusted",
+        "target": "svchost_odd"
+      },
+      {
+        "source": "lsass_untrusted",
+        "target": "modules_to_check"
+      },
+      {
+        "source": "svchost_odd",
+        "target": "modules_to_check"
+      },
+      {
+        "source": "modules_to_check",
+        "target": "modules_vt"
+      },
+      {
+        "source": "modules_vt",
+        "target": "modules_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "boot_values",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "time_provider",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "lsa_packages",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "autostart_commands",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "autostart_writes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "reg_now",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "loaded_now",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

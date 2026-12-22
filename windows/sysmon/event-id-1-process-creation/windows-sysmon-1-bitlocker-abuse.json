@@ -1,0 +1,3414 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-1-bitlocker-abuse",
+  "name": "Sysmon 1: BitLocker turned against its owner (ransomware encrypting volumes)",
+  "description": "Use it on a Sysmon process creation alert (event 1) for manage-bde, Enable-BitLocker or BitLocker key protectors, above all on a server. It searches the host's last 24 hours in Wazuh for commands that lock the owner out (a password protector added, the TPM or every protector deleted, recovery forced, a recovery password chosen on the command line) and for BitLocker policy written by something other than Group Policy, Intune, MBAM or ConfigMgr; reads the same from the host's own Sysmon log, its PowerShell script blocks and its process list; reads BitLocker's own log, unsigned programs running from user folders (looked up in VirusTotal) and BitLocker key files written; and notes every BitLocker command, forced restarts, partition changes, deleted shadow copies and backups, cleared logs, services installed and Remote Desktop logons, and earlier cases. Rollouts, recovery password rotation, unlocking a drive and repair-bde are not counted. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "bde_lockout",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:(*anage\\-bde* OR *ANAGE\\-BDE* OR *itLocker* OR *itlocker* OR *ITLOCKER* OR *ncryptableVolume* OR *ncryptablevolume* OR *NCRYPTABLEVOLUME* OR *epair\\-bde*) AND NOT data_win_eventdata_commandLine:(*nlock* OR *NLOCK* OR *epair\\-bde* OR *EPAIR\\-BDE*) AND (data_win_eventdata_commandLine:(*?\\-pw* OR *?\\-Pw* OR *?\\-PW* OR *?\\-password* OR *?\\-Password* OR *?\\-PASSWORD* OR *rotectKeyWithPassphrase* OR *rotectkeywithpassphrase* OR *eleteKeyProtectors* OR *eletekeyprotectors* OR *ELETEKEYPROTECTORS* OR *orcerecovery* OR *orceRecovery* OR *ORCERECOVERY* OR *?\\-fr?* OR *?\\-FR?* OR *?\\-lock?* OR *?\\-Lock?* OR *?\\-LOCK?* OR *ock\\-BitLocker* OR *ock\\-bitlocker* OR *??????\\-??????\\-??????\\-??????\\-??????\\-??????\\-??????\\-??????*) OR (data_win_eventdata_commandLine:(*rotectors?\\-delete* OR *rotectors?\\-Delete* OR *ROTECTORS?\\-DELETE*) AND NOT data_win_eventdata_commandLine:(*ecoveryPassword* OR *ecoverypassword* OR *ECOVERYPASSWORD* OR *?\\-id?* OR *?\\-Id?* OR *?\\-ID?*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "fve_policy",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:(12 OR 13 OR 14) AND data_win_eventdata_targetObject:(*olicies\\\\\\\\Microsoft\\\\\\\\FVE* OR *OLICIES\\\\\\\\MICROSOFT\\\\\\\\FVE* OR *olicies\\\\\\\\microsoft\\\\\\\\fve* OR *olicies\\\\\\\\Microsoft\\\\\\\\Fve*) AND NOT data_win_eventdata_image:(*\\\\svchost.exe OR *\\\\SVCHOST.EXE OR *\\\\omadmclient.exe OR *\\\\OMADMCLIENT.EXE OR *\\\\DeviceEnroller.exe OR *\\\\deviceenroller.exe OR *\\\\MbamAgent.exe OR *\\\\MBAMAgent.exe OR *\\\\mbamagent.exe OR *\\\\CcmExec.exe OR *\\\\CCMEXEC.EXE OR *\\\\ccmexec.exe)) OR (data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:(*olicies\\\\\\\\Microsoft\\\\\\\\FVE* OR *OLICIES\\\\\\\\MICROSOFT\\\\\\\\FVE* OR *olicies\\\\\\\\microsoft\\\\\\\\fve* OR *olicies\\\\\\\\Microsoft\\\\\\\\Fve*) AND data_win_eventdata_commandLine:(*eg?add* OR *EG?ADD* OR *eg.exe?add* OR *Set\\-ItemProperty* OR *set\\-itemproperty* OR *New\\-ItemProperty* OR *new\\-itemproperty* OR *Set\\-Item?* OR *SetDWORDValue* OR *SetStringValue*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "bde_activity",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:(*anage\\-bde* OR *ANAGE\\-BDE* OR *itLocker* OR *itlocker* OR *ITLOCKER* OR *ncryptableVolume* OR *ncryptablevolume* OR *NCRYPTABLEVOLUME* OR *epair\\-bde*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "aftermath",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:(*hutdown*?\\/r* OR *hutdown*?\\-r* OR *HUTDOWN*?\\/R* OR *estart\\-Computer* OR *iskpart* OR *ISKPART* OR *cdboot* OR *CDBOOT* OR *evtutil?cl* OR *evtutil.exe?cl* OR *EVTUTIL?CL* OR *lear\\-EventLog* OR *LEAR\\-EVENTLOG* OR *ssadmin*elete?shadows* OR *ssadmin*elete?Shadows* OR *SSADMIN*ELETE?SHADOWS* OR *hadowcopy?delete* OR *HADOWCOPY?DELETE* OR *badmin*elete?catalog* OR *badmin*elete?backup* OR *badmin*elete?systemstatebackup* OR *BADMIN*ELETE?CATALOG* OR *badmin*ELETE?SYSTEMSTATEBACKUP*)) OR (data_win_system_eventID:1102 AND data_win_system_channel:Security) OR (data_win_system_eventID:104 AND data_win_system_channel:System)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "arrival",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:7045 AND data_win_system_channel:System) OR (data_win_system_eventID:4624 AND data_win_system_channel:Security AND data_win_eventdata_logonType:10)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sysmon_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(1|12|13|14)$\"}]}"
+        }
+      },
+      {
+        "id": "log_bde_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_log",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "manage-bde"
+        }
+      },
+      {
+        "id": "log_bde_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_log",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "bitlocker"
+        }
+      },
+      {
+        "id": "log_bde_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_log",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "encryptablevolume"
+        }
+      },
+      {
+        "id": "log_bde_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_log",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "repair-bde"
+        }
+      },
+      {
+        "id": "log_bde",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_bde_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_bde_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_bde_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_bde_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_not_unlock",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "log_bde",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "unlock"
+        }
+      },
+      {
+        "id": "log_owner",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "log_not_unlock",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "repair-bde"
+        }
+      },
+      {
+        "id": "log_words_w1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-pw"
+        }
+      },
+      {
+        "id": "log_words_w2",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-password"
+        }
+      },
+      {
+        "id": "log_words_w3",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "passphrase"
+        }
+      },
+      {
+        "id": "log_words_w4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "deletekeyprotectors"
+        }
+      },
+      {
+        "id": "log_words_w5",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "forcerecovery"
+        }
+      },
+      {
+        "id": "log_words_w6",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": " -lock"
+        }
+      },
+      {
+        "id": "log_words_w7",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": " -fr "
+        }
+      },
+      {
+        "id": "log_words_w8",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "lock-bitlocker"
+        }
+      },
+      {
+        "id": "log_words_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_words_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_words_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_words_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_words_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_words_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_words_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_words_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_words_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_words_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_words",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_words_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_words_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_delete",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-protectors -delete"
+        }
+      },
+      {
+        "id": "log_delete_wide",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "log_delete",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "recoverypassword"
+        }
+      },
+      {
+        "id": "log_delete_all",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "log_delete_wide",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": " -id "
+        }
+      },
+      {
+        "id": "log_chosen_rp_w1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-recoverypassword 0"
+        }
+      },
+      {
+        "id": "log_chosen_rp_w2",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-recoverypassword 1"
+        }
+      },
+      {
+        "id": "log_chosen_rp_w3",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-recoverypassword 2"
+        }
+      },
+      {
+        "id": "log_chosen_rp_w4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-recoverypassword 3"
+        }
+      },
+      {
+        "id": "log_chosen_rp_w5",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-recoverypassword 4"
+        }
+      },
+      {
+        "id": "log_chosen_rp_w6",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-recoverypassword 5"
+        }
+      },
+      {
+        "id": "log_chosen_rp_w7",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-recoverypassword 6"
+        }
+      },
+      {
+        "id": "log_chosen_rp_w8",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-recoverypassword 7"
+        }
+      },
+      {
+        "id": "log_chosen_rp_w9",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-rp 0"
+        }
+      },
+      {
+        "id": "log_chosen_rp_w10",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-rp 1"
+        }
+      },
+      {
+        "id": "log_chosen_rp_w11",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-rp 2"
+        }
+      },
+      {
+        "id": "log_chosen_rp_w12",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-rp 3"
+        }
+      },
+      {
+        "id": "log_chosen_rp_w13",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-rp 4"
+        }
+      },
+      {
+        "id": "log_chosen_rp_w14",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-rp 5"
+        }
+      },
+      {
+        "id": "log_chosen_rp_w15",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-rp 6"
+        }
+      },
+      {
+        "id": "log_chosen_rp_w16",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "log_owner",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-rp 7"
+        }
+      },
+      {
+        "id": "log_chosen_rp_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_chosen_rp_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_chosen_rp_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_chosen_rp_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_chosen_rp_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_chosen_rp_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_chosen_rp_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_chosen_rp_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_chosen_rp_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_chosen_rp_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_chosen_rp_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_chosen_rp_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_chosen_rp_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_chosen_rp_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_chosen_rp_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_chosen_rp_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_chosen_rp_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_chosen_rp_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_chosen_rp_w15",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_chosen_rp_w16",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_chosen_rp",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_chosen_rp_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_chosen_rp_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_chosen_rp_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_chosen_rp_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_lockout",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_words",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_delete_all",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_chosen_rp",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "fve_writes",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_log",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "\\policies\\microsoft\\fve"
+        }
+      },
+      {
+        "id": "fve_not_1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "fve_writes",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\svchost.exe"
+        }
+      },
+      {
+        "id": "fve_not_2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "fve_not_1",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\omadmclient.exe"
+        }
+      },
+      {
+        "id": "fve_not_3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "fve_not_2",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\deviceenroller.exe"
+        }
+      },
+      {
+        "id": "fve_not_4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "fve_not_3",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\mbamagent.exe"
+        }
+      },
+      {
+        "id": "fve_untrusted",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "fve_not_4",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\ccmexec.exe"
+        }
+      },
+      {
+        "id": "ps_blocks",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.PowershellScriptblock",
+          "parameters": "{\"env\": [{\"key\": \"SearchStrings\", \"value\": \"(?i)(manage-bde|bitlocker|encryptablevolume|policies\\\\\\\\microsoft\\\\\\\\fve)\"}, {\"key\": \"LogLevel\", \"value\": \"All\"}]}"
+        }
+      },
+      {
+        "id": "ps_user",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_blocks",
+            "path": "results"
+          },
+          "field": "Path",
+          "operator": "not_contains",
+          "compare": "\\modules\\bitlocker\\"
+        }
+      },
+      {
+        "id": "ps_lockout_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_user",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-passwordprotector"
+        }
+      },
+      {
+        "id": "ps_lockout_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_user",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "protectkeywithpassphrase"
+        }
+      },
+      {
+        "id": "ps_lockout_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_user",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "deletekeyprotectors"
+        }
+      },
+      {
+        "id": "ps_lockout_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_user",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "forcerecovery"
+        }
+      },
+      {
+        "id": "ps_lockout_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_user",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "recoverykeymessage"
+        }
+      },
+      {
+        "id": "ps_lockout_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_lockout_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_lockout_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ps_lockout_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ps_lockout_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_lockout_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_lockout_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_lockout",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_lockout_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_lockout_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "bitlocker_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-BitLocker%4BitLocker Management.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(768|775|776)$\"}, {\"key\": \"ChannelRegex\", \"value\": \"(?i)bitlocker\"}]}"
+        }
+      },
+      {
+        "id": "bl_encrypt",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "bitlocker_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "768"
+        }
+      },
+      {
+        "id": "bl_added",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "bitlocker_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "775"
+        }
+      },
+      {
+        "id": "bl_removed",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "bitlocker_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "776"
+        }
+      },
+      {
+        "id": "processes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "run_bde_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "manage-bde"
+        }
+      },
+      {
+        "id": "run_bde_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "bitlocker"
+        }
+      },
+      {
+        "id": "run_bde_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "encryptablevolume"
+        }
+      },
+      {
+        "id": "run_bde_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "repair-bde"
+        }
+      },
+      {
+        "id": "run_bde",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_bde_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_bde_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "run_bde_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "run_bde_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "run_not_unlock",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "run_bde",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "unlock"
+        }
+      },
+      {
+        "id": "run_owner",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "run_not_unlock",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "repair-bde"
+        }
+      },
+      {
+        "id": "run_words_w1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "run_owner",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-pw"
+        }
+      },
+      {
+        "id": "run_words_w2",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "run_owner",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-password"
+        }
+      },
+      {
+        "id": "run_words_w3",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "run_owner",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "passphrase"
+        }
+      },
+      {
+        "id": "run_words_w4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "run_owner",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "deletekeyprotectors"
+        }
+      },
+      {
+        "id": "run_words_w5",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "run_owner",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "forcerecovery"
+        }
+      },
+      {
+        "id": "run_words_w6",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "run_owner",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": " -lock"
+        }
+      },
+      {
+        "id": "run_words_w7",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "run_owner",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": " -fr "
+        }
+      },
+      {
+        "id": "run_words_w8",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "run_owner",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "lock-bitlocker"
+        }
+      },
+      {
+        "id": "run_words_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_words_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_words_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "run_words_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "run_words_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "run_words_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_words_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_words_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "run_words_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "run_words_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "run_words",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_words_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_words_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "run_delete",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "run_owner",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-protectors -delete"
+        }
+      },
+      {
+        "id": "run_delete_wide",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "run_delete",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "recoverypassword"
+        }
+      },
+      {
+        "id": "run_delete_all",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "run_delete_wide",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": " -id "
+        }
+      },
+      {
+        "id": "run_lockout",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_words",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_delete_all",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "unsigned",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "Authenticode.Trusted",
+          "operator": "not_equals",
+          "compare": "trusted"
+        }
+      },
+      {
+        "id": "payloads_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\users\\"
+        }
+      },
+      {
+        "id": "payloads_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\programdata\\"
+        }
+      },
+      {
+        "id": "payloads_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\perflogs\\"
+        }
+      },
+      {
+        "id": "payloads_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\windows\\temp\\"
+        }
+      },
+      {
+        "id": "payloads_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\$recycle.bin\\"
+        }
+      },
+      {
+        "id": "payloads_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "payloads_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "payloads_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "payloads_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "payloads_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "payloads_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "payloads_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "payloads",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "payloads_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "payloads_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "payloads_hashed",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "payloads",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "payloads_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3680,
+          "y": 1930
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "payloads_hashed",
+          "path": "items"
+        }
+      },
+      {
+        "id": "payloads_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "payloads_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "2"
+        }
+      },
+      {
+        "id": "key_files",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Usn",
+          "parameters": "{\"env\": [{\"key\": \"FileNameRegex\", \"value\": \"(?i)(\\\\.bek$|bitlocker recovery key.{0,80}\\\\.txt$)\"}, {\"key\": \"AllDrives\", \"value\": \"Y\"}]}"
+        }
+      },
+      {
+        "id": "keys_written",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "key_files",
+            "path": "results"
+          },
+          "field": "Reason",
+          "operator": "contains",
+          "compare": "CLOSE"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "BitLocker abuse review (Sysmon 1: BitLocker turned against its owner) on this host (Wazuh: the last 24 hours; the host's own logs: as far back as they go; processes: now):\n- Commands locking the owner out (a password protector added, the TPM or every protector deleted, recovery forced, a volume locked, a recovery password chosen on the command line; unlocking and repair-bde not counted), in Wazuh: {{1}}\n- BitLocker policy (HKLM\\SOFTWARE\\Policies\\Microsoft\\FVE) written by something other than Group Policy, Intune, MBAM or ConfigMgr, in Wazuh: {{2}}\n- The same lockout commands in the host's own Sysmon log: {{3}}\n- BitLocker policy written by something other than policy, in the host's own Sysmon log: {{4}}\n- PowerShell script blocks adding a password protector, deleting every protector, forcing recovery or setting the recovery screen's message: {{5}}\n- Lockout commands running now: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "bde_lockout",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "fve_policy",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "log_lockout",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "fve_untrusted",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "ps_lockout",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "run_lockout",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "impact_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "BitLocker state and payload on this host:\n- Encryption started (BitLocker's own log, event 768, whole log): {{1}}\n- Key protectors created (event 775) / removed (event 776), whole log: {{2}} / {{3}}\n- All BitLocker management commands (manage-bde, BitLocker cmdlets, Win32_EncryptableVolume), in Wazuh: {{4}}\n- Unsigned programs running from user-writable folders (Users, ProgramData, Temp): {{5}}\n- Of them, flagged malicious by 3 or more VirusTotal engines: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "bl_encrypt",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "bl_added",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "bl_removed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "bde_activity",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "payloads",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "payloads_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "impact",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "impact_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Host context and what to do next:\n- BitLocker commands in the host's own Sysmon log (status checks and rollouts included): {{1}}\n- Forced restarts, partition or boot changes (diskpart, bcdboot), shadow copies or backups deleted, or event logs cleared, in Wazuh: {{2}}\n- BitLocker key files (.bek) or saved recovery keys written or deleted (NTFS change journal entries, every drive): {{3}}\n- Services installed (System 7045: PsExec, RMM and remote tools install one) or Remote Desktop logons (4624, type 10), in Wazuh: {{4}}\n- Earlier cases involving this host: {{5}}\nIf a lockout is confirmed, treat it as ransomware encrypting with BitLocker: contain this host and do not restart it (while it runs the volumes are unlocked; a restart lands on the recovery screen). On the running host, as an administrator, read every volume's protectors (manage-bde -protectors -get C:): a recovery password the attacker added is shown, and with it the volume can be unlocked later; store it with the case, back up the data, and look up the recovery passwords escrowed in Active Directory or Entra ID. While a volume is still unlocked, add a recovery password of your own (manage-bde -protectors -add C: -rp) and store it with the case: it is your way back in after a restart. Keep any key file or saved recovery key found above. Find the account in the lockout events' User field (and the service or Remote Desktop logon above that brought the script in), disable it and reset its password, and review its logons on every server. Search Wazuh across all hosts for manage-bde, Enable-BitLocker and the FVE policy key: the attacker usually runs the same script on many servers at once (GPO, PsExec, RMM). Then put the BitLocker policy back as Group Policy or Intune sets it.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "log_bde",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "aftermath",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "keys_written",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "arrival",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source1": {
+            "node": "bde_lockout",
+            "path": "events"
+          },
+          "source2": {
+            "node": "fve_policy",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_lockout",
+            "path": "items"
+          },
+          "source2": {
+            "node": "fve_untrusted",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ps_lockout",
+            "path": "items"
+          },
+          "source4": {
+            "node": "run_lockout",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "payloads_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "bitlocker-abuse-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1486"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Evidence of BitLocker turned against this host's owner (protectors removed or replaced, recovery forced, BitLocker policy written by a script) was found (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "bitlocker-activity-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "bde_lockout",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "fve_policy",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "bde_activity",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "aftermath",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "arrival",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ps_blocks",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "bitlocker_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "processes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "key_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sysmon_log",
+        "target": "log_bde_w1"
+      },
+      {
+        "source": "sysmon_log",
+        "target": "log_bde_w2"
+      },
+      {
+        "source": "sysmon_log",
+        "target": "log_bde_w3"
+      },
+      {
+        "source": "sysmon_log",
+        "target": "log_bde_w4"
+      },
+      {
+        "source": "log_bde_w1",
+        "target": "log_bde"
+      },
+      {
+        "source": "log_bde_w2",
+        "target": "log_bde"
+      },
+      {
+        "source": "log_bde_w3",
+        "target": "log_bde"
+      },
+      {
+        "source": "log_bde_w4",
+        "target": "log_bde"
+      },
+      {
+        "source": "log_bde",
+        "target": "log_not_unlock"
+      },
+      {
+        "source": "log_not_unlock",
+        "target": "log_owner"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_words_w1"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_words_w2"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_words_w3"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_words_w4"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_words_w5"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_words_w6"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_words_w7"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_words_w8"
+      },
+      {
+        "source": "log_words_w1",
+        "target": "log_words_m1_1"
+      },
+      {
+        "source": "log_words_w2",
+        "target": "log_words_m1_1"
+      },
+      {
+        "source": "log_words_w3",
+        "target": "log_words_m1_1"
+      },
+      {
+        "source": "log_words_w4",
+        "target": "log_words_m1_1"
+      },
+      {
+        "source": "log_words_w5",
+        "target": "log_words_m1_2"
+      },
+      {
+        "source": "log_words_w6",
+        "target": "log_words_m1_2"
+      },
+      {
+        "source": "log_words_w7",
+        "target": "log_words_m1_2"
+      },
+      {
+        "source": "log_words_w8",
+        "target": "log_words_m1_2"
+      },
+      {
+        "source": "log_words_m1_1",
+        "target": "log_words"
+      },
+      {
+        "source": "log_words_m1_2",
+        "target": "log_words"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_delete"
+      },
+      {
+        "source": "log_delete",
+        "target": "log_delete_wide"
+      },
+      {
+        "source": "log_delete_wide",
+        "target": "log_delete_all"
+      },
+      {
+        "source": "log_words",
+        "target": "log_lockout"
+      },
+      {
+        "source": "log_delete_all",
+        "target": "log_lockout"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_chosen_rp_w1"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_chosen_rp_w2"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_chosen_rp_w3"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_chosen_rp_w4"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_chosen_rp_w5"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_chosen_rp_w6"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_chosen_rp_w7"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_chosen_rp_w8"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_chosen_rp_w9"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_chosen_rp_w10"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_chosen_rp_w11"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_chosen_rp_w12"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_chosen_rp_w13"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_chosen_rp_w14"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_chosen_rp_w15"
+      },
+      {
+        "source": "log_owner",
+        "target": "log_chosen_rp_w16"
+      },
+      {
+        "source": "log_chosen_rp_w1",
+        "target": "log_chosen_rp_m1_1"
+      },
+      {
+        "source": "log_chosen_rp_w2",
+        "target": "log_chosen_rp_m1_1"
+      },
+      {
+        "source": "log_chosen_rp_w3",
+        "target": "log_chosen_rp_m1_1"
+      },
+      {
+        "source": "log_chosen_rp_w4",
+        "target": "log_chosen_rp_m1_1"
+      },
+      {
+        "source": "log_chosen_rp_w5",
+        "target": "log_chosen_rp_m1_2"
+      },
+      {
+        "source": "log_chosen_rp_w6",
+        "target": "log_chosen_rp_m1_2"
+      },
+      {
+        "source": "log_chosen_rp_w7",
+        "target": "log_chosen_rp_m1_2"
+      },
+      {
+        "source": "log_chosen_rp_w8",
+        "target": "log_chosen_rp_m1_2"
+      },
+      {
+        "source": "log_chosen_rp_w9",
+        "target": "log_chosen_rp_m1_3"
+      },
+      {
+        "source": "log_chosen_rp_w10",
+        "target": "log_chosen_rp_m1_3"
+      },
+      {
+        "source": "log_chosen_rp_w11",
+        "target": "log_chosen_rp_m1_3"
+      },
+      {
+        "source": "log_chosen_rp_w12",
+        "target": "log_chosen_rp_m1_3"
+      },
+      {
+        "source": "log_chosen_rp_w13",
+        "target": "log_chosen_rp_m1_4"
+      },
+      {
+        "source": "log_chosen_rp_w14",
+        "target": "log_chosen_rp_m1_4"
+      },
+      {
+        "source": "log_chosen_rp_w15",
+        "target": "log_chosen_rp_m1_4"
+      },
+      {
+        "source": "log_chosen_rp_w16",
+        "target": "log_chosen_rp_m1_4"
+      },
+      {
+        "source": "log_chosen_rp_m1_1",
+        "target": "log_chosen_rp"
+      },
+      {
+        "source": "log_chosen_rp_m1_2",
+        "target": "log_chosen_rp"
+      },
+      {
+        "source": "log_chosen_rp_m1_3",
+        "target": "log_chosen_rp"
+      },
+      {
+        "source": "log_chosen_rp_m1_4",
+        "target": "log_chosen_rp"
+      },
+      {
+        "source": "log_chosen_rp",
+        "target": "log_lockout"
+      },
+      {
+        "source": "sysmon_log",
+        "target": "fve_writes"
+      },
+      {
+        "source": "fve_writes",
+        "target": "fve_not_1"
+      },
+      {
+        "source": "fve_not_1",
+        "target": "fve_not_2"
+      },
+      {
+        "source": "fve_not_2",
+        "target": "fve_not_3"
+      },
+      {
+        "source": "fve_not_3",
+        "target": "fve_not_4"
+      },
+      {
+        "source": "fve_not_4",
+        "target": "fve_untrusted"
+      },
+      {
+        "source": "ps_blocks",
+        "target": "ps_user"
+      },
+      {
+        "source": "ps_user",
+        "target": "ps_lockout_w1"
+      },
+      {
+        "source": "ps_user",
+        "target": "ps_lockout_w2"
+      },
+      {
+        "source": "ps_user",
+        "target": "ps_lockout_w3"
+      },
+      {
+        "source": "ps_user",
+        "target": "ps_lockout_w4"
+      },
+      {
+        "source": "ps_user",
+        "target": "ps_lockout_w5"
+      },
+      {
+        "source": "ps_lockout_w1",
+        "target": "ps_lockout_m1_1"
+      },
+      {
+        "source": "ps_lockout_w2",
+        "target": "ps_lockout_m1_1"
+      },
+      {
+        "source": "ps_lockout_w3",
+        "target": "ps_lockout_m1_1"
+      },
+      {
+        "source": "ps_lockout_w4",
+        "target": "ps_lockout_m1_1"
+      },
+      {
+        "source": "ps_lockout_w5",
+        "target": "ps_lockout_m1_2"
+      },
+      {
+        "source": "ps_lockout_m1_1",
+        "target": "ps_lockout"
+      },
+      {
+        "source": "ps_lockout_m1_2",
+        "target": "ps_lockout"
+      },
+      {
+        "source": "bitlocker_log",
+        "target": "bl_encrypt"
+      },
+      {
+        "source": "bitlocker_log",
+        "target": "bl_added"
+      },
+      {
+        "source": "bitlocker_log",
+        "target": "bl_removed"
+      },
+      {
+        "source": "processes",
+        "target": "run_bde_w1"
+      },
+      {
+        "source": "processes",
+        "target": "run_bde_w2"
+      },
+      {
+        "source": "processes",
+        "target": "run_bde_w3"
+      },
+      {
+        "source": "processes",
+        "target": "run_bde_w4"
+      },
+      {
+        "source": "run_bde_w1",
+        "target": "run_bde"
+      },
+      {
+        "source": "run_bde_w2",
+        "target": "run_bde"
+      },
+      {
+        "source": "run_bde_w3",
+        "target": "run_bde"
+      },
+      {
+        "source": "run_bde_w4",
+        "target": "run_bde"
+      },
+      {
+        "source": "run_bde",
+        "target": "run_not_unlock"
+      },
+      {
+        "source": "run_not_unlock",
+        "target": "run_owner"
+      },
+      {
+        "source": "run_owner",
+        "target": "run_words_w1"
+      },
+      {
+        "source": "run_owner",
+        "target": "run_words_w2"
+      },
+      {
+        "source": "run_owner",
+        "target": "run_words_w3"
+      },
+      {
+        "source": "run_owner",
+        "target": "run_words_w4"
+      },
+      {
+        "source": "run_owner",
+        "target": "run_words_w5"
+      },
+      {
+        "source": "run_owner",
+        "target": "run_words_w6"
+      },
+      {
+        "source": "run_owner",
+        "target": "run_words_w7"
+      },
+      {
+        "source": "run_owner",
+        "target": "run_words_w8"
+      },
+      {
+        "source": "run_words_w1",
+        "target": "run_words_m1_1"
+      },
+      {
+        "source": "run_words_w2",
+        "target": "run_words_m1_1"
+      },
+      {
+        "source": "run_words_w3",
+        "target": "run_words_m1_1"
+      },
+      {
+        "source": "run_words_w4",
+        "target": "run_words_m1_1"
+      },
+      {
+        "source": "run_words_w5",
+        "target": "run_words_m1_2"
+      },
+      {
+        "source": "run_words_w6",
+        "target": "run_words_m1_2"
+      },
+      {
+        "source": "run_words_w7",
+        "target": "run_words_m1_2"
+      },
+      {
+        "source": "run_words_w8",
+        "target": "run_words_m1_2"
+      },
+      {
+        "source": "run_words_m1_1",
+        "target": "run_words"
+      },
+      {
+        "source": "run_words_m1_2",
+        "target": "run_words"
+      },
+      {
+        "source": "run_owner",
+        "target": "run_delete"
+      },
+      {
+        "source": "run_delete",
+        "target": "run_delete_wide"
+      },
+      {
+        "source": "run_delete_wide",
+        "target": "run_delete_all"
+      },
+      {
+        "source": "run_words",
+        "target": "run_lockout"
+      },
+      {
+        "source": "run_delete_all",
+        "target": "run_lockout"
+      },
+      {
+        "source": "processes",
+        "target": "unsigned"
+      },
+      {
+        "source": "unsigned",
+        "target": "payloads_w1"
+      },
+      {
+        "source": "unsigned",
+        "target": "payloads_w2"
+      },
+      {
+        "source": "unsigned",
+        "target": "payloads_w3"
+      },
+      {
+        "source": "unsigned",
+        "target": "payloads_w4"
+      },
+      {
+        "source": "unsigned",
+        "target": "payloads_w5"
+      },
+      {
+        "source": "payloads_w1",
+        "target": "payloads_m1_1"
+      },
+      {
+        "source": "payloads_w2",
+        "target": "payloads_m1_1"
+      },
+      {
+        "source": "payloads_w3",
+        "target": "payloads_m1_1"
+      },
+      {
+        "source": "payloads_w4",
+        "target": "payloads_m1_1"
+      },
+      {
+        "source": "payloads_w5",
+        "target": "payloads_m1_2"
+      },
+      {
+        "source": "payloads_m1_1",
+        "target": "payloads"
+      },
+      {
+        "source": "payloads_m1_2",
+        "target": "payloads"
+      },
+      {
+        "source": "payloads",
+        "target": "payloads_hashed"
+      },
+      {
+        "source": "payloads_hashed",
+        "target": "payloads_vt"
+      },
+      {
+        "source": "payloads_vt",
+        "target": "payloads_malicious"
+      },
+      {
+        "source": "key_files",
+        "target": "keys_written"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "impact_text",
+        "branch": "true"
+      },
+      {
+        "source": "impact_text",
+        "target": "impact"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "bde_lockout",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "fve_policy",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "bde_activity",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "aftermath",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "arrival",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ps_blocks",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "bitlocker_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "processes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "key_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

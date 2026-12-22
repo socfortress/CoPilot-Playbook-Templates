@@ -1,0 +1,3825 @@
+{
+  "schema_version": 1,
+  "slug": "windows-security-4720-local-account-created",
+  "name": "Security 4720: backdoor account created",
+  "description": "Use it on a user account created alert (Security 4720), or one on an account added to an administrators group. It searches the host's last 7 days in Wazuh for accounts created with a hidden or impersonating name (ending in $, a misspelt Administrator), members added to a privileged group by anyone but SYSTEM, and account commands (net user /add, New-LocalUser) that add to a privileged group, come from a web server, Office, a script host, WMI or PsExec, or run as SYSTEM (Intune, Configuration Manager and Group Policy scripts left out); reads the same in the host's own Security and Sysmon logs, and the local accounts in its SAM; and notes accounts enabled, reset or deleted and earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "identity",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "created",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4720",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "hidden_accounts",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4720 AND data_win_eventdata_targetUserName:(*$ OR Adminstrator OR adminstrator OR ADMINSTRATOR OR Administrat0r OR administrat0r OR Admin1strator OR admin1strator OR Administartor OR administartor OR Admnistrator OR admnistrator OR HelpAssistant OR helpassistant OR HELPASSISTANT OR support_388945a0 OR SUPPORT_388945a0)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "privileged_adds",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(4728 OR 4732 OR 4756) AND (data_win_eventdata_targetSid:(S\\-1\\-5\\-32\\-544 OR S\\-1\\-5\\-32\\-555 OR S\\-1\\-5\\-32\\-580 OR S\\-1\\-5\\-32\\-548 OR S\\-1\\-5\\-32\\-549 OR S\\-1\\-5\\-32\\-551 OR *\\-512 OR *\\-518 OR *\\-519) OR data_win_eventdata_targetUserName:(Administrators OR Remote?Desktop?Users OR Remote?Management?Users OR Account?Operators OR Server?Operators OR Backup?Operators OR Domain?Admins OR Schema?Admins OR Enterprise?Admins)) AND NOT data_win_eventdata_subjectUserSid:S\\-1\\-5\\-18",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "account_changes",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(4722 OR 4724 OR 4738 OR 4726)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "suspicious_commands",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(1 OR 4688) AND (((data_win_eventdata_originalFileName:(net.exe OR net1.exe) OR data_win_eventdata_newProcessName:(*\\\\net.exe OR *\\\\net1.exe) OR data_win_eventdata_commandLine:(*net?user* OR *net?localgroup* OR *net?group* OR *NET?USER* OR *NET?LOCALGROUP* OR *Net?User* OR *Net?Localgroup*)) AND data_win_eventdata_commandLine:(*\\/add* OR *\\/ADD* OR *\\/Add* OR *\\/active\\:yes* OR *\\/ACTIVE\\:YES*)) OR data_win_eventdata_commandLine:(*New-LocalUser* OR *new-localuser* OR *New-ADUser* OR *new-aduser* OR *Add-LocalGroupMember* OR *add-localgroupmember* OR *Add-ADGroupMember* OR *add-adgroupmember* OR *Enable-LocalUser* OR *enable-localuser* OR *dsadd?user*)) AND NOT (data_win_eventdata_parentImage:(*\\\\AgentExecutor.exe OR *\\\\IntuneManagementExtension.exe OR *\\\\CcmExec.exe OR *\\\\gpscript.exe) OR data_win_eventdata_parentCommandLine:(*Intune?Management?Extension* OR *\\\\ccmcache\\\\* OR *\\\\CCM\\\\* OR *gpscript*)) AND (data_win_eventdata_commandLine:(*dministrators* OR *DMINISTRATORS* OR *Remote?Desktop?Users* OR *remote?desktop?users* OR *REMOTE?DESKTOP?USERS* OR *Remote?Management?Users* OR *Domain?Admins* OR *domain?admins* OR *DOMAIN?ADMINS* OR *Enterprise?Admins* OR *enterprise?admins* OR *Schema?Admins* OR *Backup?Operators* OR *backup?operators* OR *Account?Operators* OR *uest?\\/active\\:yes* OR *UEST?\\/ACTIVE\\:YES* OR *dministrator?\\/active\\:yes* OR *DMINISTRATOR?\\/ACTIVE\\:YES*) OR data_win_eventdata_parentImage:(*\\\\w3wp.exe OR *\\\\sqlservr.exe OR *\\\\WINWORD.EXE OR *\\\\EXCEL.EXE OR *\\\\POWERPNT.EXE OR *\\\\OUTLOOK.EXE OR *\\\\WmiPrvSE.exe OR *\\\\PSEXESVC.exe OR *\\\\services.exe OR *\\\\mshta.exe OR *\\\\wscript.exe OR *\\\\cscript.exe OR *\\\\rundll32.exe OR *\\\\regsvr32.exe OR *\\\\MSBuild.exe OR *\\\\java*.exe OR *\\\\php*.exe OR *\\\\httpd.exe OR *\\\\nginx.exe OR *\\\\Tomcat*.exe OR *\\\\tomcat*.exe OR *\\\\UMWorkerProcess.exe) OR (data_win_eventdata_user:NT?AUTHORITY*SYSTEM OR data_win_eventdata_subjectUserSid:S\\-1\\-5\\-18))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sec_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(4720|4722|4724|4726|4728|4732|4738|4756)$\"}]}"
+        }
+      },
+      {
+        "id": "ep_created",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "4720"
+        }
+      },
+      {
+        "id": "ep_hidden_any_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "$"
+        }
+      },
+      {
+        "id": "ep_hidden_any_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "adminstrator"
+        }
+      },
+      {
+        "id": "ep_hidden_any_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "administrat0r"
+        }
+      },
+      {
+        "id": "ep_hidden_any_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "admin1strator"
+        }
+      },
+      {
+        "id": "ep_hidden_any_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "administartor"
+        }
+      },
+      {
+        "id": "ep_hidden_any_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "admnistrator"
+        }
+      },
+      {
+        "id": "ep_hidden_any_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "helpassistant"
+        }
+      },
+      {
+        "id": "ep_hidden_any_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "support_388945a0"
+        }
+      },
+      {
+        "id": "ep_hidden_any_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_hidden_any_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_hidden_any_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_hidden_any_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_hidden_any_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_hidden_any_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_hidden_any_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_hidden_any_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_hidden_any_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_hidden_any_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_hidden_any",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_hidden_any_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_hidden_any_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_hidden",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_hidden_any",
+            "path": "items"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "4720"
+        }
+      },
+      {
+        "id": "ep_priv_builtin_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.TargetSid",
+          "operator": "contains",
+          "compare": "S-1-5-32-544"
+        }
+      },
+      {
+        "id": "ep_priv_builtin_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.TargetSid",
+          "operator": "contains",
+          "compare": "S-1-5-32-555"
+        }
+      },
+      {
+        "id": "ep_priv_builtin_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.TargetSid",
+          "operator": "contains",
+          "compare": "S-1-5-32-580"
+        }
+      },
+      {
+        "id": "ep_priv_builtin_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.TargetSid",
+          "operator": "contains",
+          "compare": "S-1-5-32-548"
+        }
+      },
+      {
+        "id": "ep_priv_builtin_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.TargetSid",
+          "operator": "contains",
+          "compare": "S-1-5-32-549"
+        }
+      },
+      {
+        "id": "ep_priv_builtin_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.TargetSid",
+          "operator": "contains",
+          "compare": "S-1-5-32-551"
+        }
+      },
+      {
+        "id": "ep_priv_builtin_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_priv_builtin_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_priv_builtin_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_priv_builtin_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_priv_builtin_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_priv_builtin_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_priv_builtin_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_priv_builtin_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_priv_builtin",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_priv_builtin_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_priv_builtin_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_priv_domain_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "-512\", \"SubjectUserSid\""
+        }
+      },
+      {
+        "id": "ep_priv_domain_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "-518\", \"SubjectUserSid\""
+        }
+      },
+      {
+        "id": "ep_priv_domain_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "-519\", \"SubjectUserSid\""
+        }
+      },
+      {
+        "id": "ep_priv_domain",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_priv_domain_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_priv_domain_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_priv_domain_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_priv",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_priv_builtin",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_priv_domain",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_priv_human",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_priv",
+            "path": "items"
+          },
+          "field": "EventData.SubjectUserSid",
+          "operator": "not_equals",
+          "compare": "S-1-5-18"
+        }
+      },
+      {
+        "id": "ep_enabled",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "4722"
+        }
+      },
+      {
+        "id": "ep_deleted",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "4726"
+        }
+      },
+      {
+        "id": "sam",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.SAM",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "sam_hidden_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "sam",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "$"
+        }
+      },
+      {
+        "id": "sam_hidden_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "sam",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "adminstrator"
+        }
+      },
+      {
+        "id": "sam_hidden_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "sam",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "administrat0r"
+        }
+      },
+      {
+        "id": "sam_hidden_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "sam",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "admin1strator"
+        }
+      },
+      {
+        "id": "sam_hidden_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "sam",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "administartor"
+        }
+      },
+      {
+        "id": "sam_hidden_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "sam",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "admnistrator"
+        }
+      },
+      {
+        "id": "sam_hidden_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "sam",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "helpassistant"
+        }
+      },
+      {
+        "id": "sam_hidden_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "sam",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "support_388945a0"
+        }
+      },
+      {
+        "id": "sam_hidden_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "sam_hidden_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sam_hidden_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sam_hidden_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sam_hidden_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sam_hidden_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "sam_hidden_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sam_hidden_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sam_hidden_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sam_hidden_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sam_hidden",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "sam_hidden_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sam_hidden_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "proc_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^1$\"}]}"
+        }
+      },
+      {
+        "id": "cmd_add_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "proc_log",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "/add"
+        }
+      },
+      {
+        "id": "cmd_add_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "proc_log",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "/active:yes"
+        }
+      },
+      {
+        "id": "cmd_add",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_add_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_add_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_net_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_add",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\net.exe"
+        }
+      },
+      {
+        "id": "cmd_net_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_add",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\net1.exe"
+        }
+      },
+      {
+        "id": "cmd_net",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_net_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_net_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_ps_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "proc_log",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "new-localuser"
+        }
+      },
+      {
+        "id": "cmd_ps_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "proc_log",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "new-aduser"
+        }
+      },
+      {
+        "id": "cmd_ps_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "proc_log",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "add-localgroupmember"
+        }
+      },
+      {
+        "id": "cmd_ps_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "proc_log",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "add-adgroupmember"
+        }
+      },
+      {
+        "id": "cmd_ps_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "proc_log",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "enable-localuser"
+        }
+      },
+      {
+        "id": "cmd_ps_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "proc_log",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "dsadd user"
+        }
+      },
+      {
+        "id": "cmd_ps_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_ps_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_ps_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cmd_ps_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cmd_ps_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_ps_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_ps_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_ps_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_ps",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_ps_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_ps_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_wrap_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_add",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "net user"
+        }
+      },
+      {
+        "id": "cmd_wrap_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_add",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "net localgroup"
+        }
+      },
+      {
+        "id": "cmd_wrap_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_add",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "net group"
+        }
+      },
+      {
+        "id": "cmd_wrap",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_wrap_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_wrap_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cmd_wrap_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "acct_cmds",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_net",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_wrap",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cmd_ps",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "acct_managed_1",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_cmds",
+            "path": "items"
+          },
+          "field": "EventData.ParentCommandLine",
+          "operator": "not_contains",
+          "compare": "Intune Management Extension"
+        }
+      },
+      {
+        "id": "acct_managed_2",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_managed_1",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "not_contains",
+          "compare": "AgentExecutor"
+        }
+      },
+      {
+        "id": "acct_managed_3",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_managed_2",
+            "path": "items"
+          },
+          "field": "EventData.ParentCommandLine",
+          "operator": "not_contains",
+          "compare": "\\CCM\\"
+        }
+      },
+      {
+        "id": "acct_managed_4",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_managed_3",
+            "path": "items"
+          },
+          "field": "EventData.ParentCommandLine",
+          "operator": "not_contains",
+          "compare": "ccmcache"
+        }
+      },
+      {
+        "id": "acct_unmanaged",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_managed_4",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "not_contains",
+          "compare": "gpscript"
+        }
+      },
+      {
+        "id": "cmd_priv_w1",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "administrators"
+        }
+      },
+      {
+        "id": "cmd_priv_w2",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "remote desktop users"
+        }
+      },
+      {
+        "id": "cmd_priv_w3",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "remote management users"
+        }
+      },
+      {
+        "id": "cmd_priv_w4",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "administrator /active:yes"
+        }
+      },
+      {
+        "id": "cmd_priv_w5",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "domain admins"
+        }
+      },
+      {
+        "id": "cmd_priv_w6",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "enterprise admins"
+        }
+      },
+      {
+        "id": "cmd_priv_w7",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "schema admins"
+        }
+      },
+      {
+        "id": "cmd_priv_w8",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "backup operators"
+        }
+      },
+      {
+        "id": "cmd_priv_w9",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "account operators"
+        }
+      },
+      {
+        "id": "cmd_priv_w10",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "guest /active:yes"
+        }
+      },
+      {
+        "id": "cmd_priv_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_priv_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_priv_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cmd_priv_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cmd_priv_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_priv_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_priv_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_priv_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cmd_priv_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cmd_priv_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_priv_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_priv_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_priv_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_priv",
+        "type": "merge",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_priv_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_priv_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cmd_priv_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_odd_w1",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\w3wp.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_w2",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\sqlservr.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_w3",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\winword.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_w4",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\excel.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_w5",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\powerpnt.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_w6",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\outlook.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_w7",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\wmiprvse.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_w8",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\psexesvc.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_w9",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\services.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_w10",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\mshta.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_w11",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\wscript.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_w12",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\cscript.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_w13",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\rundll32.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_w14",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\regsvr32.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_w15",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\msbuild.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_w16",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\java"
+        }
+      },
+      {
+        "id": "cmd_odd_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 6080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_odd_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_odd_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cmd_odd_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cmd_odd_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_odd_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 6080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_odd_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_odd_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cmd_odd_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cmd_odd_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_odd_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 6080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_odd_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_odd_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cmd_odd_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cmd_odd_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_odd_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 6080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_odd_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_odd_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cmd_odd_w15",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cmd_odd_w16",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_odd",
+        "type": "merge",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_odd_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_odd_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cmd_odd_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cmd_odd_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_odd_web_w1",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\php"
+        }
+      },
+      {
+        "id": "cmd_odd_web_w2",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\httpd.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_web_w3",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\nginx.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_web_w4",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\tomcat"
+        }
+      },
+      {
+        "id": "cmd_odd_web_w5",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\umworkerprocess.exe"
+        }
+      },
+      {
+        "id": "cmd_odd_web_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 6080,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_odd_web_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_odd_web_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cmd_odd_web_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cmd_odd_web_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_odd_web_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 6080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_odd_web_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_odd_web",
+        "type": "merge",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_odd_web_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_odd_web_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_system",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "acct_unmanaged",
+            "path": "items"
+          },
+          "field": "EventData.User",
+          "operator": "contains",
+          "compare": "SYSTEM"
+        }
+      },
+      {
+        "id": "ep_commands",
+        "type": "merge",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_priv",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_odd",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cmd_odd_web",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cmd_system",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 6180
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Account creation review (Security 4720) of this host in Wazuh, last 7 days:\n- Accounts created: {{1}} (newest: {{2}})\n- Of them with a hidden or impersonating name (ending in $, a misspelt Administrator, HelpAssistant, support_388945a0): {{3}}\n- Members added to a privileged group (Administrators, Remote Desktop or Remote Management Users, Backup/Account/Server Operators, Domain/Enterprise/Schema Admins) by an account other than SYSTEM: {{4}} (the newest one's group, if any: {{5}})\n- Account or group commands (net user /add, net localgroup /add, New-LocalUser, Add-LocalGroupMember) that add to a privileged group or enable Guest or Administrator, come from a web server, Office, a script host, WMI or PsExec, or run as SYSTEM (Intune, Configuration Manager and Group Policy scripts left out; one command is up to three processes: cmd.exe, net.exe, net1.exe): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "created",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "created",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_targetUserName"
+          },
+          "value3": {
+            "node": "hidden_accounts",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "privileged_adds",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "privileged_adds",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_targetUserName"
+          },
+          "value6": {
+            "node": "suspicious_commands",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Account creation review in the host's own logs (Security and Sysmon) and its SAM:\n- Accounts created in the Security log (4720): {{1}} (the first one in the log: {{2}})\n- Of them with a hidden or impersonating name: {{3}}\n- Members added to a privileged group (local Administrators, Remote Desktop or Remote Management Users, Operators, Domain/Enterprise/Schema Admins) by an account other than SYSTEM, in the Security log: {{4}}\n- Local accounts with a hidden or impersonating name in the SAM now: {{5}}\n- Account or group commands in the Sysmon log that add to a privileged group or enable Guest or Administrator, come from an unusual parent (web server, Office, script host, WMI, PsExec, services) or run as SYSTEM (management agents left out): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "ep_created",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "ep_created",
+            "optional": true,
+            "default": "",
+            "path": "items.0.EventData.TargetUserName"
+          },
+          "value3": {
+            "node": "ep_hidden",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "ep_priv_human",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "sam_hidden",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "ep_commands",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Host context for the account creation review:\n- Accounts enabled, reset, changed or deleted in Wazuh (4722, 4724, 4738, 4726; 7 days): {{1}}\n- Accounts enabled in the host's Security log (4722): {{2}}; deleted (4726, an intruder's clean-up): {{3}}\n- Every command in the host's Sysmon log that creates or enables an account or adds a group member (any parent, management agents included): {{4}}\n- Members added to a privileged group in the host's Security log by any account, SYSTEM included (a web shell running as SYSTEM, PsExec -s or a management agent): {{5}}\n- Earlier cases involving this host: {{6}}\nIf the account isn't covered by a change request: disable it (don't delete it yet: its SID and events are evidence) and remove it from every group it was added to; reset the password of the account that created it (SubjectUserName in the 4720) and review that account's other logons; search for the new account's logons (4624 / 4625 with its name, RDP type 10) here and on every other host; and for a domain account, check the domain controllers' 4720, 4728 and 4756 for others made the same way.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "account_changes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "ep_enabled",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "ep_deleted",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "acct_cmds",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "ep_priv",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 6350
+        },
+        "inputs": {
+          "source1": {
+            "node": "hidden_accounts",
+            "path": "events"
+          },
+          "source2": {
+            "node": "privileged_adds",
+            "path": "events"
+          },
+          "source3": {
+            "node": "suspicious_commands",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_hidden",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_priv_human",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_commands",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "sam_hidden",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "backdoor-account-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1136.001"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1136.002"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 8480,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {
+          "question": "A new account looks like a backdoor on this host (hidden name, privileged group or suspicious creator: see the findings). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 9280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 9280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 9680,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 10080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 10480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 10880,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 9680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 10080,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "account-creation-reviewed-no-backdoor"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 6520
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "created",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "hidden_accounts",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "privileged_adds",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "account_changes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "suspicious_commands",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sec_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sam",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "proc_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_created"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_hidden_any_w1"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_hidden_any_w2"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_hidden_any_w3"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_hidden_any_w4"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_hidden_any_w5"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_hidden_any_w6"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_hidden_any_w7"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_hidden_any_w8"
+      },
+      {
+        "source": "ep_hidden_any_w1",
+        "target": "ep_hidden_any_m1_1"
+      },
+      {
+        "source": "ep_hidden_any_w2",
+        "target": "ep_hidden_any_m1_1"
+      },
+      {
+        "source": "ep_hidden_any_w3",
+        "target": "ep_hidden_any_m1_1"
+      },
+      {
+        "source": "ep_hidden_any_w4",
+        "target": "ep_hidden_any_m1_1"
+      },
+      {
+        "source": "ep_hidden_any_w5",
+        "target": "ep_hidden_any_m1_2"
+      },
+      {
+        "source": "ep_hidden_any_w6",
+        "target": "ep_hidden_any_m1_2"
+      },
+      {
+        "source": "ep_hidden_any_w7",
+        "target": "ep_hidden_any_m1_2"
+      },
+      {
+        "source": "ep_hidden_any_w8",
+        "target": "ep_hidden_any_m1_2"
+      },
+      {
+        "source": "ep_hidden_any_m1_1",
+        "target": "ep_hidden_any"
+      },
+      {
+        "source": "ep_hidden_any_m1_2",
+        "target": "ep_hidden_any"
+      },
+      {
+        "source": "ep_hidden_any",
+        "target": "ep_hidden"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_priv_builtin_w1"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_priv_builtin_w2"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_priv_builtin_w3"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_priv_builtin_w4"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_priv_builtin_w5"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_priv_builtin_w6"
+      },
+      {
+        "source": "ep_priv_builtin_w1",
+        "target": "ep_priv_builtin_m1_1"
+      },
+      {
+        "source": "ep_priv_builtin_w2",
+        "target": "ep_priv_builtin_m1_1"
+      },
+      {
+        "source": "ep_priv_builtin_w3",
+        "target": "ep_priv_builtin_m1_1"
+      },
+      {
+        "source": "ep_priv_builtin_w4",
+        "target": "ep_priv_builtin_m1_1"
+      },
+      {
+        "source": "ep_priv_builtin_w5",
+        "target": "ep_priv_builtin_m1_2"
+      },
+      {
+        "source": "ep_priv_builtin_w6",
+        "target": "ep_priv_builtin_m1_2"
+      },
+      {
+        "source": "ep_priv_builtin_m1_1",
+        "target": "ep_priv_builtin"
+      },
+      {
+        "source": "ep_priv_builtin_m1_2",
+        "target": "ep_priv_builtin"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_priv_domain_w1"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_priv_domain_w2"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_priv_domain_w3"
+      },
+      {
+        "source": "ep_priv_domain_w1",
+        "target": "ep_priv_domain"
+      },
+      {
+        "source": "ep_priv_domain_w2",
+        "target": "ep_priv_domain"
+      },
+      {
+        "source": "ep_priv_domain_w3",
+        "target": "ep_priv_domain"
+      },
+      {
+        "source": "ep_priv_builtin",
+        "target": "ep_priv"
+      },
+      {
+        "source": "ep_priv_domain",
+        "target": "ep_priv"
+      },
+      {
+        "source": "ep_priv",
+        "target": "ep_priv_human"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_enabled"
+      },
+      {
+        "source": "sec_log",
+        "target": "ep_deleted"
+      },
+      {
+        "source": "sam",
+        "target": "sam_hidden_w1"
+      },
+      {
+        "source": "sam",
+        "target": "sam_hidden_w2"
+      },
+      {
+        "source": "sam",
+        "target": "sam_hidden_w3"
+      },
+      {
+        "source": "sam",
+        "target": "sam_hidden_w4"
+      },
+      {
+        "source": "sam",
+        "target": "sam_hidden_w5"
+      },
+      {
+        "source": "sam",
+        "target": "sam_hidden_w6"
+      },
+      {
+        "source": "sam",
+        "target": "sam_hidden_w7"
+      },
+      {
+        "source": "sam",
+        "target": "sam_hidden_w8"
+      },
+      {
+        "source": "sam_hidden_w1",
+        "target": "sam_hidden_m1_1"
+      },
+      {
+        "source": "sam_hidden_w2",
+        "target": "sam_hidden_m1_1"
+      },
+      {
+        "source": "sam_hidden_w3",
+        "target": "sam_hidden_m1_1"
+      },
+      {
+        "source": "sam_hidden_w4",
+        "target": "sam_hidden_m1_1"
+      },
+      {
+        "source": "sam_hidden_w5",
+        "target": "sam_hidden_m1_2"
+      },
+      {
+        "source": "sam_hidden_w6",
+        "target": "sam_hidden_m1_2"
+      },
+      {
+        "source": "sam_hidden_w7",
+        "target": "sam_hidden_m1_2"
+      },
+      {
+        "source": "sam_hidden_w8",
+        "target": "sam_hidden_m1_2"
+      },
+      {
+        "source": "sam_hidden_m1_1",
+        "target": "sam_hidden"
+      },
+      {
+        "source": "sam_hidden_m1_2",
+        "target": "sam_hidden"
+      },
+      {
+        "source": "proc_log",
+        "target": "cmd_add_w1"
+      },
+      {
+        "source": "proc_log",
+        "target": "cmd_add_w2"
+      },
+      {
+        "source": "cmd_add_w1",
+        "target": "cmd_add"
+      },
+      {
+        "source": "cmd_add_w2",
+        "target": "cmd_add"
+      },
+      {
+        "source": "cmd_add",
+        "target": "cmd_net_w1"
+      },
+      {
+        "source": "cmd_add",
+        "target": "cmd_net_w2"
+      },
+      {
+        "source": "cmd_net_w1",
+        "target": "cmd_net"
+      },
+      {
+        "source": "cmd_net_w2",
+        "target": "cmd_net"
+      },
+      {
+        "source": "proc_log",
+        "target": "cmd_ps_w1"
+      },
+      {
+        "source": "proc_log",
+        "target": "cmd_ps_w2"
+      },
+      {
+        "source": "proc_log",
+        "target": "cmd_ps_w3"
+      },
+      {
+        "source": "proc_log",
+        "target": "cmd_ps_w4"
+      },
+      {
+        "source": "proc_log",
+        "target": "cmd_ps_w5"
+      },
+      {
+        "source": "proc_log",
+        "target": "cmd_ps_w6"
+      },
+      {
+        "source": "cmd_ps_w1",
+        "target": "cmd_ps_m1_1"
+      },
+      {
+        "source": "cmd_ps_w2",
+        "target": "cmd_ps_m1_1"
+      },
+      {
+        "source": "cmd_ps_w3",
+        "target": "cmd_ps_m1_1"
+      },
+      {
+        "source": "cmd_ps_w4",
+        "target": "cmd_ps_m1_1"
+      },
+      {
+        "source": "cmd_ps_w5",
+        "target": "cmd_ps_m1_2"
+      },
+      {
+        "source": "cmd_ps_w6",
+        "target": "cmd_ps_m1_2"
+      },
+      {
+        "source": "cmd_ps_m1_1",
+        "target": "cmd_ps"
+      },
+      {
+        "source": "cmd_ps_m1_2",
+        "target": "cmd_ps"
+      },
+      {
+        "source": "cmd_add",
+        "target": "cmd_wrap_w1"
+      },
+      {
+        "source": "cmd_add",
+        "target": "cmd_wrap_w2"
+      },
+      {
+        "source": "cmd_add",
+        "target": "cmd_wrap_w3"
+      },
+      {
+        "source": "cmd_wrap_w1",
+        "target": "cmd_wrap"
+      },
+      {
+        "source": "cmd_wrap_w2",
+        "target": "cmd_wrap"
+      },
+      {
+        "source": "cmd_wrap_w3",
+        "target": "cmd_wrap"
+      },
+      {
+        "source": "cmd_net",
+        "target": "acct_cmds"
+      },
+      {
+        "source": "cmd_wrap",
+        "target": "acct_cmds"
+      },
+      {
+        "source": "cmd_ps",
+        "target": "acct_cmds"
+      },
+      {
+        "source": "acct_cmds",
+        "target": "acct_managed_1"
+      },
+      {
+        "source": "acct_managed_1",
+        "target": "acct_managed_2"
+      },
+      {
+        "source": "acct_managed_2",
+        "target": "acct_managed_3"
+      },
+      {
+        "source": "acct_managed_3",
+        "target": "acct_managed_4"
+      },
+      {
+        "source": "acct_managed_4",
+        "target": "acct_unmanaged"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_priv_w1"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_priv_w2"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_priv_w3"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_priv_w4"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_priv_w5"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_priv_w6"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_priv_w7"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_priv_w8"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_priv_w9"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_priv_w10"
+      },
+      {
+        "source": "cmd_priv_w1",
+        "target": "cmd_priv_m1_1"
+      },
+      {
+        "source": "cmd_priv_w2",
+        "target": "cmd_priv_m1_1"
+      },
+      {
+        "source": "cmd_priv_w3",
+        "target": "cmd_priv_m1_1"
+      },
+      {
+        "source": "cmd_priv_w4",
+        "target": "cmd_priv_m1_1"
+      },
+      {
+        "source": "cmd_priv_w5",
+        "target": "cmd_priv_m1_2"
+      },
+      {
+        "source": "cmd_priv_w6",
+        "target": "cmd_priv_m1_2"
+      },
+      {
+        "source": "cmd_priv_w7",
+        "target": "cmd_priv_m1_2"
+      },
+      {
+        "source": "cmd_priv_w8",
+        "target": "cmd_priv_m1_2"
+      },
+      {
+        "source": "cmd_priv_w9",
+        "target": "cmd_priv_m1_3"
+      },
+      {
+        "source": "cmd_priv_w10",
+        "target": "cmd_priv_m1_3"
+      },
+      {
+        "source": "cmd_priv_m1_1",
+        "target": "cmd_priv"
+      },
+      {
+        "source": "cmd_priv_m1_2",
+        "target": "cmd_priv"
+      },
+      {
+        "source": "cmd_priv_m1_3",
+        "target": "cmd_priv"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_w1"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_w2"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_w3"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_w4"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_w5"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_w6"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_w7"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_w8"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_w9"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_w10"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_w11"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_w12"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_w13"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_w14"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_w15"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_w16"
+      },
+      {
+        "source": "cmd_odd_w1",
+        "target": "cmd_odd_m1_1"
+      },
+      {
+        "source": "cmd_odd_w2",
+        "target": "cmd_odd_m1_1"
+      },
+      {
+        "source": "cmd_odd_w3",
+        "target": "cmd_odd_m1_1"
+      },
+      {
+        "source": "cmd_odd_w4",
+        "target": "cmd_odd_m1_1"
+      },
+      {
+        "source": "cmd_odd_w5",
+        "target": "cmd_odd_m1_2"
+      },
+      {
+        "source": "cmd_odd_w6",
+        "target": "cmd_odd_m1_2"
+      },
+      {
+        "source": "cmd_odd_w7",
+        "target": "cmd_odd_m1_2"
+      },
+      {
+        "source": "cmd_odd_w8",
+        "target": "cmd_odd_m1_2"
+      },
+      {
+        "source": "cmd_odd_w9",
+        "target": "cmd_odd_m1_3"
+      },
+      {
+        "source": "cmd_odd_w10",
+        "target": "cmd_odd_m1_3"
+      },
+      {
+        "source": "cmd_odd_w11",
+        "target": "cmd_odd_m1_3"
+      },
+      {
+        "source": "cmd_odd_w12",
+        "target": "cmd_odd_m1_3"
+      },
+      {
+        "source": "cmd_odd_w13",
+        "target": "cmd_odd_m1_4"
+      },
+      {
+        "source": "cmd_odd_w14",
+        "target": "cmd_odd_m1_4"
+      },
+      {
+        "source": "cmd_odd_w15",
+        "target": "cmd_odd_m1_4"
+      },
+      {
+        "source": "cmd_odd_w16",
+        "target": "cmd_odd_m1_4"
+      },
+      {
+        "source": "cmd_odd_m1_1",
+        "target": "cmd_odd"
+      },
+      {
+        "source": "cmd_odd_m1_2",
+        "target": "cmd_odd"
+      },
+      {
+        "source": "cmd_odd_m1_3",
+        "target": "cmd_odd"
+      },
+      {
+        "source": "cmd_odd_m1_4",
+        "target": "cmd_odd"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_web_w1"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_web_w2"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_web_w3"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_web_w4"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_odd_web_w5"
+      },
+      {
+        "source": "cmd_odd_web_w1",
+        "target": "cmd_odd_web_m1_1"
+      },
+      {
+        "source": "cmd_odd_web_w2",
+        "target": "cmd_odd_web_m1_1"
+      },
+      {
+        "source": "cmd_odd_web_w3",
+        "target": "cmd_odd_web_m1_1"
+      },
+      {
+        "source": "cmd_odd_web_w4",
+        "target": "cmd_odd_web_m1_1"
+      },
+      {
+        "source": "cmd_odd_web_w5",
+        "target": "cmd_odd_web_m1_2"
+      },
+      {
+        "source": "cmd_odd_web_m1_1",
+        "target": "cmd_odd_web"
+      },
+      {
+        "source": "cmd_odd_web_m1_2",
+        "target": "cmd_odd_web"
+      },
+      {
+        "source": "acct_unmanaged",
+        "target": "cmd_system"
+      },
+      {
+        "source": "cmd_priv",
+        "target": "ep_commands"
+      },
+      {
+        "source": "cmd_odd",
+        "target": "ep_commands"
+      },
+      {
+        "source": "cmd_odd_web",
+        "target": "ep_commands"
+      },
+      {
+        "source": "cmd_system",
+        "target": "ep_commands"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "created",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "hidden_accounts",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "privileged_adds",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "account_changes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "suspicious_commands",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sec_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sam",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "proc_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

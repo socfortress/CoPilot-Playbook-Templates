@@ -1,0 +1,5197 @@
+{
+  "schema_version": 1,
+  "slug": "windows-powershell-4104-download-cradle",
+  "name": "PowerShell 4104: download cradle (download and run in memory)",
+  "description": "Use it on a PowerShell script block alert (event 4104) about a download cradle: IEX with DownloadString, Invoke-WebRequest or Invoke-RestMethod piped to IEX, Assembly::Load of downloaded bytes, or downloaded bytes written to a file and started. It searches the host's last 24 hours in Wazuh for script blocks that download and run code in memory (any letter case; the Chocolatey and Scoop installers left out), load a .NET assembly from downloaded bytes, or write downloaded bytes to a file and start it; reads the same blocks from the host's own PowerShell log and lists PowerShell running now with a cradle on its command line; looks up the domains the cradles download from in VirusTotal and SOCFortress; and notes the second stages PowerShell started, the programs and scripts it wrote, downloads saved to disk (Start-BitsTransfer, -OutFile), its open connections and earlier cases. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "cradle_blocks",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4104 AND (data_win_eventdata_scriptBlockText:/.*([Dd][Oo][Ww][Nn][Ll][Oo][Aa][Dd][Ss][Tt][Rr][Ii][Nn][Gg]|[Dd][Oo][Ww][Nn][Ll][Oo][Aa][Dd][Dd][Aa][Tt][Aa]|[Dd][Oo][Ww][Nn][Ll][Oo][Aa][Dd][Ff][Ii][Ll][Ee]|[Ww][Ee][Bb][Cc][Ll][Ii][Ee][Nn][Tt]|[Ww][Ee][Bb][Rr][Ee][Qq][Uu][Ee][Ss][Tt]|[Rr][Ee][Ss][Tt][Mm][Ee][Tt][Hh][Oo][Dd]|[Ss][Tt][Aa][Rr][Tt]\\-[Bb][Ii][Tt][Ss][Tt][Rr][Aa][Nn][Ss][Ff][Ee][Rr]|[Xx][Mm][Ll][Hh][Tt][Tt][Pp]|[Ww][Ii][Nn][Hh][Tt][Tt][Pp][Rr][Ee][Qq][Uu][Ee][Ss][Tt]|[Hh][Tt][Tt][Pp][Cc][Ll][Ii][Ee][Nn][Tt]).*/ OR data_win_eventdata_scriptBlockText:/(.*[^A-Za-z0-9_\\-])?([Ii][Ww][Rr]|[Ii][Rr][Mm]|[Ww][Gg][Ee][Tt]|[Cc][Uu][Rr][Ll])([^A-Za-z0-9_\\-].*)?/) AND (data_win_eventdata_scriptBlockText:/.*([Ii][Nn][Vv][Oo][Kk][Ee]\\-[Ee][Xx][Pp][Rr][Ee][Ss][Ss][Ii][Oo][Nn]|[Ss][Cc][Rr][Ii][Pp][Tt][Bb][Ll][Oo][Cc][Kk]\\]\\:\\:[Cc][Rr][Ee][Aa][Tt][Ee]|[Ii][Nn][Vv][Oo][Kk][Ee][Ss][Cc][Rr][Ii][Pp][Tt]).*/ OR data_win_eventdata_scriptBlockText:/(.*[^A-Za-z0-9_\\-])?([Ii][Ee][Xx])([^A-Za-z0-9_\\-].*)?/) AND NOT data_win_eventdata_scriptBlockText:(*chocolatey.org\\/install.ps1* OR *community.chocolatey.org\\/api\\/v2\\/package\\/chocolatey* OR *get.scoop.sh*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "reflective_load",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4104 AND data_win_eventdata_scriptBlockText:/.*([Aa][Ss][Ss][Ee][Mm][Bb][Ll][Yy]\\]\\:\\:[Ll][Oo][Aa][Dd]\\(|[Dd][Oo][Mm][Aa][Ii][Nn]\\.[Ll][Oo][Aa][Dd]\\(|[Aa][Ss][Ss][Ee][Mm][Bb][Ll][Yy]\\]\\:\\:[Uu][Nn][Ss][Aa][Ff][Ee][Ll][Oo][Aa][Dd][Ff][Rr][Oo][Mm]\\().*/ AND (data_win_eventdata_scriptBlockText:/.*([Dd][Oo][Ww][Nn][Ll][Oo][Aa][Dd][Ss][Tt][Rr][Ii][Nn][Gg]|[Dd][Oo][Ww][Nn][Ll][Oo][Aa][Dd][Dd][Aa][Tt][Aa]|[Dd][Oo][Ww][Nn][Ll][Oo][Aa][Dd][Ff][Ii][Ll][Ee]|[Ww][Ee][Bb][Cc][Ll][Ii][Ee][Nn][Tt]|[Ww][Ee][Bb][Rr][Ee][Qq][Uu][Ee][Ss][Tt]|[Rr][Ee][Ss][Tt][Mm][Ee][Tt][Hh][Oo][Dd]|[Ss][Tt][Aa][Rr][Tt]\\-[Bb][Ii][Tt][Ss][Tt][Rr][Aa][Nn][Ss][Ff][Ee][Rr]|[Xx][Mm][Ll][Hh][Tt][Tt][Pp]|[Ww][Ii][Nn][Hh][Tt][Tt][Pp][Rr][Ee][Qq][Uu][Ee][Ss][Tt]|[Hh][Tt][Tt][Pp][Cc][Ll][Ii][Ee][Nn][Tt]).*/ OR data_win_eventdata_scriptBlockText:/(.*[^A-Za-z0-9_\\-])?([Ii][Ww][Rr]|[Ii][Rr][Mm]|[Ww][Gg][Ee][Tt]|[Cc][Uu][Rr][Ll])([^A-Za-z0-9_\\-].*)?/)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "staged_run",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4104 AND (data_win_eventdata_scriptBlockText:/.*([Dd][Oo][Ww][Nn][Ll][Oo][Aa][Dd][Ss][Tt][Rr][Ii][Nn][Gg]|[Dd][Oo][Ww][Nn][Ll][Oo][Aa][Dd][Dd][Aa][Tt][Aa]|[Dd][Oo][Ww][Nn][Ll][Oo][Aa][Dd][Ff][Ii][Ll][Ee]|[Ww][Ee][Bb][Cc][Ll][Ii][Ee][Nn][Tt]|[Ww][Ee][Bb][Rr][Ee][Qq][Uu][Ee][Ss][Tt]|[Rr][Ee][Ss][Tt][Mm][Ee][Tt][Hh][Oo][Dd]|[Ss][Tt][Aa][Rr][Tt]\\-[Bb][Ii][Tt][Ss][Tt][Rr][Aa][Nn][Ss][Ff][Ee][Rr]|[Xx][Mm][Ll][Hh][Tt][Tt][Pp]|[Ww][Ii][Nn][Hh][Tt][Tt][Pp][Rr][Ee][Qq][Uu][Ee][Ss][Tt]|[Hh][Tt][Tt][Pp][Cc][Ll][Ii][Ee][Nn][Tt]).*/ OR data_win_eventdata_scriptBlockText:/(.*[^A-Za-z0-9_\\-])?([Ii][Ww][Rr]|[Ii][Rr][Mm]|[Ww][Gg][Ee][Tt]|[Cc][Uu][Rr][Ll])([^A-Za-z0-9_\\-].*)?/) AND data_win_eventdata_scriptBlockText:/.*([Ww][Rr][Ii][Tt][Ee][Aa][Ll][Ll][Bb][Yy][Tt][Ee][Ss]).*/ AND (data_win_eventdata_scriptBlockText:/.*([Ss][Tt][Aa][Rr][Tt]\\-[Pp][Rr][Oo][Cc][Ee][Ss][Ss]|[Ii][Nn][Vv][Oo][Kk][Ee]\\-[Ii][Tt][Ee][Mm]|[Pp][Rr][Oo][Cc][Ee][Ss][Ss]\\]\\:\\:[Ss][Tt][Aa][Rr][Tt]\\().*/ OR data_win_eventdata_scriptBlockText:/(.*[^A-Za-z0-9_\\-])?([Ss][Aa][Pp][Ss]|[Ss][Tt][Aa][Rr][Tt])([^A-Za-z0-9_\\-].*)?/)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ps_children",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_parentImage:(*\\\\powershell.exe OR *\\\\PowerShell.exe OR *\\\\POWERSHELL.EXE OR *\\\\pwsh.exe OR *\\\\PWSH.EXE) AND data_win_eventdata_image:(*\\\\rundll32.exe OR *\\\\RUNDLL32.EXE OR *\\\\regsvr32.exe OR *\\\\REGSVR32.EXE OR *\\\\mshta.exe OR *\\\\MSHTA.EXE OR *\\\\wscript.exe OR *\\\\WScript.exe OR *\\\\cscript.exe OR *\\\\CScript.exe OR *\\\\certutil.exe OR *\\\\CertUtil.exe OR *\\\\bitsadmin.exe OR *\\\\Users\\\\Public\\\\* OR *\\\\AppData\\\\Local\\\\Temp\\\\* OR *\\\\AppData\\\\Roaming\\\\* OR *\\\\Downloads\\\\* OR *\\\\Windows\\\\Temp\\\\* OR *\\\\WINDOWS\\\\Temp\\\\*) AND NOT data_win_eventdata_commandLine:*UpdatePerUserSystemParameters*",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ps_payloads",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:11 AND data_win_eventdata_image:(*\\\\powershell.exe OR *\\\\PowerShell.exe OR *\\\\POWERSHELL.EXE OR *\\\\pwsh.exe OR *\\\\PWSH.EXE) AND data_win_eventdata_targetFilename:(*.exe OR *.EXE OR *.dll OR *.DLL OR *.ps1 OR *.PS1 OR *.bat OR *.BAT OR *.cmd OR *.hta OR *.vbs OR *.VBS OR *.js OR *.scr OR *.SCR) AND NOT data_win_eventdata_targetFilename:(*__PSScriptPolicyTest_* OR *\\\\WindowsPowerShell\\\\Modules\\\\* OR *\\\\PowerShell\\\\Modules\\\\* OR *\\\\PowerShell\\\\7\\\\Modules\\\\*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "host_blocks",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.PowershellScriptblock",
+          "parameters": "{\"env\": [{\"key\": \"LogLevel\", \"value\": \"All\"}, {\"key\": \"SearchStrings\", \"value\": \"(?i)(download(string|data|file)|webclient|webrequest|restmethod|\\\\biwr\\\\b|\\\\birm\\\\b|\\\\bwget\\\\b|\\\\bcurl\\\\b|start-bitstransfer|xmlhttp|winhttprequest|httpclient)\"}]}"
+        }
+      },
+      {
+        "id": "ps_running",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"ProcessRegex\", \"value\": \"(?i)^(powershell|pwsh)\\\\.exe$\"}]}"
+        }
+      },
+      {
+        "id": "netstat",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Network.Netstat",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "host_exec_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "iex ("
+        }
+      },
+      {
+        "id": "host_exec_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "iex("
+        }
+      },
+      {
+        "id": "host_exec_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "iex $"
+        }
+      },
+      {
+        "id": "host_exec_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "iex \""
+        }
+      },
+      {
+        "id": "host_exec_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "iex '"
+        }
+      },
+      {
+        "id": "host_exec_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "|iex"
+        }
+      },
+      {
+        "id": "host_exec_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "| iex"
+        }
+      },
+      {
+        "id": "host_exec_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Invoke-Expression"
+        }
+      },
+      {
+        "id": "host_exec_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "ScriptBlock]::Create"
+        }
+      },
+      {
+        "id": "host_exec_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "InvokeScript"
+        }
+      },
+      {
+        "id": "host_exec_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_exec_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_exec_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_exec_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_exec_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_exec_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_exec_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_exec_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_exec_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_exec_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_exec_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_exec_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_exec_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_exec",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_exec_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_exec_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_exec_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_dl_exec_web_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "DownloadString"
+        }
+      },
+      {
+        "id": "host_dl_exec_web_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "DownloadData"
+        }
+      },
+      {
+        "id": "host_dl_exec_web_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "WebClient"
+        }
+      },
+      {
+        "id": "host_dl_exec_web_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "WebRequest"
+        }
+      },
+      {
+        "id": "host_dl_exec_web_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "RestMethod"
+        }
+      },
+      {
+        "id": "host_dl_exec_web_w6",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Start-BitsTransfer"
+        }
+      },
+      {
+        "id": "host_dl_exec_web_w7",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "XMLHTTP"
+        }
+      },
+      {
+        "id": "host_dl_exec_web_w8",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "WinHttpRequest"
+        }
+      },
+      {
+        "id": "host_dl_exec_web_w9",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "HttpClient"
+        }
+      },
+      {
+        "id": "host_dl_exec_web_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_dl_exec_web_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_dl_exec_web_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_dl_exec_web_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_dl_exec_web_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_dl_exec_web_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_dl_exec_web_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_dl_exec_web_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_dl_exec_web_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_dl_exec_web_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_dl_exec_web_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_dl_exec_web_w9",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_dl_exec_web",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_dl_exec_web_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_dl_exec_web_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_dl_exec_web_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "iwr"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "(irm"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "irm http"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "irm -"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "irm $"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_w6",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "irm '"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_w7",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "irm \""
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_w8",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "(wget"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_w9",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "wget http"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_w10",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "wget $"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_w11",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "(curl"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_w12",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "curl http"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_w13",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "host_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "curl $"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_dl_exec_alias_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_dl_exec_alias_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_dl_exec_alias_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_dl_exec_alias_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_dl_exec_alias_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_dl_exec_alias_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_dl_exec_alias_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_dl_exec_alias_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_dl_exec_alias_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_dl_exec_alias_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_dl_exec_alias_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_dl_exec_alias_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_dl_exec_alias_w13",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_dl_exec_alias",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_dl_exec_alias_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_dl_exec_alias_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_dl_exec_alias_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_dl_exec_alias_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_dl_exec",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_dl_exec_web",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_dl_exec_alias",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_not_choco",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_dl_exec",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "chocolatey.org/install.ps1"
+        }
+      },
+      {
+        "id": "host_cradles",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_not_choco",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "get.scoop.sh"
+        }
+      },
+      {
+        "id": "host_loads_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Assembly]::Load("
+        }
+      },
+      {
+        "id": "host_loads_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Domain.Load("
+        }
+      },
+      {
+        "id": "host_loads_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Assembly]::UnsafeLoadFrom("
+        }
+      },
+      {
+        "id": "host_loads",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_loads_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_loads_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_loads_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_writes",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "WriteAllBytes"
+        }
+      },
+      {
+        "id": "host_suspects",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_loads",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_writes",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_suspects_dl_web_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "DownloadString"
+        }
+      },
+      {
+        "id": "host_suspects_dl_web_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "DownloadData"
+        }
+      },
+      {
+        "id": "host_suspects_dl_web_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "WebClient"
+        }
+      },
+      {
+        "id": "host_suspects_dl_web_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "WebRequest"
+        }
+      },
+      {
+        "id": "host_suspects_dl_web_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "RestMethod"
+        }
+      },
+      {
+        "id": "host_suspects_dl_web_w6",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Start-BitsTransfer"
+        }
+      },
+      {
+        "id": "host_suspects_dl_web_w7",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "XMLHTTP"
+        }
+      },
+      {
+        "id": "host_suspects_dl_web_w8",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "WinHttpRequest"
+        }
+      },
+      {
+        "id": "host_suspects_dl_web_w9",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "HttpClient"
+        }
+      },
+      {
+        "id": "host_suspects_dl_web_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_suspects_dl_web_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_suspects_dl_web_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_suspects_dl_web_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_suspects_dl_web_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_suspects_dl_web_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_suspects_dl_web_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_suspects_dl_web_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_suspects_dl_web_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_suspects_dl_web_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_suspects_dl_web_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_suspects_dl_web_w9",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_suspects_dl_web",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_suspects_dl_web_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_suspects_dl_web_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_suspects_dl_web_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "iwr"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "(irm"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "irm http"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "irm -"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "irm $"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_w6",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "irm '"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_w7",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "irm \""
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_w8",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "(wget"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_w9",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 6690
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "wget http"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_w10",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 6860
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "wget $"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_w11",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 7030
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "(curl"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_w12",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 7200
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "curl http"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_w13",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 7370
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "curl $"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_suspects_dl_alias_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_suspects_dl_alias_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_suspects_dl_alias_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_suspects_dl_alias_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_suspects_dl_alias_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_suspects_dl_alias_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_suspects_dl_alias_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_suspects_dl_alias_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_suspects_dl_alias_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_suspects_dl_alias_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_suspects_dl_alias_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_suspects_dl_alias_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_suspects_dl_alias_w13",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_suspects_dl_alias",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_suspects_dl_alias_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_suspects_dl_alias_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_suspects_dl_alias_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_suspects_dl_alias_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_suspects_dl",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_suspects_dl_web",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_suspects_dl_alias",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_reflective_w1",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects_dl",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Assembly]::Load("
+        }
+      },
+      {
+        "id": "host_reflective_w2",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects_dl",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Domain.Load("
+        }
+      },
+      {
+        "id": "host_reflective_w3",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects_dl",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Assembly]::UnsafeLoadFrom("
+        }
+      },
+      {
+        "id": "host_reflective",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_reflective_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_reflective_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_reflective_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_written",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "host_suspects_dl",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "WriteAllBytes"
+        }
+      },
+      {
+        "id": "host_staged_w1",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_written",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Start-Process"
+        }
+      },
+      {
+        "id": "host_staged_w2",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "host_written",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Invoke-Item"
+        }
+      },
+      {
+        "id": "host_staged_w3",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "host_written",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Process]::Start("
+        }
+      },
+      {
+        "id": "host_staged_w4",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "host_written",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "saps"
+        }
+      },
+      {
+        "id": "host_staged_w5",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "host_written",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "start $"
+        }
+      },
+      {
+        "id": "host_staged_w6",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "host_written",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "start C:"
+        }
+      },
+      {
+        "id": "host_staged_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_staged_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_staged_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_staged_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_staged_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_staged_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_staged_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_staged_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_staged",
+        "type": "merge",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_staged_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_staged_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_disk_downloads_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "DownloadFile"
+        }
+      },
+      {
+        "id": "host_disk_downloads_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Start-BitsTransfer"
+        }
+      },
+      {
+        "id": "host_disk_downloads_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-OutFile"
+        }
+      },
+      {
+        "id": "host_disk_downloads",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_disk_downloads_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_disk_downloads_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_disk_downloads_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_exec_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "iex ("
+        }
+      },
+      {
+        "id": "running_exec_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "iex("
+        }
+      },
+      {
+        "id": "running_exec_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "iex $"
+        }
+      },
+      {
+        "id": "running_exec_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "iex \""
+        }
+      },
+      {
+        "id": "running_exec_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "iex '"
+        }
+      },
+      {
+        "id": "running_exec_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "|iex"
+        }
+      },
+      {
+        "id": "running_exec_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "| iex"
+        }
+      },
+      {
+        "id": "running_exec_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "Invoke-Expression"
+        }
+      },
+      {
+        "id": "running_exec_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "ScriptBlock]::Create"
+        }
+      },
+      {
+        "id": "running_exec_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "InvokeScript"
+        }
+      },
+      {
+        "id": "running_exec_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_exec_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_exec_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "running_exec_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "running_exec_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_exec_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_exec_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_exec_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "running_exec_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "running_exec_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_exec_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_exec_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_exec_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_exec",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_exec_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_exec_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "running_exec_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_dl_exec_web_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 7540
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "DownloadString"
+        }
+      },
+      {
+        "id": "running_dl_exec_web_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 7710
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "DownloadData"
+        }
+      },
+      {
+        "id": "running_dl_exec_web_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 7880
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "WebClient"
+        }
+      },
+      {
+        "id": "running_dl_exec_web_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 8050
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "WebRequest"
+        }
+      },
+      {
+        "id": "running_dl_exec_web_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 8220
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "RestMethod"
+        }
+      },
+      {
+        "id": "running_dl_exec_web_w6",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 8390
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "Start-BitsTransfer"
+        }
+      },
+      {
+        "id": "running_dl_exec_web_w7",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 8560
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "XMLHTTP"
+        }
+      },
+      {
+        "id": "running_dl_exec_web_w8",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 8730
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "WinHttpRequest"
+        }
+      },
+      {
+        "id": "running_dl_exec_web_w9",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 8900
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "HttpClient"
+        }
+      },
+      {
+        "id": "running_dl_exec_web_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 2440
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_dl_exec_web_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_dl_exec_web_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "running_dl_exec_web_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "running_dl_exec_web_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_dl_exec_web_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 2610
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_dl_exec_web_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_dl_exec_web_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "running_dl_exec_web_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "running_dl_exec_web_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_dl_exec_web_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 2780
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_dl_exec_web_w9",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_dl_exec_web",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_dl_exec_web_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_dl_exec_web_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "running_dl_exec_web_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 9070
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "iwr"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 9240
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "(irm"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 9410
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "irm http"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 9580
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "irm -"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 9750
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "irm $"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_w6",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 9920
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "irm '"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_w7",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 10090
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "irm \""
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_w8",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 10260
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "(wget"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_w9",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 10430
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "wget http"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_w10",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 10600
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "wget $"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_w11",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 10770
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "(curl"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_w12",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 10940
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "curl http"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_w13",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 11110
+        },
+        "inputs": {
+          "source": {
+            "node": "running_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "curl $"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 2950
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_dl_exec_alias_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_dl_exec_alias_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "running_dl_exec_alias_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "running_dl_exec_alias_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 3120
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_dl_exec_alias_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_dl_exec_alias_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "running_dl_exec_alias_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "running_dl_exec_alias_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 3290
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_dl_exec_alias_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_dl_exec_alias_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "running_dl_exec_alias_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "running_dl_exec_alias_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 3460
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_dl_exec_alias_w13",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_dl_exec_alias",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_dl_exec_alias_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_dl_exec_alias_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "running_dl_exec_alias_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "running_dl_exec_alias_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_dl_exec",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_dl_exec_web",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_dl_exec_alias",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_not_choco",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "running_dl_exec",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "chocolatey.org/install.ps1"
+        }
+      },
+      {
+        "id": "running_cradles",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "running_not_choco",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "get.scoop.sh"
+        }
+      },
+      {
+        "id": "ps_sockets_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "netstat",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "powershell"
+        }
+      },
+      {
+        "id": "ps_sockets_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "netstat",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "pwsh"
+        }
+      },
+      {
+        "id": "ps_sockets",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_sockets_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_sockets_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_connections",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_sockets",
+            "path": "items"
+          },
+          "field": "Status",
+          "operator": "equals",
+          "compare": "ESTAB"
+        }
+      },
+      {
+        "id": "siem_strong",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source1": {
+            "node": "cradle_blocks",
+            "optional": true,
+            "default": "",
+            "path": "events"
+          },
+          "source2": {
+            "node": "reflective_load",
+            "optional": true,
+            "default": "",
+            "path": "events"
+          },
+          "source3": {
+            "node": "staged_run",
+            "optional": true,
+            "default": "",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "siem_strong_rows",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "siem_strong",
+            "path": "items"
+          },
+          "field": "data_win_eventdata_scriptBlockText",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "siem_domains_x",
+        "type": "extract",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "item": "data_win_eventdata_scriptBlockText"
+          },
+          "kind": "url_domain"
+        },
+        "foreach": {
+          "node": "siem_strong_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "host_strong",
+        "type": "merge",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_cradles",
+            "optional": true,
+            "default": "",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_reflective",
+            "optional": true,
+            "default": "",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_staged",
+            "optional": true,
+            "default": "",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_strong_rows",
+        "type": "filter",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_strong",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_domains_x",
+        "type": "extract",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "ScriptBlockText"
+          },
+          "kind": "url_domain"
+        },
+        "foreach": {
+          "node": "host_strong_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "cradle_domains_all",
+        "type": "merge",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "siem_domains_x",
+            "optional": true,
+            "default": "",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_domains_x",
+            "optional": true,
+            "default": "",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cradle_domains",
+        "type": "filter",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "cradle_domains_all",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "cradle_domains_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "cradle_domains",
+          "path": "items"
+        }
+      },
+      {
+        "id": "domains_vt_bad",
+        "type": "filter",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "cradle_domains_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "cradle_domains_sf",
+        "type": "socfortress_intel",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "cradle_domains",
+          "path": "items"
+        }
+      },
+      {
+        "id": "domains_sf_known",
+        "type": "filter",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "cradle_domains_sf",
+            "path": "items"
+          },
+          "field": "data.value",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "PowerShell download cradle review (PowerShell 4104, script block logging) on this host:\n- Script blocks that download from the web and run it as code in memory (IEX, Invoke-Expression, ScriptBlock::Create), the Chocolatey and Scoop installers left out (Wazuh, last 24 hours): {{1}}\n- Script blocks that load a .NET assembly from downloaded bytes (Assembly::Load: the payload never touches the disk) (Wazuh, last 24 hours): {{2}}\n- Script blocks that write downloaded bytes to a file (WriteAllBytes) and start it (Wazuh, last 24 hours): {{3}}\n- Download-and-run-in-memory script blocks in the host's own PowerShell log (every block it still holds): {{4}}\n- Of the host's blocks that download, loading a .NET assembly from memory: {{5}}\n- Of the host's blocks that download, writing the bytes to a file and starting it: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "cradle_blocks",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "reflective_load",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "staged_run",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "host_cradles",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "host_reflective",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "host_staged",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "fetched_text",
+        "type": "format",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What the cradle fetched and did next:\n- PowerShell running now whose command line downloads and runs code: {{1}}\n- Distinct domains the download-and-run, assembly-loading and write-and-start blocks download from (Wazuh's and the host's; the first URL of each block, each domain looked up in VirusTotal and SOCFortress): {{2}}\n- Of them, flagged malicious by VirusTotal engines: {{3}}\n- Of them, known to SOCFortress Threat Intel: {{4}}\n- Programs PowerShell started that second stages use (rundll32, regsvr32, mshta, script hosts, certutil, bitsadmin, or a program in Temp, AppData, Downloads or Users\\Public) (Wazuh, last 24 hours): {{5}}\n- Executables, DLLs and scripts PowerShell wrote (Wazuh, Sysmon 11, last 24 hours): {{6}}\nA clean reputation doesn't clear a cradle: GitHub, paste sites and URL shorteners are clean by design.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "running_cradles",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "cradle_domains",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "domains_vt_bad",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "domains_sf_known",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "ps_children",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "ps_payloads",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "fetched",
+        "type": "alert_comment",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "fetched_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 2880,
+          "y": 11280
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Host context and next steps for the download cradle review:\n- Script blocks in the host's own PowerShell log that save a download to disk (DownloadFile, Start-BitsTransfer, -OutFile; deployment scripts do this too, so read the URL): {{1}}\n- PowerShell network connections open now: {{2}}\n- Earlier cases involving this host: {{3}}\nIf confirmed: read the script blocks for the URL and what it served, and block that domain and IP at the proxy and firewall; search every host's 4104 events and proxy logs for the same URL; treat anything it wrote or started as malware (remove it and check Run keys, scheduled tasks, services and WMI subscriptions for the persistence it set); if an assembly was loaded from memory or a program was started, assume a full implant with the user's rights: reset that user's password and review where the account logged on since; keep script block logging and AMSI on.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "host_disk_downloads",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "ps_connections",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 3280,
+          "y": 3630
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source1": {
+            "node": "cradle_blocks",
+            "path": "events"
+          },
+          "source2": {
+            "node": "reflective_load",
+            "path": "events"
+          },
+          "source3": {
+            "node": "staged_run",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_cradles",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_reflective",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_staged",
+            "path": "items"
+          },
+          "source4": {
+            "node": "running_cradles",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "powershell-download-cradle-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1059.001"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1105"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "attack.t1620"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 7280,
+          "y": 910
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "question": "A PowerShell download cradle (download and run) was found on this host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 8480,
+          "y": 400
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 8880,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 9280,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 9680,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 8880,
+          "y": 400
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "powershell-cradle-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 8480,
+          "y": 740
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 8880,
+          "y": 570
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "cradle_blocks",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "reflective_load",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "staged_run",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ps_children",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ps_payloads",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "host_blocks",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ps_running",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "netstat",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_exec_w1"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_exec_w2"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_exec_w3"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_exec_w4"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_exec_w5"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_exec_w6"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_exec_w7"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_exec_w8"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_exec_w9"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_exec_w10"
+      },
+      {
+        "source": "host_exec_w1",
+        "target": "host_exec_m1_1"
+      },
+      {
+        "source": "host_exec_w2",
+        "target": "host_exec_m1_1"
+      },
+      {
+        "source": "host_exec_w3",
+        "target": "host_exec_m1_1"
+      },
+      {
+        "source": "host_exec_w4",
+        "target": "host_exec_m1_1"
+      },
+      {
+        "source": "host_exec_w5",
+        "target": "host_exec_m1_2"
+      },
+      {
+        "source": "host_exec_w6",
+        "target": "host_exec_m1_2"
+      },
+      {
+        "source": "host_exec_w7",
+        "target": "host_exec_m1_2"
+      },
+      {
+        "source": "host_exec_w8",
+        "target": "host_exec_m1_2"
+      },
+      {
+        "source": "host_exec_w9",
+        "target": "host_exec_m1_3"
+      },
+      {
+        "source": "host_exec_w10",
+        "target": "host_exec_m1_3"
+      },
+      {
+        "source": "host_exec_m1_1",
+        "target": "host_exec"
+      },
+      {
+        "source": "host_exec_m1_2",
+        "target": "host_exec"
+      },
+      {
+        "source": "host_exec_m1_3",
+        "target": "host_exec"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_web_w1"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_web_w2"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_web_w3"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_web_w4"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_web_w5"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_web_w6"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_web_w7"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_web_w8"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_web_w9"
+      },
+      {
+        "source": "host_dl_exec_web_w1",
+        "target": "host_dl_exec_web_m1_1"
+      },
+      {
+        "source": "host_dl_exec_web_w2",
+        "target": "host_dl_exec_web_m1_1"
+      },
+      {
+        "source": "host_dl_exec_web_w3",
+        "target": "host_dl_exec_web_m1_1"
+      },
+      {
+        "source": "host_dl_exec_web_w4",
+        "target": "host_dl_exec_web_m1_1"
+      },
+      {
+        "source": "host_dl_exec_web_w5",
+        "target": "host_dl_exec_web_m1_2"
+      },
+      {
+        "source": "host_dl_exec_web_w6",
+        "target": "host_dl_exec_web_m1_2"
+      },
+      {
+        "source": "host_dl_exec_web_w7",
+        "target": "host_dl_exec_web_m1_2"
+      },
+      {
+        "source": "host_dl_exec_web_w8",
+        "target": "host_dl_exec_web_m1_2"
+      },
+      {
+        "source": "host_dl_exec_web_w9",
+        "target": "host_dl_exec_web_m1_3"
+      },
+      {
+        "source": "host_dl_exec_web_m1_1",
+        "target": "host_dl_exec_web"
+      },
+      {
+        "source": "host_dl_exec_web_m1_2",
+        "target": "host_dl_exec_web"
+      },
+      {
+        "source": "host_dl_exec_web_m1_3",
+        "target": "host_dl_exec_web"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_alias_w1"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_alias_w2"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_alias_w3"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_alias_w4"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_alias_w5"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_alias_w6"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_alias_w7"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_alias_w8"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_alias_w9"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_alias_w10"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_alias_w11"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_alias_w12"
+      },
+      {
+        "source": "host_exec",
+        "target": "host_dl_exec_alias_w13"
+      },
+      {
+        "source": "host_dl_exec_alias_w1",
+        "target": "host_dl_exec_alias_m1_1"
+      },
+      {
+        "source": "host_dl_exec_alias_w2",
+        "target": "host_dl_exec_alias_m1_1"
+      },
+      {
+        "source": "host_dl_exec_alias_w3",
+        "target": "host_dl_exec_alias_m1_1"
+      },
+      {
+        "source": "host_dl_exec_alias_w4",
+        "target": "host_dl_exec_alias_m1_1"
+      },
+      {
+        "source": "host_dl_exec_alias_w5",
+        "target": "host_dl_exec_alias_m1_2"
+      },
+      {
+        "source": "host_dl_exec_alias_w6",
+        "target": "host_dl_exec_alias_m1_2"
+      },
+      {
+        "source": "host_dl_exec_alias_w7",
+        "target": "host_dl_exec_alias_m1_2"
+      },
+      {
+        "source": "host_dl_exec_alias_w8",
+        "target": "host_dl_exec_alias_m1_2"
+      },
+      {
+        "source": "host_dl_exec_alias_w9",
+        "target": "host_dl_exec_alias_m1_3"
+      },
+      {
+        "source": "host_dl_exec_alias_w10",
+        "target": "host_dl_exec_alias_m1_3"
+      },
+      {
+        "source": "host_dl_exec_alias_w11",
+        "target": "host_dl_exec_alias_m1_3"
+      },
+      {
+        "source": "host_dl_exec_alias_w12",
+        "target": "host_dl_exec_alias_m1_3"
+      },
+      {
+        "source": "host_dl_exec_alias_w13",
+        "target": "host_dl_exec_alias_m1_4"
+      },
+      {
+        "source": "host_dl_exec_alias_m1_1",
+        "target": "host_dl_exec_alias"
+      },
+      {
+        "source": "host_dl_exec_alias_m1_2",
+        "target": "host_dl_exec_alias"
+      },
+      {
+        "source": "host_dl_exec_alias_m1_3",
+        "target": "host_dl_exec_alias"
+      },
+      {
+        "source": "host_dl_exec_alias_m1_4",
+        "target": "host_dl_exec_alias"
+      },
+      {
+        "source": "host_dl_exec_web",
+        "target": "host_dl_exec"
+      },
+      {
+        "source": "host_dl_exec_alias",
+        "target": "host_dl_exec"
+      },
+      {
+        "source": "host_dl_exec",
+        "target": "host_not_choco"
+      },
+      {
+        "source": "host_not_choco",
+        "target": "host_cradles"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_loads_w1"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_loads_w2"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_loads_w3"
+      },
+      {
+        "source": "host_loads_w1",
+        "target": "host_loads"
+      },
+      {
+        "source": "host_loads_w2",
+        "target": "host_loads"
+      },
+      {
+        "source": "host_loads_w3",
+        "target": "host_loads"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_writes"
+      },
+      {
+        "source": "host_loads",
+        "target": "host_suspects"
+      },
+      {
+        "source": "host_writes",
+        "target": "host_suspects"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_web_w1"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_web_w2"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_web_w3"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_web_w4"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_web_w5"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_web_w6"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_web_w7"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_web_w8"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_web_w9"
+      },
+      {
+        "source": "host_suspects_dl_web_w1",
+        "target": "host_suspects_dl_web_m1_1"
+      },
+      {
+        "source": "host_suspects_dl_web_w2",
+        "target": "host_suspects_dl_web_m1_1"
+      },
+      {
+        "source": "host_suspects_dl_web_w3",
+        "target": "host_suspects_dl_web_m1_1"
+      },
+      {
+        "source": "host_suspects_dl_web_w4",
+        "target": "host_suspects_dl_web_m1_1"
+      },
+      {
+        "source": "host_suspects_dl_web_w5",
+        "target": "host_suspects_dl_web_m1_2"
+      },
+      {
+        "source": "host_suspects_dl_web_w6",
+        "target": "host_suspects_dl_web_m1_2"
+      },
+      {
+        "source": "host_suspects_dl_web_w7",
+        "target": "host_suspects_dl_web_m1_2"
+      },
+      {
+        "source": "host_suspects_dl_web_w8",
+        "target": "host_suspects_dl_web_m1_2"
+      },
+      {
+        "source": "host_suspects_dl_web_w9",
+        "target": "host_suspects_dl_web_m1_3"
+      },
+      {
+        "source": "host_suspects_dl_web_m1_1",
+        "target": "host_suspects_dl_web"
+      },
+      {
+        "source": "host_suspects_dl_web_m1_2",
+        "target": "host_suspects_dl_web"
+      },
+      {
+        "source": "host_suspects_dl_web_m1_3",
+        "target": "host_suspects_dl_web"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_alias_w1"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_alias_w2"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_alias_w3"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_alias_w4"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_alias_w5"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_alias_w6"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_alias_w7"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_alias_w8"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_alias_w9"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_alias_w10"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_alias_w11"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_alias_w12"
+      },
+      {
+        "source": "host_suspects",
+        "target": "host_suspects_dl_alias_w13"
+      },
+      {
+        "source": "host_suspects_dl_alias_w1",
+        "target": "host_suspects_dl_alias_m1_1"
+      },
+      {
+        "source": "host_suspects_dl_alias_w2",
+        "target": "host_suspects_dl_alias_m1_1"
+      },
+      {
+        "source": "host_suspects_dl_alias_w3",
+        "target": "host_suspects_dl_alias_m1_1"
+      },
+      {
+        "source": "host_suspects_dl_alias_w4",
+        "target": "host_suspects_dl_alias_m1_1"
+      },
+      {
+        "source": "host_suspects_dl_alias_w5",
+        "target": "host_suspects_dl_alias_m1_2"
+      },
+      {
+        "source": "host_suspects_dl_alias_w6",
+        "target": "host_suspects_dl_alias_m1_2"
+      },
+      {
+        "source": "host_suspects_dl_alias_w7",
+        "target": "host_suspects_dl_alias_m1_2"
+      },
+      {
+        "source": "host_suspects_dl_alias_w8",
+        "target": "host_suspects_dl_alias_m1_2"
+      },
+      {
+        "source": "host_suspects_dl_alias_w9",
+        "target": "host_suspects_dl_alias_m1_3"
+      },
+      {
+        "source": "host_suspects_dl_alias_w10",
+        "target": "host_suspects_dl_alias_m1_3"
+      },
+      {
+        "source": "host_suspects_dl_alias_w11",
+        "target": "host_suspects_dl_alias_m1_3"
+      },
+      {
+        "source": "host_suspects_dl_alias_w12",
+        "target": "host_suspects_dl_alias_m1_3"
+      },
+      {
+        "source": "host_suspects_dl_alias_w13",
+        "target": "host_suspects_dl_alias_m1_4"
+      },
+      {
+        "source": "host_suspects_dl_alias_m1_1",
+        "target": "host_suspects_dl_alias"
+      },
+      {
+        "source": "host_suspects_dl_alias_m1_2",
+        "target": "host_suspects_dl_alias"
+      },
+      {
+        "source": "host_suspects_dl_alias_m1_3",
+        "target": "host_suspects_dl_alias"
+      },
+      {
+        "source": "host_suspects_dl_alias_m1_4",
+        "target": "host_suspects_dl_alias"
+      },
+      {
+        "source": "host_suspects_dl_web",
+        "target": "host_suspects_dl"
+      },
+      {
+        "source": "host_suspects_dl_alias",
+        "target": "host_suspects_dl"
+      },
+      {
+        "source": "host_suspects_dl",
+        "target": "host_reflective_w1"
+      },
+      {
+        "source": "host_suspects_dl",
+        "target": "host_reflective_w2"
+      },
+      {
+        "source": "host_suspects_dl",
+        "target": "host_reflective_w3"
+      },
+      {
+        "source": "host_reflective_w1",
+        "target": "host_reflective"
+      },
+      {
+        "source": "host_reflective_w2",
+        "target": "host_reflective"
+      },
+      {
+        "source": "host_reflective_w3",
+        "target": "host_reflective"
+      },
+      {
+        "source": "host_suspects_dl",
+        "target": "host_written"
+      },
+      {
+        "source": "host_written",
+        "target": "host_staged_w1"
+      },
+      {
+        "source": "host_written",
+        "target": "host_staged_w2"
+      },
+      {
+        "source": "host_written",
+        "target": "host_staged_w3"
+      },
+      {
+        "source": "host_written",
+        "target": "host_staged_w4"
+      },
+      {
+        "source": "host_written",
+        "target": "host_staged_w5"
+      },
+      {
+        "source": "host_written",
+        "target": "host_staged_w6"
+      },
+      {
+        "source": "host_staged_w1",
+        "target": "host_staged_m1_1"
+      },
+      {
+        "source": "host_staged_w2",
+        "target": "host_staged_m1_1"
+      },
+      {
+        "source": "host_staged_w3",
+        "target": "host_staged_m1_1"
+      },
+      {
+        "source": "host_staged_w4",
+        "target": "host_staged_m1_1"
+      },
+      {
+        "source": "host_staged_w5",
+        "target": "host_staged_m1_2"
+      },
+      {
+        "source": "host_staged_w6",
+        "target": "host_staged_m1_2"
+      },
+      {
+        "source": "host_staged_m1_1",
+        "target": "host_staged"
+      },
+      {
+        "source": "host_staged_m1_2",
+        "target": "host_staged"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_disk_downloads_w1"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_disk_downloads_w2"
+      },
+      {
+        "source": "host_blocks",
+        "target": "host_disk_downloads_w3"
+      },
+      {
+        "source": "host_disk_downloads_w1",
+        "target": "host_disk_downloads"
+      },
+      {
+        "source": "host_disk_downloads_w2",
+        "target": "host_disk_downloads"
+      },
+      {
+        "source": "host_disk_downloads_w3",
+        "target": "host_disk_downloads"
+      },
+      {
+        "source": "ps_running",
+        "target": "running_exec_w1"
+      },
+      {
+        "source": "ps_running",
+        "target": "running_exec_w2"
+      },
+      {
+        "source": "ps_running",
+        "target": "running_exec_w3"
+      },
+      {
+        "source": "ps_running",
+        "target": "running_exec_w4"
+      },
+      {
+        "source": "ps_running",
+        "target": "running_exec_w5"
+      },
+      {
+        "source": "ps_running",
+        "target": "running_exec_w6"
+      },
+      {
+        "source": "ps_running",
+        "target": "running_exec_w7"
+      },
+      {
+        "source": "ps_running",
+        "target": "running_exec_w8"
+      },
+      {
+        "source": "ps_running",
+        "target": "running_exec_w9"
+      },
+      {
+        "source": "ps_running",
+        "target": "running_exec_w10"
+      },
+      {
+        "source": "running_exec_w1",
+        "target": "running_exec_m1_1"
+      },
+      {
+        "source": "running_exec_w2",
+        "target": "running_exec_m1_1"
+      },
+      {
+        "source": "running_exec_w3",
+        "target": "running_exec_m1_1"
+      },
+      {
+        "source": "running_exec_w4",
+        "target": "running_exec_m1_1"
+      },
+      {
+        "source": "running_exec_w5",
+        "target": "running_exec_m1_2"
+      },
+      {
+        "source": "running_exec_w6",
+        "target": "running_exec_m1_2"
+      },
+      {
+        "source": "running_exec_w7",
+        "target": "running_exec_m1_2"
+      },
+      {
+        "source": "running_exec_w8",
+        "target": "running_exec_m1_2"
+      },
+      {
+        "source": "running_exec_w9",
+        "target": "running_exec_m1_3"
+      },
+      {
+        "source": "running_exec_w10",
+        "target": "running_exec_m1_3"
+      },
+      {
+        "source": "running_exec_m1_1",
+        "target": "running_exec"
+      },
+      {
+        "source": "running_exec_m1_2",
+        "target": "running_exec"
+      },
+      {
+        "source": "running_exec_m1_3",
+        "target": "running_exec"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_web_w1"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_web_w2"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_web_w3"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_web_w4"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_web_w5"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_web_w6"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_web_w7"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_web_w8"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_web_w9"
+      },
+      {
+        "source": "running_dl_exec_web_w1",
+        "target": "running_dl_exec_web_m1_1"
+      },
+      {
+        "source": "running_dl_exec_web_w2",
+        "target": "running_dl_exec_web_m1_1"
+      },
+      {
+        "source": "running_dl_exec_web_w3",
+        "target": "running_dl_exec_web_m1_1"
+      },
+      {
+        "source": "running_dl_exec_web_w4",
+        "target": "running_dl_exec_web_m1_1"
+      },
+      {
+        "source": "running_dl_exec_web_w5",
+        "target": "running_dl_exec_web_m1_2"
+      },
+      {
+        "source": "running_dl_exec_web_w6",
+        "target": "running_dl_exec_web_m1_2"
+      },
+      {
+        "source": "running_dl_exec_web_w7",
+        "target": "running_dl_exec_web_m1_2"
+      },
+      {
+        "source": "running_dl_exec_web_w8",
+        "target": "running_dl_exec_web_m1_2"
+      },
+      {
+        "source": "running_dl_exec_web_w9",
+        "target": "running_dl_exec_web_m1_3"
+      },
+      {
+        "source": "running_dl_exec_web_m1_1",
+        "target": "running_dl_exec_web"
+      },
+      {
+        "source": "running_dl_exec_web_m1_2",
+        "target": "running_dl_exec_web"
+      },
+      {
+        "source": "running_dl_exec_web_m1_3",
+        "target": "running_dl_exec_web"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_alias_w1"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_alias_w2"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_alias_w3"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_alias_w4"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_alias_w5"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_alias_w6"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_alias_w7"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_alias_w8"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_alias_w9"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_alias_w10"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_alias_w11"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_alias_w12"
+      },
+      {
+        "source": "running_exec",
+        "target": "running_dl_exec_alias_w13"
+      },
+      {
+        "source": "running_dl_exec_alias_w1",
+        "target": "running_dl_exec_alias_m1_1"
+      },
+      {
+        "source": "running_dl_exec_alias_w2",
+        "target": "running_dl_exec_alias_m1_1"
+      },
+      {
+        "source": "running_dl_exec_alias_w3",
+        "target": "running_dl_exec_alias_m1_1"
+      },
+      {
+        "source": "running_dl_exec_alias_w4",
+        "target": "running_dl_exec_alias_m1_1"
+      },
+      {
+        "source": "running_dl_exec_alias_w5",
+        "target": "running_dl_exec_alias_m1_2"
+      },
+      {
+        "source": "running_dl_exec_alias_w6",
+        "target": "running_dl_exec_alias_m1_2"
+      },
+      {
+        "source": "running_dl_exec_alias_w7",
+        "target": "running_dl_exec_alias_m1_2"
+      },
+      {
+        "source": "running_dl_exec_alias_w8",
+        "target": "running_dl_exec_alias_m1_2"
+      },
+      {
+        "source": "running_dl_exec_alias_w9",
+        "target": "running_dl_exec_alias_m1_3"
+      },
+      {
+        "source": "running_dl_exec_alias_w10",
+        "target": "running_dl_exec_alias_m1_3"
+      },
+      {
+        "source": "running_dl_exec_alias_w11",
+        "target": "running_dl_exec_alias_m1_3"
+      },
+      {
+        "source": "running_dl_exec_alias_w12",
+        "target": "running_dl_exec_alias_m1_3"
+      },
+      {
+        "source": "running_dl_exec_alias_w13",
+        "target": "running_dl_exec_alias_m1_4"
+      },
+      {
+        "source": "running_dl_exec_alias_m1_1",
+        "target": "running_dl_exec_alias"
+      },
+      {
+        "source": "running_dl_exec_alias_m1_2",
+        "target": "running_dl_exec_alias"
+      },
+      {
+        "source": "running_dl_exec_alias_m1_3",
+        "target": "running_dl_exec_alias"
+      },
+      {
+        "source": "running_dl_exec_alias_m1_4",
+        "target": "running_dl_exec_alias"
+      },
+      {
+        "source": "running_dl_exec_web",
+        "target": "running_dl_exec"
+      },
+      {
+        "source": "running_dl_exec_alias",
+        "target": "running_dl_exec"
+      },
+      {
+        "source": "running_dl_exec",
+        "target": "running_not_choco"
+      },
+      {
+        "source": "running_not_choco",
+        "target": "running_cradles"
+      },
+      {
+        "source": "netstat",
+        "target": "ps_sockets_w1"
+      },
+      {
+        "source": "netstat",
+        "target": "ps_sockets_w2"
+      },
+      {
+        "source": "ps_sockets_w1",
+        "target": "ps_sockets"
+      },
+      {
+        "source": "ps_sockets_w2",
+        "target": "ps_sockets"
+      },
+      {
+        "source": "ps_sockets",
+        "target": "ps_connections"
+      },
+      {
+        "source": "siem_strong",
+        "target": "siem_strong_rows"
+      },
+      {
+        "source": "siem_strong_rows",
+        "target": "siem_domains_x"
+      },
+      {
+        "source": "host_strong",
+        "target": "host_strong_rows"
+      },
+      {
+        "source": "host_strong_rows",
+        "target": "host_domains_x"
+      },
+      {
+        "source": "cradle_domains_all",
+        "target": "cradle_domains"
+      },
+      {
+        "source": "cradle_domains",
+        "target": "cradle_domains_vt"
+      },
+      {
+        "source": "cradle_domains_vt",
+        "target": "domains_vt_bad"
+      },
+      {
+        "source": "cradle_domains",
+        "target": "cradle_domains_sf"
+      },
+      {
+        "source": "cradle_domains_sf",
+        "target": "domains_sf_known"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "fetched_text",
+        "branch": "true"
+      },
+      {
+        "source": "fetched_text",
+        "target": "fetched"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "cradle_blocks",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "reflective_load",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "staged_run",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ps_children",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ps_payloads",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "host_blocks",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ps_running",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "netstat",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "cradle_domains_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "cradle_domains_sf",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

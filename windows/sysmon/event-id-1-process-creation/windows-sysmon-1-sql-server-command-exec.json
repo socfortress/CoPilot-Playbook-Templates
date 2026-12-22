@@ -1,0 +1,4956 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-1-sql-server-command-exec",
+  "name": "Sysmon 1: SQL Server command execution (xp_cmdshell, CLR, Agent jobs)",
+  "description": "Use it on a Sysmon process creation alert (event 1) whose parent is SQL Server (sqlservr.exe) or SQL Server Agent (SQLAGENT.EXE) starting cmd, PowerShell, certutil, bitsadmin or whoami. It searches the host's last 24 hours in Wazuh for SQL Server's children running an operator's commands (reconnaissance, downloads, encoded PowerShell, proxy binaries, shadow copy and Defender tampering) or programs from drop folders, reconnaissance tools run as SQL Server's service identity, failed SQL Server logins and (7 days) xp_cmdshell, OLE Automation or CLR being switched on; reads the host's own Sysmon and Application logs for the same; lists tools and other programs running now as SQL Server's identity (VirusTotal on their hashes), SQL services running as a named account, executables created in SQL Server's profiles and download sources in the commands (VirusTotal). It posts the findings, then: any strong evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Maintenance jobs (sqlcmd, DTExec, backup scripts) and DBAs copying backups through xp_cmdshell stay quiet. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "sql_children",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_parentImage:(*\\\\sqlservr.exe OR *\\\\SQLSERVR.EXE OR *\\\\SQLAGENT.EXE OR *\\\\sqlagent.exe)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sql_commands",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_parentImage:(*\\\\sqlservr.exe OR *\\\\SQLSERVR.EXE OR *\\\\SQLAGENT.EXE OR *\\\\sqlagent.exe) AND (data_win_eventdata_commandLine:(*whoami* OR *WHOAMI* OR *net?user* OR *NET?USER* OR *net1?user* OR *net?group* OR *NET?GROUP* OR *localgroup* OR *LOCALGROUP* OR *systeminfo* OR *ipconfig* OR *nltest* OR *NLTEST* OR *certutil* OR *CertUtil* OR *CERTUTIL* OR *bitsadmin* OR *BITSADMIN* OR *DownloadString* OR *downloadstring* OR *FromBase64String* OR *frombase64string* OR *?-enc?JAB* OR *?-enc?SQB* OR *?-enc?SUVY* OR *?-EncodedCommand?* OR *?-encodedcommand?* OR *?-e?JAB* OR *?-ec?JAB* OR *mshta* OR *MSHTA* OR *regsvr32* OR *REGSVR32* OR *rundll32* OR *RUNDLL32* OR *reg?save* OR *vssadmin* OR *VSSADMIN* OR *wbadmin* OR *bcdedit* OR *BCDEDIT* OR *shadowcopy* OR *schtasks*create* OR *SCHTASKS*CREATE* OR *Add-MpPreference* OR *add-mppreference* OR *Set-MpPreference* OR *set-mppreference*) OR (data_win_eventdata_commandLine:(*DownloadFile* OR *Net.WebClient* OR *net.webclient* OR *Invoke-WebRequest* OR *invoke-webrequest* OR *Invoke-RestMethod* OR *Start-BitsTransfer* OR *iwr?http* OR *curl?http* OR *curl.exe?http* OR *wget?http*) AND data_win_eventdata_commandLine:(*IEX* OR *iex* OR *Invoke-Expression* OR *http*.exe* OR *http*.EXE* OR *.ps1* OR *.dll* OR *.hta* OR *.vbs* OR *.bat* OR *\\\\Users\\\\*Public\\\\* OR *\\\\users\\\\*public\\\\* OR *\\\\Windows\\\\*Temp\\\\* OR *\\\\windows\\\\*temp\\\\* OR *\\\\AppData\\\\*Local\\\\*Temp\\\\* OR *\\\\ProgramData\\\\* OR *\\\\PerfLogs\\\\*)) OR data_win_eventdata_originalFileName:(whoami.exe OR CertUtil.exe OR bitsadmin.exe OR sysinfo.exe OR ipconfig.exe OR nltestrk.exe OR MSHTA.EXE OR REGSVR32.EXE OR quser.exe) OR data_win_eventdata_image:(*\\\\Users\\\\*Public\\\\* OR *\\\\users\\\\*public\\\\* OR *\\\\Windows\\\\*Temp\\\\* OR *\\\\windows\\\\*temp\\\\* OR *\\\\PerfLogs\\\\* OR *\\\\ServiceProfiles\\\\* OR *\\\\AppData\\\\*Local\\\\*Temp\\\\* OR *\\\\ProgramData\\\\*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sql_identity_recon",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_user:(NT?SERVICE*MSSQL* OR NT?Service*MSSQL* OR NT?SERVICE*SQLAgent* OR NT?Service*SQLAgent* OR NT?SERVICE*SQLSERVERAGENT OR NT?Service*SQLSERVERAGENT) AND (data_win_eventdata_originalFileName:(whoami.exe OR CertUtil.exe OR bitsadmin.exe OR sysinfo.exe OR ipconfig.exe OR nltestrk.exe OR MSHTA.EXE OR REGSVR32.EXE OR quser.exe) OR data_win_eventdata_image:(*\\\\whoami.exe OR *\\\\WHOAMI.EXE OR *\\\\certutil.exe OR *\\\\CertUtil.exe OR *\\\\bitsadmin.exe OR *\\\\systeminfo.exe OR *\\\\nltest.exe OR *\\\\mshta.exe) OR data_win_eventdata_commandLine:(*net?user* OR *NET?USER* OR *net1?user* OR *net?group* OR *localgroup* OR *DownloadString* OR *downloadstring* OR *FromBase64String* OR *?-enc?JAB* OR *?-EncodedCommand?* OR *vssadmin* OR *bcdedit*) OR (data_win_eventdata_commandLine:(*DownloadFile* OR *Net.WebClient* OR *net.webclient* OR *Invoke-WebRequest* OR *invoke-webrequest* OR *Invoke-RestMethod* OR *Start-BitsTransfer* OR *iwr?http* OR *curl?http* OR *curl.exe?http* OR *wget?http*) AND data_win_eventdata_commandLine:(*IEX* OR *iex* OR *Invoke-Expression* OR *http*.exe* OR *http*.EXE* OR *.ps1* OR *.dll* OR *.hta* OR *.vbs* OR *.bat* OR *\\\\Users\\\\*Public\\\\* OR *\\\\users\\\\*public\\\\* OR *\\\\Windows\\\\*Temp\\\\* OR *\\\\windows\\\\*temp\\\\* OR *\\\\AppData\\\\*Local\\\\*Temp\\\\* OR *\\\\ProgramData\\\\* OR *\\\\PerfLogs\\\\*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sql_config",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_channel:Application AND data_win_system_eventID:15457 AND data_win_eventdata_data:(xp_cmdshell,?0,?1* OR Ole?Automation?Procedures,?0,?1* OR clr?enabled,?0,?1* OR clr?strict?security,?1,?0* OR external?scripts?enabled,?0,?1*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "failed_logins",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_channel:Application AND data_win_system_eventID:18456",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sysmon_procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^1$\"}]}"
+        }
+      },
+      {
+        "id": "sql_app_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Application.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(15457|18456)$\"}]}"
+        }
+      },
+      {
+        "id": "sql_tools",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"ProcessRegex\", \"value\": \"(?i)^(whoami|certutil|bitsadmin|systeminfo|nltest|ipconfig|quser|mshta|regsvr32|wscript|cscript|ftp|tftp)\\\\.exe$\"}, {\"key\": \"UsernameRegex\", \"value\": \"(?i)^NT SERVICE\\\\\\\\(MSSQL|SQLAGENT|SQLSERVERAGENT)\"}]}"
+        }
+      },
+      {
+        "id": "sql_procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"UsernameRegex\", \"value\": \"(?i)^NT SERVICE\\\\\\\\(MSSQL|SQLAGENT|SQLSERVERAGENT)\"}]}"
+        }
+      },
+      {
+        "id": "sql_services",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Services",
+          "parameters": "{\"env\": [{\"key\": \"NameRegex\", \"value\": \"(?i)^(MSSQL|SQLAgent|SQLSERVERAGENT)\"}]}"
+        }
+      },
+      {
+        "id": "dropped_files",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Usn",
+          "parameters": "{\"env\": [{\"key\": \"FileNameRegex\", \"value\": \"(?i)\\\\.(exe|dll|ps1|bat|vbs|hta|scr)$\"}]}"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "p_sqlservr",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\sqlservr.exe"
+        }
+      },
+      {
+        "id": "p_sqlagent",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\sqlagent"
+        }
+      },
+      {
+        "id": "sql_children_ep",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "p_sqlservr",
+            "path": "items"
+          },
+          "source2": {
+            "node": "p_sqlagent",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "k_whoami",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "whoami"
+        }
+      },
+      {
+        "id": "k_netuser",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "net user"
+        }
+      },
+      {
+        "id": "k_net1user",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "net1 user"
+        }
+      },
+      {
+        "id": "k_netgroup",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "net group"
+        }
+      },
+      {
+        "id": "k_localgroup",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "localgroup"
+        }
+      },
+      {
+        "id": "k_systeminfo",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "systeminfo"
+        }
+      },
+      {
+        "id": "k_ipconfig",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "ipconfig"
+        }
+      },
+      {
+        "id": "k_nltest",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "nltest"
+        }
+      },
+      {
+        "id": "k_certutil",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "certutil"
+        }
+      },
+      {
+        "id": "k_bitsadmin",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "bitsadmin"
+        }
+      },
+      {
+        "id": "k_downloadstring",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "downloadstring"
+        }
+      },
+      {
+        "id": "k_b64",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "frombase64string"
+        }
+      },
+      {
+        "id": "k_enc_jab",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-enc jab"
+        }
+      },
+      {
+        "id": "k_enc_sqb",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-enc sqb"
+        }
+      },
+      {
+        "id": "k_enc_suvy",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-enc suvy"
+        }
+      },
+      {
+        "id": "k_encoded",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-encodedcommand "
+        }
+      },
+      {
+        "id": "k_ejab",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-e jab"
+        }
+      },
+      {
+        "id": "k_ecjab",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-ec jab"
+        }
+      },
+      {
+        "id": "k_mshta",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "mshta"
+        }
+      },
+      {
+        "id": "k_regsvr",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "regsvr32"
+        }
+      },
+      {
+        "id": "k_rundll",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "rundll32"
+        }
+      },
+      {
+        "id": "k_regsave",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "reg save"
+        }
+      },
+      {
+        "id": "k_vssadmin",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "vssadmin"
+        }
+      },
+      {
+        "id": "k_wbadmin",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "wbadmin"
+        }
+      },
+      {
+        "id": "k_bcdedit",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "bcdedit"
+        }
+      },
+      {
+        "id": "k_shadowcopy",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "shadowcopy"
+        }
+      },
+      {
+        "id": "k_schtasks",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "schtasks /create"
+        }
+      },
+      {
+        "id": "k_addmp",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "add-mppreference"
+        }
+      },
+      {
+        "id": "k_setmp",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "set-mppreference"
+        }
+      },
+      {
+        "id": "d_public",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\users\\public\\"
+        }
+      },
+      {
+        "id": "d_wintemp",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\windows\\temp\\"
+        }
+      },
+      {
+        "id": "d_perflogs",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\perflogs\\"
+        }
+      },
+      {
+        "id": "d_profiles",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\serviceprofiles\\"
+        }
+      },
+      {
+        "id": "d_apptemp",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\appdata\\local\\temp\\"
+        }
+      },
+      {
+        "id": "d_programdata",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\programdata\\"
+        }
+      },
+      {
+        "id": "w_downloadfile",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "downloadfile"
+        }
+      },
+      {
+        "id": "w_webclient",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "net.webclient"
+        }
+      },
+      {
+        "id": "w_iwr",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "invoke-webrequest"
+        }
+      },
+      {
+        "id": "w_irm",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "invoke-restmethod"
+        }
+      },
+      {
+        "id": "w_bits",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 6690
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "start-bitstransfer"
+        }
+      },
+      {
+        "id": "w_iwr_short",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 6860
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "iwr http"
+        }
+      },
+      {
+        "id": "w_curl",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 7030
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "curl http"
+        }
+      },
+      {
+        "id": "w_curlexe",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 7200
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "curl.exe http"
+        }
+      },
+      {
+        "id": "w_wget",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 7370
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "wget http"
+        }
+      },
+      {
+        "id": "sql_downloads_ep_0_0",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "w_downloadfile",
+            "path": "items"
+          },
+          "source2": {
+            "node": "w_webclient",
+            "path": "items"
+          },
+          "source3": {
+            "node": "w_iwr",
+            "path": "items"
+          },
+          "source4": {
+            "node": "w_irm",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_downloads_ep_0_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "w_bits",
+            "path": "items"
+          },
+          "source2": {
+            "node": "w_iwr_short",
+            "path": "items"
+          },
+          "source3": {
+            "node": "w_curl",
+            "path": "items"
+          },
+          "source4": {
+            "node": "w_curlexe",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_downloads_ep_0_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "w_wget",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_downloads_ep",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "sql_downloads_ep_0_0",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sql_downloads_ep_0_1",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sql_downloads_ep_0_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "y_iex",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_downloads_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "iex"
+        }
+      },
+      {
+        "id": "y_invoke",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_downloads_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "invoke-expression"
+        }
+      },
+      {
+        "id": "y_ps1",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_downloads_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": ".ps1"
+        }
+      },
+      {
+        "id": "y_dll",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_downloads_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": ".dll"
+        }
+      },
+      {
+        "id": "y_hta",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_downloads_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": ".hta"
+        }
+      },
+      {
+        "id": "y_vbs",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_downloads_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": ".vbs"
+        }
+      },
+      {
+        "id": "y_bat",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_downloads_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": ".bat"
+        }
+      },
+      {
+        "id": "y_public",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_downloads_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "\\users\\public\\"
+        }
+      },
+      {
+        "id": "y_wintemp",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_downloads_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "\\windows\\temp\\"
+        }
+      },
+      {
+        "id": "y_apptemp",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_downloads_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "\\appdata\\local\\temp\\"
+        }
+      },
+      {
+        "id": "y_programdata",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_downloads_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "\\programdata\\"
+        }
+      },
+      {
+        "id": "y_perflogs",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_downloads_ep",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "\\perflogs\\"
+        }
+      },
+      {
+        "id": "sql_payloads_ep_0_0",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "y_iex",
+            "path": "items"
+          },
+          "source2": {
+            "node": "y_invoke",
+            "path": "items"
+          },
+          "source3": {
+            "node": "y_ps1",
+            "path": "items"
+          },
+          "source4": {
+            "node": "y_dll",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_payloads_ep_0_1",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "y_hta",
+            "path": "items"
+          },
+          "source2": {
+            "node": "y_vbs",
+            "path": "items"
+          },
+          "source3": {
+            "node": "y_bat",
+            "path": "items"
+          },
+          "source4": {
+            "node": "y_public",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_payloads_ep_0_2",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "y_wintemp",
+            "path": "items"
+          },
+          "source2": {
+            "node": "y_apptemp",
+            "path": "items"
+          },
+          "source3": {
+            "node": "y_programdata",
+            "path": "items"
+          },
+          "source4": {
+            "node": "y_perflogs",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_payloads_ep",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "sql_payloads_ep_0_0",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sql_payloads_ep_0_1",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sql_payloads_ep_0_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_commands_pf_0_0",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "k_whoami",
+            "path": "items"
+          },
+          "source2": {
+            "node": "k_netuser",
+            "path": "items"
+          },
+          "source3": {
+            "node": "k_net1user",
+            "path": "items"
+          },
+          "source4": {
+            "node": "k_netgroup",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_commands_pf_0_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "k_localgroup",
+            "path": "items"
+          },
+          "source2": {
+            "node": "k_systeminfo",
+            "path": "items"
+          },
+          "source3": {
+            "node": "k_ipconfig",
+            "path": "items"
+          },
+          "source4": {
+            "node": "k_nltest",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_commands_pf_0_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "k_certutil",
+            "path": "items"
+          },
+          "source2": {
+            "node": "k_bitsadmin",
+            "path": "items"
+          },
+          "source3": {
+            "node": "k_downloadstring",
+            "path": "items"
+          },
+          "source4": {
+            "node": "k_b64",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_commands_pf_0_3",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "k_enc_jab",
+            "path": "items"
+          },
+          "source2": {
+            "node": "k_enc_sqb",
+            "path": "items"
+          },
+          "source3": {
+            "node": "k_enc_suvy",
+            "path": "items"
+          },
+          "source4": {
+            "node": "k_encoded",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_commands_pf_0_4",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "k_ejab",
+            "path": "items"
+          },
+          "source2": {
+            "node": "k_ecjab",
+            "path": "items"
+          },
+          "source3": {
+            "node": "k_mshta",
+            "path": "items"
+          },
+          "source4": {
+            "node": "k_regsvr",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_commands_pf_0_5",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "k_rundll",
+            "path": "items"
+          },
+          "source2": {
+            "node": "k_regsave",
+            "path": "items"
+          },
+          "source3": {
+            "node": "k_vssadmin",
+            "path": "items"
+          },
+          "source4": {
+            "node": "k_wbadmin",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_commands_pf_0_6",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "k_bcdedit",
+            "path": "items"
+          },
+          "source2": {
+            "node": "k_shadowcopy",
+            "path": "items"
+          },
+          "source3": {
+            "node": "k_schtasks",
+            "path": "items"
+          },
+          "source4": {
+            "node": "k_addmp",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_commands_pf_0_7",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "k_setmp",
+            "path": "items"
+          },
+          "source2": {
+            "node": "d_public",
+            "path": "items"
+          },
+          "source3": {
+            "node": "d_wintemp",
+            "path": "items"
+          },
+          "source4": {
+            "node": "d_perflogs",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_commands_pf_0_8",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "d_profiles",
+            "path": "items"
+          },
+          "source2": {
+            "node": "d_apptemp",
+            "path": "items"
+          },
+          "source3": {
+            "node": "d_programdata",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sql_payloads_ep",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_commands_pf_1_0",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "sql_commands_pf_0_0",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sql_commands_pf_0_1",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sql_commands_pf_0_2",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sql_commands_pf_0_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_commands_pf_1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "sql_commands_pf_0_4",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sql_commands_pf_0_5",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sql_commands_pf_0_6",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sql_commands_pf_0_7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_commands_pf_1_2",
+        "type": "merge",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "sql_commands_pf_0_8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_commands_pf",
+        "type": "merge",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "sql_commands_pf_1_0",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sql_commands_pf_1_1",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sql_commands_pf_1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "kw_enc_jab",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-enc jab"
+        }
+      },
+      {
+        "id": "kw_ejab",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-e jab"
+        }
+      },
+      {
+        "id": "kw_encoded",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-encodedcommand "
+        }
+      },
+      {
+        "id": "kw_b64",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "frombase64string"
+        }
+      },
+      {
+        "id": "kw_downloadstring",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "downloadstring"
+        }
+      },
+      {
+        "id": "kw_vssadmin",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "vssadmin"
+        }
+      },
+      {
+        "id": "kw_wbadmin",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "wbadmin"
+        }
+      },
+      {
+        "id": "kw_bcdedit",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "bcdedit"
+        }
+      },
+      {
+        "id": "kw_regsave",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "reg save"
+        }
+      },
+      {
+        "id": "kw_nltest",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "nltest"
+        }
+      },
+      {
+        "id": "kw_localgroup",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "localgroup"
+        }
+      },
+      {
+        "id": "kw_netuser",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "net user"
+        }
+      },
+      {
+        "id": "kw_bitsadmin",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "bitsadmin"
+        }
+      },
+      {
+        "id": "kw_certutil",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "certutil"
+        }
+      },
+      {
+        "id": "kw_systeminfo",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "systeminfo"
+        }
+      },
+      {
+        "id": "kw_whoami",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "whoami"
+        }
+      },
+      {
+        "id": "kw_rows_0_0",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "kw_enc_jab",
+            "path": "items"
+          },
+          "source2": {
+            "node": "kw_ejab",
+            "path": "items"
+          },
+          "source3": {
+            "node": "kw_encoded",
+            "path": "items"
+          },
+          "source4": {
+            "node": "kw_b64",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "kw_rows_0_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "kw_downloadstring",
+            "path": "items"
+          },
+          "source2": {
+            "node": "kw_vssadmin",
+            "path": "items"
+          },
+          "source3": {
+            "node": "kw_wbadmin",
+            "path": "items"
+          },
+          "source4": {
+            "node": "kw_bcdedit",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "kw_rows_0_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "kw_regsave",
+            "path": "items"
+          },
+          "source2": {
+            "node": "kw_nltest",
+            "path": "items"
+          },
+          "source3": {
+            "node": "kw_localgroup",
+            "path": "items"
+          },
+          "source4": {
+            "node": "kw_netuser",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "kw_rows_0_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "kw_bitsadmin",
+            "path": "items"
+          },
+          "source2": {
+            "node": "kw_certutil",
+            "path": "items"
+          },
+          "source3": {
+            "node": "kw_systeminfo",
+            "path": "items"
+          },
+          "source4": {
+            "node": "kw_whoami",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "kw_rows",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 7540
+        },
+        "inputs": {
+          "source1": {
+            "node": "kw_rows_0_0",
+            "path": "items"
+          },
+          "source2": {
+            "node": "kw_rows_0_1",
+            "path": "items"
+          },
+          "source3": {
+            "node": "kw_rows_0_2",
+            "path": "items"
+          },
+          "source4": {
+            "node": "kw_rows_0_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "b_sqlservr",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "kw_rows",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\sqlservr.exe"
+        }
+      },
+      {
+        "id": "b_sqlagent",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "kw_rows",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "\\sqlagent"
+        }
+      },
+      {
+        "id": "sql_commands_kw",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "b_sqlservr",
+            "path": "items"
+          },
+          "source2": {
+            "node": "b_sqlagent",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_commands_ep",
+        "type": "merge",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "sql_commands_pf",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sql_commands_kw",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "s_cmd",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 7710
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\cmd.exe"
+        }
+      },
+      {
+        "id": "s_powershell",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 7880
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\powershell.exe"
+        }
+      },
+      {
+        "id": "s_pwsh",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 8050
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\pwsh.exe"
+        }
+      },
+      {
+        "id": "s_sqlps",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 8220
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_children_ep",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\sqlps.exe"
+        }
+      },
+      {
+        "id": "sql_shells_ep",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "s_cmd",
+            "path": "items"
+          },
+          "source2": {
+            "node": "s_powershell",
+            "path": "items"
+          },
+          "source3": {
+            "node": "s_pwsh",
+            "path": "items"
+          },
+          "source4": {
+            "node": "s_sqlps",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "config_events",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_app_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "15457"
+        }
+      },
+      {
+        "id": "login_failures_ep",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_app_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "18456"
+        }
+      },
+      {
+        "id": "c_xpcmdshell",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "config_events",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\"xp_cmdshell\", \"0\", \"1\""
+        }
+      },
+      {
+        "id": "c_ole",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "config_events",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\"Ole Automation Procedures\", \"0\", \"1\""
+        }
+      },
+      {
+        "id": "c_clr",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "config_events",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\"clr enabled\", \"0\", \"1\""
+        }
+      },
+      {
+        "id": "c_strict",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "config_events",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\"clr strict security\", \"1\", \"0\""
+        }
+      },
+      {
+        "id": "c_external",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "config_events",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\"external scripts enabled\", \"0\", \"1\""
+        }
+      },
+      {
+        "id": "config_enabled_ep_0_0",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 8390
+        },
+        "inputs": {
+          "source1": {
+            "node": "c_xpcmdshell",
+            "path": "items"
+          },
+          "source2": {
+            "node": "c_ole",
+            "path": "items"
+          },
+          "source3": {
+            "node": "c_clr",
+            "path": "items"
+          },
+          "source4": {
+            "node": "c_strict",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "config_enabled_ep_0_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 8560
+        },
+        "inputs": {
+          "source1": {
+            "node": "c_external",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "config_enabled_ep",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 2440
+        },
+        "inputs": {
+          "source1": {
+            "node": "config_enabled_ep_0_0",
+            "path": "items"
+          },
+          "source2": {
+            "node": "config_enabled_ep_0_1",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sql_tools_found",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_tools",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "sql_not_0",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_procs",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "sqlservr.exe"
+        }
+      },
+      {
+        "id": "sql_not_1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_not_0",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "sqlagent"
+        }
+      },
+      {
+        "id": "sql_not_2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 8730
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_not_1",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "databasemail.exe"
+        }
+      },
+      {
+        "id": "sql_not_3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_not_2",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "fdhost.exe"
+        }
+      },
+      {
+        "id": "sql_not_4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_not_3",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "fdlauncher.exe"
+        }
+      },
+      {
+        "id": "sql_not_5",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_not_4",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "sqldumper.exe"
+        }
+      },
+      {
+        "id": "sql_not_6",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_not_5",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "sqlceip.exe"
+        }
+      },
+      {
+        "id": "sql_not_7",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_not_6",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "launchpad.exe"
+        }
+      },
+      {
+        "id": "sql_not_8",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_not_7",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "msmdsrv.exe"
+        }
+      },
+      {
+        "id": "sql_not_9",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_not_8",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "conhost.exe"
+        }
+      },
+      {
+        "id": "sql_other",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_not_9",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "werfault.exe"
+        }
+      },
+      {
+        "id": "sql_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "sql_other",
+          "path": "items"
+        }
+      },
+      {
+        "id": "sql_malicious",
+        "type": "filter",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "named_1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "sql_services",
+            "path": "results"
+          },
+          "field": "UserAccount",
+          "operator": "not_contains",
+          "compare": "NT Service\\"
+        }
+      },
+      {
+        "id": "named_2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "named_1",
+            "path": "items"
+          },
+          "field": "UserAccount",
+          "operator": "not_contains",
+          "compare": "LocalSystem"
+        }
+      },
+      {
+        "id": "named_accounts",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 8900
+        },
+        "inputs": {
+          "source": {
+            "node": "named_2",
+            "path": "items"
+          },
+          "field": "UserAccount",
+          "operator": "not_contains",
+          "compare": "NT AUTHORITY\\"
+        }
+      },
+      {
+        "id": "u_profile_mssql",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "dropped_files",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\serviceprofiles\\mssql"
+        }
+      },
+      {
+        "id": "u_profile_agent",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "dropped_files",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\serviceprofiles\\sqlserveragent"
+        }
+      },
+      {
+        "id": "u_profile_agent2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "dropped_files",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\serviceprofiles\\sqlagent"
+        }
+      },
+      {
+        "id": "u_users_mssql",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "dropped_files",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\users\\mssql"
+        }
+      },
+      {
+        "id": "u_users_agent",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "dropped_files",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\users\\sqlserveragent\\"
+        }
+      },
+      {
+        "id": "profile_paths_0_0",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "u_profile_mssql",
+            "path": "items"
+          },
+          "source2": {
+            "node": "u_profile_agent",
+            "path": "items"
+          },
+          "source3": {
+            "node": "u_profile_agent2",
+            "path": "items"
+          },
+          "source4": {
+            "node": "u_users_mssql",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "profile_paths_0_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "u_users_agent",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "profile_paths",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 9070
+        },
+        "inputs": {
+          "source1": {
+            "node": "profile_paths_0_0",
+            "path": "items"
+          },
+          "source2": {
+            "node": "profile_paths_0_1",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "profile_files",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "profile_paths",
+            "path": "items"
+          },
+          "field": "Reason",
+          "operator": "contains",
+          "compare": "FILE_CREATE"
+        }
+      },
+      {
+        "id": "dl_ip_siem",
+        "type": "extract",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "value": {
+            "item": "data_win_eventdata_commandLine"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "sql_commands",
+          "path": "events"
+        }
+      },
+      {
+        "id": "dl_ip_siem_found",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "dl_ip_siem",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "dl_domain_siem",
+        "type": "extract",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "value": {
+            "item": "data_win_eventdata_commandLine"
+          },
+          "kind": "url_domain"
+        },
+        "foreach": {
+          "node": "sql_commands",
+          "path": "events"
+        }
+      },
+      {
+        "id": "dl_domain_siem_found",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "dl_domain_siem",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "dl_ip_ep",
+        "type": "extract",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "item": "EventData.CommandLine"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "sql_commands_ep",
+          "path": "items"
+        }
+      },
+      {
+        "id": "dl_ip_ep_found",
+        "type": "filter",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "dl_ip_ep",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "dl_domain_ep",
+        "type": "extract",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "item": "EventData.CommandLine"
+          },
+          "kind": "url_domain"
+        },
+        "foreach": {
+          "node": "sql_commands_ep",
+          "path": "items"
+        }
+      },
+      {
+        "id": "dl_domain_ep_found",
+        "type": "filter",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "dl_domain_ep",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "dl_sources",
+        "type": "merge",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "dl_ip_siem_found",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dl_domain_siem_found",
+            "path": "items"
+          },
+          "source3": {
+            "node": "dl_ip_ep_found",
+            "optional": true,
+            "default": "[]",
+            "path": "items"
+          },
+          "source4": {
+            "node": "dl_domain_ep_found",
+            "optional": true,
+            "default": "[]",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dl_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "dl_sources",
+          "path": "items"
+        }
+      },
+      {
+        "id": "dl_malicious",
+        "type": "filter",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "dl_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 6480,
+          "y": 570
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "SQL Server command execution review (Sysmon 1: SQL Server or its Agent starting processes) on this host, last 24 hours:\n- Processes started by SQL Server (sqlservr.exe) or SQL Server Agent (SQLAGENT.EXE) in Wazuh: {{1}}\n- Of them, running an operator's commands (whoami, net user, systeminfo, certutil, bitsadmin, DownloadString, encoded PowerShell, mshta, rundll32, a download run with IEX or saved as a script or into a drop folder, vssadmin, wbadmin, bcdedit, Defender exclusions) or a program from a drop folder (Public, Windows\\Temp, ProgramData, a Temp folder): {{2}}\n- Reconnaissance and download tools run as SQL Server's service identity (commands a level below sqlservr.exe included): {{3}}\n- Command execution switched on in SQL Server (xp_cmdshell, Ole Automation, CLR, external scripts; or CLR strict security off), Application event 15457, last 7 days: {{4}} (Wazuh holds these only where its rules alert on SQL Server's Application events: the host's own log, last line, is the authority)\n- SQL Server or its Agent running an operator's commands, in the host's own Sysmon log: {{5}}\n- Command execution switched on, in the host's own Application log: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "sql_children",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "sql_commands",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "sql_identity_recon",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "sql_config",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "sql_commands_ep",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "config_enabled_ep",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 6880,
+          "y": 570
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What is running as SQL Server now, and how the attacker may have got in:\n- Reconnaissance or download tools running right now as SQL Server's service identity: {{1}}\n- Programs running now as SQL Server's identity other than SQL Server's own: {{2}} (a job step or xp_cmdshell in flight runs cmd or PowerShell; read their command lines)\n- Of them, flagged malicious by VirusTotal engines: {{3}}\n- Shells (cmd, PowerShell, SQLPS) SQL Server or its Agent started, in the host's Sysmon log: {{4}} (among the first 200 of its children there; maintenance jobs start them by design: read the command lines)\n- Failed SQL Server logins (event 18456) in Wazuh, last 24 hours: {{5}} (hundreds, above all for sa from one public address, is the brute force these intrusions start with)\n- Failed SQL Server logins in the host's own Application log: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "sql_tools_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "sql_other",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "sql_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "sql_shells_ep",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "failed_logins",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "login_failures_ep",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Accounts, payloads and what to do:\n- SQL Server services running as a named account (a domain or local user, not a virtual account): {{1}} (its password is exposed to anyone who ran commands as it)\n- Executables and scripts created in SQL Server's service profiles (NTFS change journal: where xp_cmdshell downloads land): {{2}}\n- Download sources (public IPs, URL hosts) in the commands that VirusTotal flags malicious: {{3}}\n- Earlier cases involving this host: {{4}}\nIf command execution through SQL Server is confirmed: keep the SQL Server error log and the Application log before changing anything; find the login that ran the commands and how it got in (failed logins for sa from public addresses: close port 1433 to the internet); switch xp_cmdshell, Ole Automation Procedures and CLR back off and clr strict security back on (sp_configure); review SQL Agent jobs and their steps (msdb sysjobs, sysjobsteps) and CLR assemblies (sys.assemblies) created recently and remove those nobody made; reset the passwords of sa, every sysadmin login and the SQL service account; delete the payloads the commands downloaded and look for their persistence (services, scheduled tasks, Run keys); and check every other SQL Server that shares these logins.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "named_accounts",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "profile_files",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "dl_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source1": {
+            "node": "sql_commands",
+            "path": "events"
+          },
+          "source2": {
+            "node": "sql_identity_recon",
+            "path": "events"
+          },
+          "source3": {
+            "node": "sql_config",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 6880,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "sql_commands_ep",
+            "path": "items"
+          },
+          "source2": {
+            "node": "config_enabled_ep",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sql_tools_found",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sql_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 7280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 7280,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "sql-server-command-execution-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 8080,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1505.001"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 8080,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1059.003"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 8080,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "question": "SQL Server ran operating system commands on this host (xp_cmdshell, a CLR procedure or an Agent job: see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 8880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 8880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 8880,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 9680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 10080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 10480,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 9280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 9680,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7680,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "sql-server-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sql_children",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sql_commands",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sql_identity_recon",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sql_config",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "failed_logins",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sql_app_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sql_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sql_procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sql_services",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "dropped_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "p_sqlservr"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "p_sqlagent"
+      },
+      {
+        "source": "p_sqlservr",
+        "target": "sql_children_ep"
+      },
+      {
+        "source": "p_sqlagent",
+        "target": "sql_children_ep"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_whoami"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_netuser"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_net1user"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_netgroup"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_localgroup"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_systeminfo"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_ipconfig"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_nltest"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_certutil"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_bitsadmin"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_downloadstring"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_b64"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_enc_jab"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_enc_sqb"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_enc_suvy"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_encoded"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_ejab"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_ecjab"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_mshta"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_regsvr"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_rundll"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_regsave"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_vssadmin"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_wbadmin"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_bcdedit"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_shadowcopy"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_schtasks"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_addmp"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "k_setmp"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "d_public"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "d_wintemp"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "d_perflogs"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "d_profiles"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "d_apptemp"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "d_programdata"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "w_downloadfile"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "w_webclient"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "w_iwr"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "w_irm"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "w_bits"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "w_iwr_short"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "w_curl"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "w_curlexe"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "w_wget"
+      },
+      {
+        "source": "w_downloadfile",
+        "target": "sql_downloads_ep_0_0"
+      },
+      {
+        "source": "w_webclient",
+        "target": "sql_downloads_ep_0_0"
+      },
+      {
+        "source": "w_iwr",
+        "target": "sql_downloads_ep_0_0"
+      },
+      {
+        "source": "w_irm",
+        "target": "sql_downloads_ep_0_0"
+      },
+      {
+        "source": "w_bits",
+        "target": "sql_downloads_ep_0_1"
+      },
+      {
+        "source": "w_iwr_short",
+        "target": "sql_downloads_ep_0_1"
+      },
+      {
+        "source": "w_curl",
+        "target": "sql_downloads_ep_0_1"
+      },
+      {
+        "source": "w_curlexe",
+        "target": "sql_downloads_ep_0_1"
+      },
+      {
+        "source": "w_wget",
+        "target": "sql_downloads_ep_0_2"
+      },
+      {
+        "source": "sql_downloads_ep_0_0",
+        "target": "sql_downloads_ep"
+      },
+      {
+        "source": "sql_downloads_ep_0_1",
+        "target": "sql_downloads_ep"
+      },
+      {
+        "source": "sql_downloads_ep_0_2",
+        "target": "sql_downloads_ep"
+      },
+      {
+        "source": "sql_downloads_ep",
+        "target": "y_iex"
+      },
+      {
+        "source": "sql_downloads_ep",
+        "target": "y_invoke"
+      },
+      {
+        "source": "sql_downloads_ep",
+        "target": "y_ps1"
+      },
+      {
+        "source": "sql_downloads_ep",
+        "target": "y_dll"
+      },
+      {
+        "source": "sql_downloads_ep",
+        "target": "y_hta"
+      },
+      {
+        "source": "sql_downloads_ep",
+        "target": "y_vbs"
+      },
+      {
+        "source": "sql_downloads_ep",
+        "target": "y_bat"
+      },
+      {
+        "source": "sql_downloads_ep",
+        "target": "y_public"
+      },
+      {
+        "source": "sql_downloads_ep",
+        "target": "y_wintemp"
+      },
+      {
+        "source": "sql_downloads_ep",
+        "target": "y_apptemp"
+      },
+      {
+        "source": "sql_downloads_ep",
+        "target": "y_programdata"
+      },
+      {
+        "source": "sql_downloads_ep",
+        "target": "y_perflogs"
+      },
+      {
+        "source": "y_iex",
+        "target": "sql_payloads_ep_0_0"
+      },
+      {
+        "source": "y_invoke",
+        "target": "sql_payloads_ep_0_0"
+      },
+      {
+        "source": "y_ps1",
+        "target": "sql_payloads_ep_0_0"
+      },
+      {
+        "source": "y_dll",
+        "target": "sql_payloads_ep_0_0"
+      },
+      {
+        "source": "y_hta",
+        "target": "sql_payloads_ep_0_1"
+      },
+      {
+        "source": "y_vbs",
+        "target": "sql_payloads_ep_0_1"
+      },
+      {
+        "source": "y_bat",
+        "target": "sql_payloads_ep_0_1"
+      },
+      {
+        "source": "y_public",
+        "target": "sql_payloads_ep_0_1"
+      },
+      {
+        "source": "y_wintemp",
+        "target": "sql_payloads_ep_0_2"
+      },
+      {
+        "source": "y_apptemp",
+        "target": "sql_payloads_ep_0_2"
+      },
+      {
+        "source": "y_programdata",
+        "target": "sql_payloads_ep_0_2"
+      },
+      {
+        "source": "y_perflogs",
+        "target": "sql_payloads_ep_0_2"
+      },
+      {
+        "source": "sql_payloads_ep_0_0",
+        "target": "sql_payloads_ep"
+      },
+      {
+        "source": "sql_payloads_ep_0_1",
+        "target": "sql_payloads_ep"
+      },
+      {
+        "source": "sql_payloads_ep_0_2",
+        "target": "sql_payloads_ep"
+      },
+      {
+        "source": "k_whoami",
+        "target": "sql_commands_pf_0_0"
+      },
+      {
+        "source": "k_netuser",
+        "target": "sql_commands_pf_0_0"
+      },
+      {
+        "source": "k_net1user",
+        "target": "sql_commands_pf_0_0"
+      },
+      {
+        "source": "k_netgroup",
+        "target": "sql_commands_pf_0_0"
+      },
+      {
+        "source": "k_localgroup",
+        "target": "sql_commands_pf_0_1"
+      },
+      {
+        "source": "k_systeminfo",
+        "target": "sql_commands_pf_0_1"
+      },
+      {
+        "source": "k_ipconfig",
+        "target": "sql_commands_pf_0_1"
+      },
+      {
+        "source": "k_nltest",
+        "target": "sql_commands_pf_0_1"
+      },
+      {
+        "source": "k_certutil",
+        "target": "sql_commands_pf_0_2"
+      },
+      {
+        "source": "k_bitsadmin",
+        "target": "sql_commands_pf_0_2"
+      },
+      {
+        "source": "k_downloadstring",
+        "target": "sql_commands_pf_0_2"
+      },
+      {
+        "source": "k_b64",
+        "target": "sql_commands_pf_0_2"
+      },
+      {
+        "source": "k_enc_jab",
+        "target": "sql_commands_pf_0_3"
+      },
+      {
+        "source": "k_enc_sqb",
+        "target": "sql_commands_pf_0_3"
+      },
+      {
+        "source": "k_enc_suvy",
+        "target": "sql_commands_pf_0_3"
+      },
+      {
+        "source": "k_encoded",
+        "target": "sql_commands_pf_0_3"
+      },
+      {
+        "source": "k_ejab",
+        "target": "sql_commands_pf_0_4"
+      },
+      {
+        "source": "k_ecjab",
+        "target": "sql_commands_pf_0_4"
+      },
+      {
+        "source": "k_mshta",
+        "target": "sql_commands_pf_0_4"
+      },
+      {
+        "source": "k_regsvr",
+        "target": "sql_commands_pf_0_4"
+      },
+      {
+        "source": "k_rundll",
+        "target": "sql_commands_pf_0_5"
+      },
+      {
+        "source": "k_regsave",
+        "target": "sql_commands_pf_0_5"
+      },
+      {
+        "source": "k_vssadmin",
+        "target": "sql_commands_pf_0_5"
+      },
+      {
+        "source": "k_wbadmin",
+        "target": "sql_commands_pf_0_5"
+      },
+      {
+        "source": "k_bcdedit",
+        "target": "sql_commands_pf_0_6"
+      },
+      {
+        "source": "k_shadowcopy",
+        "target": "sql_commands_pf_0_6"
+      },
+      {
+        "source": "k_schtasks",
+        "target": "sql_commands_pf_0_6"
+      },
+      {
+        "source": "k_addmp",
+        "target": "sql_commands_pf_0_6"
+      },
+      {
+        "source": "k_setmp",
+        "target": "sql_commands_pf_0_7"
+      },
+      {
+        "source": "d_public",
+        "target": "sql_commands_pf_0_7"
+      },
+      {
+        "source": "d_wintemp",
+        "target": "sql_commands_pf_0_7"
+      },
+      {
+        "source": "d_perflogs",
+        "target": "sql_commands_pf_0_7"
+      },
+      {
+        "source": "d_profiles",
+        "target": "sql_commands_pf_0_8"
+      },
+      {
+        "source": "d_apptemp",
+        "target": "sql_commands_pf_0_8"
+      },
+      {
+        "source": "d_programdata",
+        "target": "sql_commands_pf_0_8"
+      },
+      {
+        "source": "sql_payloads_ep",
+        "target": "sql_commands_pf_0_8"
+      },
+      {
+        "source": "sql_commands_pf_0_0",
+        "target": "sql_commands_pf_1_0"
+      },
+      {
+        "source": "sql_commands_pf_0_1",
+        "target": "sql_commands_pf_1_0"
+      },
+      {
+        "source": "sql_commands_pf_0_2",
+        "target": "sql_commands_pf_1_0"
+      },
+      {
+        "source": "sql_commands_pf_0_3",
+        "target": "sql_commands_pf_1_0"
+      },
+      {
+        "source": "sql_commands_pf_0_4",
+        "target": "sql_commands_pf_1_1"
+      },
+      {
+        "source": "sql_commands_pf_0_5",
+        "target": "sql_commands_pf_1_1"
+      },
+      {
+        "source": "sql_commands_pf_0_6",
+        "target": "sql_commands_pf_1_1"
+      },
+      {
+        "source": "sql_commands_pf_0_7",
+        "target": "sql_commands_pf_1_1"
+      },
+      {
+        "source": "sql_commands_pf_0_8",
+        "target": "sql_commands_pf_1_2"
+      },
+      {
+        "source": "sql_commands_pf_1_0",
+        "target": "sql_commands_pf"
+      },
+      {
+        "source": "sql_commands_pf_1_1",
+        "target": "sql_commands_pf"
+      },
+      {
+        "source": "sql_commands_pf_1_2",
+        "target": "sql_commands_pf"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "kw_enc_jab"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "kw_ejab"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "kw_encoded"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "kw_b64"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "kw_downloadstring"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "kw_vssadmin"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "kw_wbadmin"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "kw_bcdedit"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "kw_regsave"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "kw_nltest"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "kw_localgroup"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "kw_netuser"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "kw_bitsadmin"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "kw_certutil"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "kw_systeminfo"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "kw_whoami"
+      },
+      {
+        "source": "kw_enc_jab",
+        "target": "kw_rows_0_0"
+      },
+      {
+        "source": "kw_ejab",
+        "target": "kw_rows_0_0"
+      },
+      {
+        "source": "kw_encoded",
+        "target": "kw_rows_0_0"
+      },
+      {
+        "source": "kw_b64",
+        "target": "kw_rows_0_0"
+      },
+      {
+        "source": "kw_downloadstring",
+        "target": "kw_rows_0_1"
+      },
+      {
+        "source": "kw_vssadmin",
+        "target": "kw_rows_0_1"
+      },
+      {
+        "source": "kw_wbadmin",
+        "target": "kw_rows_0_1"
+      },
+      {
+        "source": "kw_bcdedit",
+        "target": "kw_rows_0_1"
+      },
+      {
+        "source": "kw_regsave",
+        "target": "kw_rows_0_2"
+      },
+      {
+        "source": "kw_nltest",
+        "target": "kw_rows_0_2"
+      },
+      {
+        "source": "kw_localgroup",
+        "target": "kw_rows_0_2"
+      },
+      {
+        "source": "kw_netuser",
+        "target": "kw_rows_0_2"
+      },
+      {
+        "source": "kw_bitsadmin",
+        "target": "kw_rows_0_3"
+      },
+      {
+        "source": "kw_certutil",
+        "target": "kw_rows_0_3"
+      },
+      {
+        "source": "kw_systeminfo",
+        "target": "kw_rows_0_3"
+      },
+      {
+        "source": "kw_whoami",
+        "target": "kw_rows_0_3"
+      },
+      {
+        "source": "kw_rows_0_0",
+        "target": "kw_rows"
+      },
+      {
+        "source": "kw_rows_0_1",
+        "target": "kw_rows"
+      },
+      {
+        "source": "kw_rows_0_2",
+        "target": "kw_rows"
+      },
+      {
+        "source": "kw_rows_0_3",
+        "target": "kw_rows"
+      },
+      {
+        "source": "kw_rows",
+        "target": "b_sqlservr"
+      },
+      {
+        "source": "kw_rows",
+        "target": "b_sqlagent"
+      },
+      {
+        "source": "b_sqlservr",
+        "target": "sql_commands_kw"
+      },
+      {
+        "source": "b_sqlagent",
+        "target": "sql_commands_kw"
+      },
+      {
+        "source": "sql_commands_pf",
+        "target": "sql_commands_ep"
+      },
+      {
+        "source": "sql_commands_kw",
+        "target": "sql_commands_ep"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "s_cmd"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "s_powershell"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "s_pwsh"
+      },
+      {
+        "source": "sql_children_ep",
+        "target": "s_sqlps"
+      },
+      {
+        "source": "s_cmd",
+        "target": "sql_shells_ep"
+      },
+      {
+        "source": "s_powershell",
+        "target": "sql_shells_ep"
+      },
+      {
+        "source": "s_pwsh",
+        "target": "sql_shells_ep"
+      },
+      {
+        "source": "s_sqlps",
+        "target": "sql_shells_ep"
+      },
+      {
+        "source": "sql_app_log",
+        "target": "config_events"
+      },
+      {
+        "source": "sql_app_log",
+        "target": "login_failures_ep"
+      },
+      {
+        "source": "config_events",
+        "target": "c_xpcmdshell"
+      },
+      {
+        "source": "config_events",
+        "target": "c_ole"
+      },
+      {
+        "source": "config_events",
+        "target": "c_clr"
+      },
+      {
+        "source": "config_events",
+        "target": "c_strict"
+      },
+      {
+        "source": "config_events",
+        "target": "c_external"
+      },
+      {
+        "source": "c_xpcmdshell",
+        "target": "config_enabled_ep_0_0"
+      },
+      {
+        "source": "c_ole",
+        "target": "config_enabled_ep_0_0"
+      },
+      {
+        "source": "c_clr",
+        "target": "config_enabled_ep_0_0"
+      },
+      {
+        "source": "c_strict",
+        "target": "config_enabled_ep_0_0"
+      },
+      {
+        "source": "c_external",
+        "target": "config_enabled_ep_0_1"
+      },
+      {
+        "source": "config_enabled_ep_0_0",
+        "target": "config_enabled_ep"
+      },
+      {
+        "source": "config_enabled_ep_0_1",
+        "target": "config_enabled_ep"
+      },
+      {
+        "source": "sql_tools",
+        "target": "sql_tools_found"
+      },
+      {
+        "source": "sql_procs",
+        "target": "sql_not_0"
+      },
+      {
+        "source": "sql_not_0",
+        "target": "sql_not_1"
+      },
+      {
+        "source": "sql_not_1",
+        "target": "sql_not_2"
+      },
+      {
+        "source": "sql_not_2",
+        "target": "sql_not_3"
+      },
+      {
+        "source": "sql_not_3",
+        "target": "sql_not_4"
+      },
+      {
+        "source": "sql_not_4",
+        "target": "sql_not_5"
+      },
+      {
+        "source": "sql_not_5",
+        "target": "sql_not_6"
+      },
+      {
+        "source": "sql_not_6",
+        "target": "sql_not_7"
+      },
+      {
+        "source": "sql_not_7",
+        "target": "sql_not_8"
+      },
+      {
+        "source": "sql_not_8",
+        "target": "sql_not_9"
+      },
+      {
+        "source": "sql_not_9",
+        "target": "sql_other"
+      },
+      {
+        "source": "sql_other",
+        "target": "sql_vt"
+      },
+      {
+        "source": "sql_vt",
+        "target": "sql_malicious"
+      },
+      {
+        "source": "sql_services",
+        "target": "named_1"
+      },
+      {
+        "source": "named_1",
+        "target": "named_2"
+      },
+      {
+        "source": "named_2",
+        "target": "named_accounts"
+      },
+      {
+        "source": "dropped_files",
+        "target": "u_profile_mssql"
+      },
+      {
+        "source": "dropped_files",
+        "target": "u_profile_agent"
+      },
+      {
+        "source": "dropped_files",
+        "target": "u_profile_agent2"
+      },
+      {
+        "source": "dropped_files",
+        "target": "u_users_mssql"
+      },
+      {
+        "source": "dropped_files",
+        "target": "u_users_agent"
+      },
+      {
+        "source": "u_profile_mssql",
+        "target": "profile_paths_0_0"
+      },
+      {
+        "source": "u_profile_agent",
+        "target": "profile_paths_0_0"
+      },
+      {
+        "source": "u_profile_agent2",
+        "target": "profile_paths_0_0"
+      },
+      {
+        "source": "u_users_mssql",
+        "target": "profile_paths_0_0"
+      },
+      {
+        "source": "u_users_agent",
+        "target": "profile_paths_0_1"
+      },
+      {
+        "source": "profile_paths_0_0",
+        "target": "profile_paths"
+      },
+      {
+        "source": "profile_paths_0_1",
+        "target": "profile_paths"
+      },
+      {
+        "source": "profile_paths",
+        "target": "profile_files"
+      },
+      {
+        "source": "sql_commands",
+        "target": "dl_ip_siem"
+      },
+      {
+        "source": "dl_ip_siem",
+        "target": "dl_ip_siem_found"
+      },
+      {
+        "source": "sql_commands",
+        "target": "dl_domain_siem"
+      },
+      {
+        "source": "dl_domain_siem",
+        "target": "dl_domain_siem_found"
+      },
+      {
+        "source": "sql_commands_ep",
+        "target": "dl_ip_ep"
+      },
+      {
+        "source": "dl_ip_ep",
+        "target": "dl_ip_ep_found"
+      },
+      {
+        "source": "sql_commands_ep",
+        "target": "dl_domain_ep"
+      },
+      {
+        "source": "dl_domain_ep",
+        "target": "dl_domain_ep_found"
+      },
+      {
+        "source": "dl_ip_siem_found",
+        "target": "dl_sources"
+      },
+      {
+        "source": "dl_domain_siem_found",
+        "target": "dl_sources"
+      },
+      {
+        "source": "dl_sources",
+        "target": "dl_vt"
+      },
+      {
+        "source": "dl_vt",
+        "target": "dl_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "sql_children",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sql_commands",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sql_identity_recon",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sql_config",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "failed_logins",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sql_app_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sql_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sql_procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sql_services",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "dropped_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

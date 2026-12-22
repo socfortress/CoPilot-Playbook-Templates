@@ -1,0 +1,3086 @@
+{
+  "schema_version": 1,
+  "slug": "windows-powershell-4104-amsi-bypass",
+  "name": "PowerShell 4104: AMSI bypass and logging evasion",
+  "description": "Use it on a PowerShell script block alert (event 4104) about an AMSI bypass (amsiInitFailed, AmsiScanBuffer, AmsiUtils), ETW patching or PowerShell logging switched off. It searches the host's Wazuh events for AMSI bypasses in script blocks and Defender's AMSI provider deleted (24 hours), ETW patched or its PowerShell and .NET providers taken away, and script block or module logging switched off outside Group Policy (7 days); reads the same markers from the host's own PowerShell log and the AMSI, ETW and logging switches from its Sysmon log; checks whether .NET ETW is off now in a running process or the registry; looks up in VirusTotal the domains the bypass blocks download from; and notes the logging policy now, PowerShell 2.0 launches, the payloads that ran around the bypass and earlier cases. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. An administrator enabling logging (value 1) never counts. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "amsi_bypass",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:(1116 OR 1117) AND data_win_eventdata_fWLink:(*AmsiTamper* OR *AMSITamper* OR *AmsiBypass* OR *AMSIBypass* OR *AMSI_Patch* OR *Amsi_Patch* OR *AmsiPatch* OR *AMSIPatch*)) OR (data_win_system_eventID:4104 AND (data_win_eventdata_scriptBlockText:(*amsiInitFailed* OR *AmsiInitFailed* OR *amsiinitfailed* OR *AMSIINITFAILED* OR *iInitFailed* OR *AmsiUtils* OR *amsiUtils* OR *amsiutils* OR *AMSIUTILS* OR *siUtils* OR *AmsiScanBuffer* OR *amsiScanBuffer* OR *amsiscanbuffer* OR *AMSISCANBUFFER* OR *ScanBuffer* OR *amsiContext* OR *AmsiContext* OR *amsiSession* OR *AmsiOpenSession* OR *AmsiScanString* OR *amsiScanString*) OR (data_win_eventdata_scriptBlockText:(*AMSI*Providers* OR *amsi*providers* OR *Amsi*Providers*) AND data_win_eventdata_scriptBlockText:(*Remove-Item* OR *remove-item* OR *REMOVE-ITEM* OR *Remove-ItemProperty*)))) OR (data_win_system_eventID:12 AND data_win_eventdata_eventType:DeleteKey AND data_win_eventdata_targetObject:(*AMSI*Providers* OR *amsi*providers* OR *Amsi*Providers*) AND NOT data_win_eventdata_image:(*\\\\msiexec.exe OR *\\\\MsiExec.exe OR *\\\\MSIEXEC.EXE OR *\\\\MsMpEng.exe OR *\\\\MSMPENG.EXE OR *\\\\TrustedInstaller.exe OR *\\\\TiWorker.exe)) OR (data_win_system_eventID:13 AND data_win_eventdata_targetObject:(*Windows?Script*Settings*AmsiEnable) AND data_win_eventdata_details:(DWORD?\\(0x00000000\\) OR 0))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "etw_tamper",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:4104 AND data_win_eventdata_scriptBlockText:(*EtwEventWrite* OR *etwEventWrite* OR *etweventwrite* OR *ETWEVENTWRITE* OR *NtTraceEvent* OR *ntTraceEvent* OR *nttraceevent* OR *PSEtwLogProvider* OR *psetwlogprovider* OR *PsEtwLogProvider* OR *Remove-EtwTraceProvider* OR *remove-etwtraceprovider* OR *COMPlus_ETWEnabled* OR *complus_etwenabled* OR *COMPLUS_ETWENABLED*)) OR (data_win_system_eventID:1 AND ((data_win_eventdata_commandLine:(*logman* OR *LOGMAN* OR *Logman*) AND data_win_eventdata_commandLine:(*EventLog-* OR *eventlog-* OR *EVENTLOG-* OR *Eventlog-* OR *DefenderApiLogger* OR *DefenderAuditLogger*) AND data_win_eventdata_commandLine:(*\\-\\-p?* OR *?stop?* OR *?Stop?* OR *?STOP?* OR *?delete?* OR *?Delete?* OR *?DELETE?*)) OR data_win_eventdata_commandLine:(*Remove-EtwTraceProvider* OR *COMPlus_ETWEnabled\\=0* OR *COMPlus_ETWEnabled?\\=?0*))) OR (data_win_system_eventID:13 AND (data_win_eventdata_targetObject:(*ETWEnabled OR *EtwEnabled OR *ETWenabled) OR data_win_eventdata_targetObject:(*Autologger*a0c1853b*Enabled OR *Autologger*A0C1853B*Enabled OR *AutoLogger*a0c1853b*Enabled)) AND data_win_eventdata_details:(DWORD?\\(0x00000000\\) OR 0))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "logging_off",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:4104 AND (data_win_eventdata_scriptBlockText:(*cachedGroupPolicySettings* OR *CachedGroupPolicySettings* OR *cachedgrouppolicysettings*) OR data_win_eventdata_scriptBlockText:(*EnableScriptBlockLogging?-?alue?0* OR *EnableScriptBlockLogging??-?alue?0* OR *EnableScriptBlockLogging???-?alue?0* OR *EnableScriptBlockLogging?\\/t?REG_DWORD?\\/d?0* OR *EnableScriptBlockLogging??\\/t?REG_DWORD?\\/d?0* OR *EnableScriptBlockLogging?,?0* OR *EnableScriptBlockLogging??,?0* OR *EnableScriptBlockLogging?,0* OR *EnableScriptBlockLogging??,0* OR *EnableScriptBlockLogging?\\]?\\=?0* OR *EnableScriptBlockLogging??\\]?\\=?0* OR *EnableScriptBlockLogging?\\]\\=0* OR *EnableScriptBlockLogging??\\]\\=0* OR *EnableScriptBlockLogging?\\]\\=?0* OR *EnableScriptBlockLogging??\\]\\=?0*) OR (data_win_eventdata_scriptBlockText:(*signatures?,* OR *signatures??,* OR *Signatures?,* OR *Signatures??,*) AND data_win_eventdata_scriptBlockText:(*NonPublic* OR *nonpublic*) AND data_win_eventdata_scriptBlockText:(*ScriptBlock* OR *scriptblock*)))) OR (data_win_system_eventID:13 AND data_win_eventdata_targetObject:(*EnableScriptBlockLogging OR *EnableModuleLogging) AND data_win_eventdata_details:(DWORD?\\(0x00000000\\) OR 0) AND NOT data_win_eventdata_image:(*\\\\svchost.exe OR *\\\\SVCHOST.EXE)) OR (data_win_system_eventID:12 AND data_win_eventdata_eventType:DeleteValue AND data_win_eventdata_targetObject:*EnableScriptBlockLogging AND NOT data_win_eventdata_image:(*\\\\svchost.exe OR *\\\\SVCHOST.EXE)) OR (data_win_system_eventID:1 AND data_win_eventdata_commandLine:(*wevtutil* OR *WEVTUTIL* OR *Wevtutil*) AND data_win_eventdata_commandLine:(*PowerShell* OR *powershell*) AND data_win_eventdata_commandLine:(*\\/e\\:false* OR *\\/E\\:false* OR *\\/e\\:False* OR *\\/E\\:False* OR *\\/enabled\\:false* OR *wevtutil?cl?* OR *wevtutil.exe?cl?* OR *wevtutil.exe??cl?* OR *WEVTUTIL?CL?* OR *WEVTUTIL.EXE?CL?* OR *wevtutil?clear-log* OR *wevtutil.exe?clear-log* OR *wevtutil.exe??clear-log*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ps_downgrade",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:400 AND data_win_eventdata_data:*EngineVersion\\=2.0*) OR (data_win_system_eventID:1 AND data_win_eventdata_image:(*\\\\powershell.exe OR *\\\\PowerShell.exe OR *\\\\POWERSHELL.EXE) AND data_win_eventdata_commandLine:(*-version?2* OR *-Version?2* OR *-VERSION?2* OR *-v?2?* OR *-V?2?* OR *-v?2 OR *-V?2 OR *-ve?2?* OR *-ver?2?* OR *-vers?2?*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "payloads",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4104 AND (data_win_eventdata_scriptBlockText:(*Invoke-Mimikatz* OR *Invoke-Shellcode* OR *Invoke-ReflectivePEInjection* OR *Invoke-Kerberoast* OR *Invoke-Rubeus* OR *Invoke-SharpHound* OR *Invoke-PowerShellTcp*) OR (data_win_eventdata_scriptBlockText:(*VirtualAlloc* OR *virtualalloc*) AND data_win_eventdata_scriptBlockText:(*GetDelegateForFunctionPointer* OR *getdelegateforfunctionpointer*)) OR (data_win_eventdata_scriptBlockText:(*DownloadString* OR *downloadstring* OR *DownloadData* OR *downloaddata*) AND data_win_eventdata_scriptBlockText:(*iex?\\(* OR *iex\\(* OR *IEX?\\(* OR *IEX\\(* OR *\\|?iex* OR *\\|iex* OR *\\|?IEX* OR *Invoke-Expression* OR *invoke-expression*)) OR (data_win_eventdata_scriptBlockText:(*Reflection.Assembly\\]\\:\\:Load* OR *reflection.assembly\\]\\:\\:load*) AND data_win_eventdata_scriptBlockText:(*FromBase64String* OR *frombase64string*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "host_blocks",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.PowershellScriptblock",
+          "parameters": "{\"env\": [{\"key\": \"LogLevel\", \"value\": \"All\"}, {\"key\": \"SearchStrings\", \"value\": \"(?i)(iinitfailed|siutils|scanbuffer|amsicontext|amsiopensession|amsiscanstring|amsi\\\\\\\\providers|etweventwrite|nttraceevent|psetwlogprovider|etwtraceprovider|etwenabled|cachedgrouppolicysettings|enablescriptblocklogging|.signatures.)\"}]}"
+        }
+      },
+      {
+        "id": "blk_amsi_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "iInitFailed"
+        }
+      },
+      {
+        "id": "blk_amsi_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "siUtils"
+        }
+      },
+      {
+        "id": "blk_amsi_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "ScanBuffer"
+        }
+      },
+      {
+        "id": "blk_amsi_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "amsiContext"
+        }
+      },
+      {
+        "id": "blk_amsi_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "AmsiOpenSession"
+        }
+      },
+      {
+        "id": "blk_amsi_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "AmsiScanString"
+        }
+      },
+      {
+        "id": "blk_amsi_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "blk_amsi_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "blk_amsi_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "blk_amsi_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "blk_amsi_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "blk_amsi_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "blk_amsi_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "blk_amsi_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "blk_amsi",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "blk_amsi_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "blk_amsi_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "blk_providers",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "AMSI\\Providers"
+        }
+      },
+      {
+        "id": "blk_providers_removed",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "blk_providers",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Remove-Item"
+        }
+      },
+      {
+        "id": "blk_etw_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "EtwEventWrite"
+        }
+      },
+      {
+        "id": "blk_etw_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "NtTraceEvent"
+        }
+      },
+      {
+        "id": "blk_etw_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "PSEtwLogProvider"
+        }
+      },
+      {
+        "id": "blk_etw_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Remove-EtwTraceProvider"
+        }
+      },
+      {
+        "id": "blk_etw_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "COMPlus_ETWEnabled"
+        }
+      },
+      {
+        "id": "blk_etw_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "blk_etw_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "blk_etw_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "blk_etw_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "blk_etw_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "blk_etw_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "blk_etw_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "blk_etw",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "blk_etw_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "blk_etw_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "blk_cached",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "cachedGroupPolicySettings"
+        }
+      },
+      {
+        "id": "blk_sbl_off_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "EnableScriptBlockLogging -Value 0"
+        }
+      },
+      {
+        "id": "blk_sbl_off_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "EnableScriptBlockLogging' -Value 0"
+        }
+      },
+      {
+        "id": "blk_sbl_off_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "EnableScriptBlockLogging\" -Value 0"
+        }
+      },
+      {
+        "id": "blk_sbl_off_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "EnableScriptBlockLogging /t REG_DWORD /d 0"
+        }
+      },
+      {
+        "id": "blk_sbl_off_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "EnableScriptBlockLogging', 0"
+        }
+      },
+      {
+        "id": "blk_sbl_off_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "EnableScriptBlockLogging\", 0"
+        }
+      },
+      {
+        "id": "blk_sbl_off_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "EnableScriptBlockLogging',0"
+        }
+      },
+      {
+        "id": "blk_sbl_off_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "EnableScriptBlockLogging'] = 0"
+        }
+      },
+      {
+        "id": "blk_sbl_off_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "EnableScriptBlockLogging\"] = 0"
+        }
+      },
+      {
+        "id": "blk_sbl_off_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "EnableScriptBlockLogging']=0"
+        }
+      },
+      {
+        "id": "blk_sbl_off_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "EnableScriptBlockLogging\"]=0"
+        }
+      },
+      {
+        "id": "blk_sbl_off_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "blk_sbl_off_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "blk_sbl_off_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "blk_sbl_off_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "blk_sbl_off_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "blk_sbl_off_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "blk_sbl_off_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "blk_sbl_off_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "blk_sbl_off_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "blk_sbl_off_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "blk_sbl_off_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "blk_sbl_off_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "blk_sbl_off_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "blk_sbl_off_w11",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "blk_sbl_off",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "blk_sbl_off_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "blk_sbl_off_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "blk_sbl_off_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "blk_sig_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "'signatures'"
+        }
+      },
+      {
+        "id": "blk_sig_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "host_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "\"signatures\""
+        }
+      },
+      {
+        "id": "blk_sig",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "blk_sig_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "blk_sig_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "blk_sig_ps",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "blk_sig",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "NonPublic"
+        }
+      },
+      {
+        "id": "blk_logging",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "blk_cached",
+            "path": "items"
+          },
+          "source2": {
+            "node": "blk_sbl_off",
+            "path": "items"
+          },
+          "source3": {
+            "node": "blk_sig_ps",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "blk_bypass",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "blk_amsi",
+            "path": "items"
+          },
+          "source2": {
+            "node": "blk_providers_removed",
+            "path": "items"
+          },
+          "source3": {
+            "node": "blk_etw",
+            "path": "items"
+          },
+          "source4": {
+            "node": "blk_logging",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sysmon_registry",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(12|13)$\"}]}"
+        }
+      },
+      {
+        "id": "reg_keys_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "ScriptBlockLogging\\EnableScriptBlockLogging"
+        }
+      },
+      {
+        "id": "reg_keys_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "ModuleLogging\\EnableModuleLogging"
+        }
+      },
+      {
+        "id": "reg_keys_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "Settings\\AmsiEnable"
+        }
+      },
+      {
+        "id": "reg_keys_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "ETWEnabled"
+        }
+      },
+      {
+        "id": "reg_keys_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "{a0c1853b-5c40-4b15-8766-3cf1c58f985a}\\Enabled"
+        }
+      },
+      {
+        "id": "reg_keys_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "reg_keys_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "reg_keys_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "reg_keys_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "reg_keys_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "reg_keys_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "reg_keys_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "reg_keys",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "reg_keys_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "reg_keys_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "reg_zero_dword",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "reg_keys",
+            "path": "items"
+          },
+          "field": "EventData.Details",
+          "operator": "contains",
+          "compare": "0x00000000"
+        }
+      },
+      {
+        "id": "reg_zero_text",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "reg_keys",
+            "path": "items"
+          },
+          "field": "EventData.Details",
+          "operator": "equals",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "reg_zero",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "reg_zero_dword",
+            "path": "items"
+          },
+          "source2": {
+            "node": "reg_zero_text",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "reg_off",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "reg_zero",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\svchost.exe"
+        }
+      },
+      {
+        "id": "reg_del_keys_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "\\AMSI\\Providers\\"
+        }
+      },
+      {
+        "id": "reg_del_keys_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_registry",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "ScriptBlockLogging\\EnableScriptBlockLogging"
+        }
+      },
+      {
+        "id": "reg_del_keys",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "reg_del_keys_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "reg_del_keys_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "reg_deleted",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "reg_del_keys",
+            "path": "items"
+          },
+          "field": "EventData.EventType",
+          "operator": "contains",
+          "compare": "Delete"
+        }
+      },
+      {
+        "id": "reg_deleted_not_gpo",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "reg_deleted",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\svchost.exe"
+        }
+      },
+      {
+        "id": "reg_deleted_not_msi",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "reg_deleted_not_gpo",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\msiexec.exe"
+        }
+      },
+      {
+        "id": "reg_deleted_by_hand",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "reg_deleted_not_msi",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\MsMpEng.exe"
+        }
+      },
+      {
+        "id": "reg_tamper",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "reg_off",
+            "path": "items"
+          },
+          "source2": {
+            "node": "reg_deleted_by_hand",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "etw_env",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Detection.EnvironmentVariables",
+          "parameters": "{\"env\": [{\"key\": \"EnvironmentVariableRegex\", \"value\": \"(?i)^(COMPlus_ETWEnabled|DOTNET_ETWEnabled)$\"}, {\"key\": \"FilterValueRegex\", \"value\": \"^0$\"}]}"
+        }
+      },
+      {
+        "id": "etw_env_var",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "etw_env",
+            "path": "results"
+          },
+          "field": "Var",
+          "operator": "contains",
+          "compare": "ETWEnabled"
+        }
+      },
+      {
+        "id": "etw_env_off",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "etw_env_var",
+            "path": "items"
+          },
+          "field": "Value",
+          "operator": "equals",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "dotnet_settings",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Registry.BackupRestore",
+          "parameters": "{\"env\": [{\"key\": \"KeyGlob\", \"value\": \"HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Microsoft\\\\.NETFramework\\\\*\"}]}"
+        }
+      },
+      {
+        "id": "dotnet_etw",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "dotnet_settings",
+            "path": "results"
+          },
+          "field": "KeyName",
+          "operator": "equals",
+          "compare": "ETWEnabled"
+        }
+      },
+      {
+        "id": "dotnet_etw_off",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "dotnet_etw",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "equals",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "etw_off_now",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "etw_env_off",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dotnet_etw_off",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "defender_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Windows Defender%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(1116|1117)$\"}]}"
+        }
+      },
+      {
+        "id": "defender_amsi_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "defender_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "AmsiTamper"
+        }
+      },
+      {
+        "id": "defender_amsi_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "defender_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "AmsiBypass"
+        }
+      },
+      {
+        "id": "defender_amsi_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "defender_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "AMSI_Patch"
+        }
+      },
+      {
+        "id": "defender_amsi_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "defender_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "AmsiPatch"
+        }
+      },
+      {
+        "id": "defender_amsi",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source1": {
+            "node": "defender_amsi_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "defender_amsi_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "defender_amsi_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "defender_amsi_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_policy",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Registry.BackupRestore",
+          "parameters": "{\"env\": [{\"key\": \"KeyGlob\", \"value\": \"HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Policies\\\\Microsoft\\\\Windows\\\\PowerShell\\\\**\"}]}"
+        }
+      },
+      {
+        "id": "sbl_policy",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6690
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_policy",
+            "path": "results"
+          },
+          "field": "KeyName",
+          "operator": "equals",
+          "compare": "EnableScriptBlockLogging"
+        }
+      },
+      {
+        "id": "sbl_policy_off",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sbl_policy",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "equals",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "bypass_web",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "blk_bypass",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "http"
+        }
+      },
+      {
+        "id": "bypass_domains",
+        "type": "extract",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "item": "ScriptBlockText"
+          },
+          "kind": "url_domain"
+        },
+        "foreach": {
+          "node": "bypass_web",
+          "path": "items"
+        }
+      },
+      {
+        "id": "siem_blocks",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 6860
+        },
+        "inputs": {
+          "source1": {
+            "node": "amsi_bypass",
+            "path": "events"
+          },
+          "source2": {
+            "node": "payloads",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "siem_web",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "siem_blocks",
+            "path": "items"
+          },
+          "field": "data_win_eventdata_scriptBlockText",
+          "operator": "contains",
+          "compare": "http"
+        }
+      },
+      {
+        "id": "siem_domains",
+        "type": "extract",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "item": "data_win_eventdata_scriptBlockText"
+          },
+          "kind": "url_domain"
+        },
+        "foreach": {
+          "node": "siem_web",
+          "path": "items"
+        }
+      },
+      {
+        "id": "domains_all",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "bypass_domains",
+            "path": "items"
+          },
+          "source2": {
+            "node": "siem_domains",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "domains",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "domains_all",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "domains_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "domains",
+          "path": "items"
+        }
+      },
+      {
+        "id": "domains_malicious",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "domains_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "AMSI bypass and logging evasion review (PowerShell 4104, script blocks) on this host:\n- AMSI bypasses in the last 24 hours (amsiInitFailed, AmsiScanBuffer patching, amsiContext, Defender's AMSI provider deleted, AMSI off for Windows Script Host, Defender detecting AMSI tampering), Wazuh: {{1}}\n- ETW tampering in the last 7 days (EtwEventWrite/NtTraceEvent patching, PSEtwLogProvider, the PowerShell provider removed from its trace session, .NET ETWEnabled set to 0), Wazuh: {{2}}\n- PowerShell logging switched off in the last 7 days (cachedGroupPolicySettings, the script block signatures cleared, EnableScriptBlockLogging or EnableModuleLogging set to 0 or deleted outside Group Policy, the channel disabled), Wazuh: {{3}}\n- Script blocks in the host's own PowerShell log that bypass AMSI, patch ETW or switch logging off: {{4}}\n- AMSI, ETW or PowerShell logging switches set to 0, or AMSI providers deleted, in the host's own Sysmon log: {{5}}\n- AMSI tampering detected by Defender, in the host's own Defender log: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "amsi_bypass",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "etw_tamper",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "logging_off",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "blk_bypass",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "reg_tamper",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "defender_amsi",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What the host looks like now, and what ran around the bypass:\n- Of the host's script blocks above, AMSI bypasses (amsiInitFailed, AmsiUtils, AmsiScanBuffer, amsiContext): {{1}}\n- Processes running now with .NET ETW switched off in their environment (COMPlus_ETWEnabled=0): {{2}}\n- .NET ETW switched off machine-wide now (.NETFramework ETWEnabled = 0): {{3}}\n- Script block logging set to 0 by policy now (an organisation may choose it; with the findings above it is the attacker's): {{4}}\n- PowerShell 2.0 started in the last 24 hours (no AMSI and no script block logging at all), Wazuh: {{5}}\n- Payload script blocks in the last 24 hours (Invoke-Mimikatz, shellcode loaders, download cradles, reflective loads), Wazuh: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "blk_amsi",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "etw_env_off",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "dotnet_etw_off",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "sbl_policy_off",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "ps_downgrade",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "payloads",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Next steps for an AMSI bypass or logging evasion on this host:\n- Domains the bypass and payload blocks download from (each looked up in VirusTotal once): {{1}}; flagged malicious by VirusTotal engines: {{2}}. Earlier cases involving this host: {{3}}.\n- Read the bypass script blocks (and the ones right after them, same ScriptBlock ID or process) to learn the payload: an AMSI bypass is only the door, what came through it is the incident.\n- Treat everything that ran in that PowerShell session as unscanned: search the host for the files, services, tasks, Run keys and WMI subscriptions it may have created, and other hosts for the same script block text.\n- Put the switches back: delete COMPlus_ETWEnabled and the ETWEnabled value, restore Defender's AMSI provider (repair or update Defender), set EnableScriptBlockLogging and EnableModuleLogging to 1 by policy, re-enable the PowerShell channel.\n- Block the malicious domains at the proxy and firewall; reset the password of the account that ran PowerShell; remove PowerShell 2.0 (Disable-WindowsOptionalFeature MicrosoftWindowsPowerShellV2Root) and use Constrained Language Mode where you can.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "domains",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "domains_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 7030
+        },
+        "inputs": {
+          "source1": {
+            "node": "amsi_bypass",
+            "path": "events"
+          },
+          "source2": {
+            "node": "etw_tamper",
+            "path": "events"
+          },
+          "source3": {
+            "node": "logging_off",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "blk_bypass",
+            "path": "items"
+          },
+          "source2": {
+            "node": "reg_tamper",
+            "path": "items"
+          },
+          "source3": {
+            "node": "etw_off_now",
+            "path": "items"
+          },
+          "source4": {
+            "node": "defender_amsi",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "domains_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "amsi-bypass-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1562.001"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1562.006"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 7280,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "question": "An AMSI bypass or PowerShell logging evasion was found on this host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 9680,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 8880,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "amsi-bypass-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 7200
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "amsi_bypass",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "etw_tamper",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "logging_off",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ps_downgrade",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "payloads",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "host_blocks",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_registry",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "etw_env",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "dotnet_settings",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "defender_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ps_policy",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_amsi_w1"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_amsi_w2"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_amsi_w3"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_amsi_w4"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_amsi_w5"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_amsi_w6"
+      },
+      {
+        "source": "blk_amsi_w1",
+        "target": "blk_amsi_m1_1"
+      },
+      {
+        "source": "blk_amsi_w2",
+        "target": "blk_amsi_m1_1"
+      },
+      {
+        "source": "blk_amsi_w3",
+        "target": "blk_amsi_m1_1"
+      },
+      {
+        "source": "blk_amsi_w4",
+        "target": "blk_amsi_m1_1"
+      },
+      {
+        "source": "blk_amsi_w5",
+        "target": "blk_amsi_m1_2"
+      },
+      {
+        "source": "blk_amsi_w6",
+        "target": "blk_amsi_m1_2"
+      },
+      {
+        "source": "blk_amsi_m1_1",
+        "target": "blk_amsi"
+      },
+      {
+        "source": "blk_amsi_m1_2",
+        "target": "blk_amsi"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_etw_w1"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_etw_w2"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_etw_w3"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_etw_w4"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_etw_w5"
+      },
+      {
+        "source": "blk_etw_w1",
+        "target": "blk_etw_m1_1"
+      },
+      {
+        "source": "blk_etw_w2",
+        "target": "blk_etw_m1_1"
+      },
+      {
+        "source": "blk_etw_w3",
+        "target": "blk_etw_m1_1"
+      },
+      {
+        "source": "blk_etw_w4",
+        "target": "blk_etw_m1_1"
+      },
+      {
+        "source": "blk_etw_w5",
+        "target": "blk_etw_m1_2"
+      },
+      {
+        "source": "blk_etw_m1_1",
+        "target": "blk_etw"
+      },
+      {
+        "source": "blk_etw_m1_2",
+        "target": "blk_etw"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_sbl_off_w1"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_sbl_off_w2"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_sbl_off_w3"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_sbl_off_w4"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_sbl_off_w5"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_sbl_off_w6"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_sbl_off_w7"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_sbl_off_w8"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_sbl_off_w9"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_sbl_off_w10"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_sbl_off_w11"
+      },
+      {
+        "source": "blk_sbl_off_w1",
+        "target": "blk_sbl_off_m1_1"
+      },
+      {
+        "source": "blk_sbl_off_w2",
+        "target": "blk_sbl_off_m1_1"
+      },
+      {
+        "source": "blk_sbl_off_w3",
+        "target": "blk_sbl_off_m1_1"
+      },
+      {
+        "source": "blk_sbl_off_w4",
+        "target": "blk_sbl_off_m1_1"
+      },
+      {
+        "source": "blk_sbl_off_w5",
+        "target": "blk_sbl_off_m1_2"
+      },
+      {
+        "source": "blk_sbl_off_w6",
+        "target": "blk_sbl_off_m1_2"
+      },
+      {
+        "source": "blk_sbl_off_w7",
+        "target": "blk_sbl_off_m1_2"
+      },
+      {
+        "source": "blk_sbl_off_w8",
+        "target": "blk_sbl_off_m1_2"
+      },
+      {
+        "source": "blk_sbl_off_w9",
+        "target": "blk_sbl_off_m1_3"
+      },
+      {
+        "source": "blk_sbl_off_w10",
+        "target": "blk_sbl_off_m1_3"
+      },
+      {
+        "source": "blk_sbl_off_w11",
+        "target": "blk_sbl_off_m1_3"
+      },
+      {
+        "source": "blk_sbl_off_m1_1",
+        "target": "blk_sbl_off"
+      },
+      {
+        "source": "blk_sbl_off_m1_2",
+        "target": "blk_sbl_off"
+      },
+      {
+        "source": "blk_sbl_off_m1_3",
+        "target": "blk_sbl_off"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_sig_w1"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_sig_w2"
+      },
+      {
+        "source": "blk_sig_w1",
+        "target": "blk_sig"
+      },
+      {
+        "source": "blk_sig_w2",
+        "target": "blk_sig"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "reg_keys_w1"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "reg_keys_w2"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "reg_keys_w3"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "reg_keys_w4"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "reg_keys_w5"
+      },
+      {
+        "source": "reg_keys_w1",
+        "target": "reg_keys_m1_1"
+      },
+      {
+        "source": "reg_keys_w2",
+        "target": "reg_keys_m1_1"
+      },
+      {
+        "source": "reg_keys_w3",
+        "target": "reg_keys_m1_1"
+      },
+      {
+        "source": "reg_keys_w4",
+        "target": "reg_keys_m1_1"
+      },
+      {
+        "source": "reg_keys_w5",
+        "target": "reg_keys_m1_2"
+      },
+      {
+        "source": "reg_keys_m1_1",
+        "target": "reg_keys"
+      },
+      {
+        "source": "reg_keys_m1_2",
+        "target": "reg_keys"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "reg_del_keys_w1"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "reg_del_keys_w2"
+      },
+      {
+        "source": "reg_del_keys_w1",
+        "target": "reg_del_keys"
+      },
+      {
+        "source": "reg_del_keys_w2",
+        "target": "reg_del_keys"
+      },
+      {
+        "source": "defender_log",
+        "target": "defender_amsi_w1"
+      },
+      {
+        "source": "defender_log",
+        "target": "defender_amsi_w2"
+      },
+      {
+        "source": "defender_log",
+        "target": "defender_amsi_w3"
+      },
+      {
+        "source": "defender_log",
+        "target": "defender_amsi_w4"
+      },
+      {
+        "source": "defender_amsi_w1",
+        "target": "defender_amsi"
+      },
+      {
+        "source": "defender_amsi_w2",
+        "target": "defender_amsi"
+      },
+      {
+        "source": "defender_amsi_w3",
+        "target": "defender_amsi"
+      },
+      {
+        "source": "defender_amsi_w4",
+        "target": "defender_amsi"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_providers"
+      },
+      {
+        "source": "blk_providers",
+        "target": "blk_providers_removed"
+      },
+      {
+        "source": "host_blocks",
+        "target": "blk_cached"
+      },
+      {
+        "source": "blk_sig",
+        "target": "blk_sig_ps"
+      },
+      {
+        "source": "blk_cached",
+        "target": "blk_logging"
+      },
+      {
+        "source": "blk_sbl_off",
+        "target": "blk_logging"
+      },
+      {
+        "source": "blk_sig_ps",
+        "target": "blk_logging"
+      },
+      {
+        "source": "blk_amsi",
+        "target": "blk_bypass"
+      },
+      {
+        "source": "blk_providers_removed",
+        "target": "blk_bypass"
+      },
+      {
+        "source": "blk_etw",
+        "target": "blk_bypass"
+      },
+      {
+        "source": "blk_logging",
+        "target": "blk_bypass"
+      },
+      {
+        "source": "reg_keys",
+        "target": "reg_zero_dword"
+      },
+      {
+        "source": "reg_keys",
+        "target": "reg_zero_text"
+      },
+      {
+        "source": "reg_zero_dword",
+        "target": "reg_zero"
+      },
+      {
+        "source": "reg_zero_text",
+        "target": "reg_zero"
+      },
+      {
+        "source": "reg_zero",
+        "target": "reg_off"
+      },
+      {
+        "source": "reg_del_keys",
+        "target": "reg_deleted"
+      },
+      {
+        "source": "reg_deleted",
+        "target": "reg_deleted_not_gpo"
+      },
+      {
+        "source": "reg_deleted_not_gpo",
+        "target": "reg_deleted_not_msi"
+      },
+      {
+        "source": "reg_deleted_not_msi",
+        "target": "reg_deleted_by_hand"
+      },
+      {
+        "source": "reg_off",
+        "target": "reg_tamper"
+      },
+      {
+        "source": "reg_deleted_by_hand",
+        "target": "reg_tamper"
+      },
+      {
+        "source": "etw_env",
+        "target": "etw_env_var"
+      },
+      {
+        "source": "etw_env_var",
+        "target": "etw_env_off"
+      },
+      {
+        "source": "dotnet_settings",
+        "target": "dotnet_etw"
+      },
+      {
+        "source": "dotnet_etw",
+        "target": "dotnet_etw_off"
+      },
+      {
+        "source": "etw_env_off",
+        "target": "etw_off_now"
+      },
+      {
+        "source": "dotnet_etw_off",
+        "target": "etw_off_now"
+      },
+      {
+        "source": "ps_policy",
+        "target": "sbl_policy"
+      },
+      {
+        "source": "sbl_policy",
+        "target": "sbl_policy_off"
+      },
+      {
+        "source": "blk_bypass",
+        "target": "bypass_web"
+      },
+      {
+        "source": "bypass_web",
+        "target": "bypass_domains"
+      },
+      {
+        "source": "amsi_bypass",
+        "target": "siem_blocks"
+      },
+      {
+        "source": "payloads",
+        "target": "siem_blocks"
+      },
+      {
+        "source": "siem_blocks",
+        "target": "siem_web"
+      },
+      {
+        "source": "siem_web",
+        "target": "siem_domains"
+      },
+      {
+        "source": "bypass_domains",
+        "target": "domains_all"
+      },
+      {
+        "source": "siem_domains",
+        "target": "domains_all"
+      },
+      {
+        "source": "domains_all",
+        "target": "domains"
+      },
+      {
+        "source": "domains",
+        "target": "domains_vt"
+      },
+      {
+        "source": "domains_vt",
+        "target": "domains_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "amsi_bypass",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "etw_tamper",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "logging_off",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ps_downgrade",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "payloads",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "host_blocks",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_registry",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "etw_env",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "dotnet_settings",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "defender_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ps_policy",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

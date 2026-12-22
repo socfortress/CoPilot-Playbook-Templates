@@ -1,0 +1,2122 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-7-unsigned-dll-in-system-process",
+  "name": "Sysmon 7: untrusted DLL in a system process (LSA packages, DLL hijacking)",
+  "description": "Use it on a Sysmon image load alert (event 7) naming an unsigned or invalidly signed DLL in lsass, svchost, explorer, spoolsv or winlogon, or on any alert about a security support provider, authentication package or DLL search-order hijack. It searches the host's last 7 days in Wazuh for untrusted modules loaded by LSASS, untrusted modules loaded by the other four from outside the Windows DLL folders, writes to the LSA package lists, and packages LSA loaded at boot that aren't Windows' own; lists the untrusted modules in those processes right now and the untrusted service DLLs, with their hashes looked up in VirusTotal; reads the host's own Sysmon log for the same loads and the change journal for Mimikatz's SSP password logs; and notes interactive logons and earlier cases. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "lsass_loads",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:7 AND data_win_eventdata_image:(*\\\\lsass.exe OR *\\\\LSASS.EXE) AND NOT (data_win_eventdata_signed:true AND data_win_eventdata_signatureStatus:Valid)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "host_loads",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:7 AND data_win_eventdata_image:(*\\\\svchost.exe OR *\\\\SVCHOST.EXE OR *\\\\explorer.exe OR *\\\\Explorer.EXE OR *\\\\EXPLORER.EXE OR *\\\\spoolsv.exe OR *\\\\SPOOLSV.EXE OR *\\\\winlogon.exe OR *\\\\WINLOGON.EXE) AND NOT data_win_eventdata_imageLoaded:(*\\\\System32\\\\* OR *\\\\system32\\\\* OR *\\\\SYSTEM32\\\\* OR *\\\\SysWOW64\\\\* OR *\\\\syswow64\\\\* OR *\\\\SYSWOW64\\\\* OR *\\\\WinSxS\\\\* OR *\\\\winsxs\\\\* OR *\\\\WINSXS\\\\*) AND NOT data_win_eventdata_imageLoaded:(*\\\\Program?Files* OR *\\\\PROGRAM?FILES* OR *\\\\program?files* OR *\\\\PROGRA~* OR *\\\\NativeImages_*) AND NOT (data_win_eventdata_signed:true AND data_win_eventdata_signatureStatus:Valid)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "lsa_registry",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:13 AND data_win_eventdata_targetObject:(*\\\\Lsa\\\\*Packages OR *\\\\LSA\\\\*Packages OR *\\\\lsa\\\\*Packages OR *\\\\Lsa\\\\*packages OR *\\\\lsa\\\\*packages OR *\\\\LSA\\\\*PACKAGES) AND NOT data_win_eventdata_image:(*\\\\TrustedInstaller.exe OR *\\\\TiWorker.exe OR *\\\\poqexec.exe)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "lsa_packages",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_channel:Security AND data_win_system_eventID:(4622 OR 4610) AND NOT data_win_eventdata_securityPackageName:(*\\\\kerberos.DLL* OR *\\\\kerberos.dll* OR *\\\\msv1_0.DLL* OR *\\\\msv1_0.dll* OR *\\\\negoexts.DLL* OR *\\\\negoexts.dll* OR *\\\\pku2u.DLL* OR *\\\\pku2u.dll* OR *\\\\cloudAP.DLL* OR *\\\\cloudAP.dll* OR *\\\\cloudap.DLL* OR *\\\\cloudap.dll* OR *\\\\wdigest.DLL* OR *\\\\wdigest.dll* OR *\\\\schannel.DLL* OR *\\\\schannel.dll* OR *\\\\tspkg.DLL* OR *\\\\tspkg.dll* OR *\\\\lsasrv.DLL* OR *\\\\lsasrv.dll* OR *\\\\credssp.DLL* OR *\\\\credssp.dll* OR *\\\\livessp.DLL* OR *\\\\livessp.dll*) AND NOT data_win_eventdata_authenticationPackageName:(*\\\\kerberos.DLL* OR *\\\\kerberos.dll* OR *\\\\msv1_0.DLL* OR *\\\\msv1_0.dll* OR *\\\\negoexts.DLL* OR *\\\\negoexts.dll* OR *\\\\pku2u.DLL* OR *\\\\pku2u.dll* OR *\\\\cloudAP.DLL* OR *\\\\cloudAP.dll* OR *\\\\cloudap.DLL* OR *\\\\cloudap.dll* OR *\\\\wdigest.DLL* OR *\\\\wdigest.dll* OR *\\\\schannel.DLL* OR *\\\\schannel.dll* OR *\\\\tspkg.DLL* OR *\\\\tspkg.dll* OR *\\\\lsasrv.DLL* OR *\\\\lsasrv.dll* OR *\\\\credssp.DLL* OR *\\\\credssp.dll* OR *\\\\livessp.DLL* OR *\\\\livessp.dll*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "interactive_logons",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_channel:Security AND data_win_system_eventID:4624 AND data_win_eventdata_logonType:(2 OR 10 OR 11) AND NOT data_win_eventdata_targetUserName:(DWM-* OR UMFD-*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "siem_dlls",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "lsass_loads",
+            "path": "events"
+          },
+          "source2": {
+            "node": "host_loads",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "siem_sha",
+        "type": "extract",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "sha256"
+          },
+          "kind": "sha256"
+        },
+        "foreach": {
+          "node": "siem_dlls",
+          "path": "items"
+        }
+      },
+      {
+        "id": "siem_sha_found",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "siem_sha",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "siem_unique",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "siem_sha_found",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "siem_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "siem_unique",
+          "path": "items"
+        }
+      },
+      {
+        "id": "siem_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "siem_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "lsass_modules",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.DLLs",
+          "parameters": "{\"env\": [{\"key\": \"ProcessRegex\", \"value\": \"(?i)^lsass\\\\.exe$\"}, {\"key\": \"CertificateInfo\", \"value\": \"Y\"}, {\"key\": \"Calculate_Hash\", \"value\": \"Y\"}]}"
+        }
+      },
+      {
+        "id": "lsass_untrusted",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "lsass_modules",
+            "path": "results"
+          },
+          "field": "Certinfo.Trusted",
+          "operator": "not_equals",
+          "compare": "trusted"
+        }
+      },
+      {
+        "id": "host_modules",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.DLLs",
+          "parameters": "{\"env\": [{\"key\": \"ProcessRegex\", \"value\": \"(?i)^(svchost|explorer|spoolsv|winlogon)\\\\.exe$\"}, {\"key\": \"DllRegex\", \"value\": \"(?i)^(?:\\\\\\\\\\\\\\\\[^\\\\\\\\?.]|[a-z]:\\\\\\\\(?:[^\\\\\\\\]+$|(?:[^\\\\\\\\w][^\\\\\\\\]*|w(?:|[^\\\\\\\\i][^\\\\\\\\]*|i(?:|[^\\\\\\\\n][^\\\\\\\\]*|n(?:|[^\\\\\\\\d][^\\\\\\\\]*|d(?:|[^\\\\\\\\o][^\\\\\\\\]*|o(?:|[^\\\\\\\\w][^\\\\\\\\]*|w(?:|[^\\\\\\\\s][^\\\\\\\\]*|s(?:[^\\\\\\\\][^\\\\\\\\]*))))))))\\\\\\\\|windows\\\\\\\\[^\\\\\\\\]+$|windows\\\\\\\\(?:[^\\\\\\\\sw][^\\\\\\\\]*|s(?:|[^\\\\\\\\y][^\\\\\\\\]*|y(?:|[^\\\\\\\\s][^\\\\\\\\]*|s(?:|[^\\\\\\\\tw][^\\\\\\\\]*|t(?:|[^\\\\\\\\e][^\\\\\\\\]*|e(?:|[^\\\\\\\\m][^\\\\\\\\]*|m(?:|[^\\\\\\\\3][^\\\\\\\\]*|3(?:|[^\\\\\\\\2][^\\\\\\\\]*|2(?:[^\\\\\\\\][^\\\\\\\\]*)))))|w(?:|[^\\\\\\\\o][^\\\\\\\\]*|o(?:|[^\\\\\\\\w][^\\\\\\\\]*|w(?:|[^\\\\\\\\6][^\\\\\\\\]*|6(?:|[^\\\\\\\\4][^\\\\\\\\]*|4(?:[^\\\\\\\\][^\\\\\\\\]*))))))))|w(?:|[^\\\\\\\\i][^\\\\\\\\]*|i(?:|[^\\\\\\\\n][^\\\\\\\\]*|n(?:|[^\\\\\\\\s][^\\\\\\\\]*|s(?:|[^\\\\\\\\x][^\\\\\\\\]*|x(?:|[^\\\\\\\\s][^\\\\\\\\]*|s(?:[^\\\\\\\\][^\\\\\\\\]*)))))))\\\\\\\\))\"}, {\"key\": \"CertificateInfo\", \"value\": \"Y\"}, {\"key\": \"Calculate_Hash\", \"value\": \"Y\"}]}"
+        }
+      },
+      {
+        "id": "host_not_trusted",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_modules",
+            "path": "results"
+          },
+          "field": "Certinfo.Trusted",
+          "operator": "not_equals",
+          "compare": "trusted"
+        }
+      },
+      {
+        "id": "host_outside_pf",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "host_not_trusted",
+            "path": "items"
+          },
+          "field": "ModulePath",
+          "operator": "not_contains",
+          "compare": "\\Program Files"
+        }
+      },
+      {
+        "id": "host_untrusted",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "host_outside_pf",
+            "path": "items"
+          },
+          "field": "ModulePath",
+          "operator": "not_contains",
+          "compare": "\\NativeImages_"
+        }
+      },
+      {
+        "id": "services",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Services",
+          "parameters": "{\"env\": [{\"key\": \"CertificateInfo\", \"value\": \"Y\"}, {\"key\": \"Calculate_hashes\", \"value\": \"Y\"}]}"
+        }
+      },
+      {
+        "id": "svc_not_trusted",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "services",
+            "path": "results"
+          },
+          "field": "CertinfoServiceDll.Trusted",
+          "operator": "not_equals",
+          "compare": "trusted"
+        }
+      },
+      {
+        "id": "svc_with_dll",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_not_trusted",
+            "path": "items"
+          },
+          "field": "ServiceDll",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "svc_checked",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_with_dll",
+            "path": "items"
+          },
+          "field": "CertinfoServiceDll.Trusted",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "svc_untrusted",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_checked",
+            "path": "items"
+          },
+          "field": "CertinfoServiceDll.Trusted",
+          "operator": "not_equals",
+          "compare": "error"
+        }
+      },
+      {
+        "id": "edr_dlls",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "lsass_untrusted",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_untrusted",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "edr_sha",
+        "type": "extract",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "item": "Hash.SHA256"
+          },
+          "kind": "sha256"
+        },
+        "foreach": {
+          "node": "edr_dlls",
+          "path": "items"
+        }
+      },
+      {
+        "id": "edr_sha_found",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "edr_sha",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "svc_sha",
+        "type": "extract",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "item": "HashServiceDll.SHA256"
+          },
+          "kind": "sha256"
+        },
+        "foreach": {
+          "node": "svc_untrusted",
+          "path": "items"
+        }
+      },
+      {
+        "id": "svc_sha_found",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_sha",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "edr_unique",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "edr_sha_found",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_sha_found",
+            "optional": true,
+            "default": "[]",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "edr_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "edr_unique",
+          "path": "items"
+        }
+      },
+      {
+        "id": "edr_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "edr_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "sysmon_loads",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^7$\"}]}"
+        }
+      },
+      {
+        "id": "log_untrusted_sig",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_loads",
+            "path": "results"
+          },
+          "field": "EventData.SignatureStatus",
+          "operator": "not_equals",
+          "compare": "Valid"
+        }
+      },
+      {
+        "id": "log_lsass_un",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "log_untrusted_sig",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\lsass.exe"
+        }
+      },
+      {
+        "id": "log_lsass_all",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_loads",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\lsass.exe"
+        }
+      },
+      {
+        "id": "log_lsass_sig",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "log_lsass_all",
+            "path": "items"
+          },
+          "field": "EventData.SignatureStatus",
+          "operator": "not_equals",
+          "compare": "Valid"
+        }
+      },
+      {
+        "id": "log_lsass",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_lsass_un",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_lsass_sig",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_host_un_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "log_untrusted_sig",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\svchost.exe"
+        }
+      },
+      {
+        "id": "log_host_un_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "log_untrusted_sig",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\explorer.exe"
+        }
+      },
+      {
+        "id": "log_host_un_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "log_untrusted_sig",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\spoolsv.exe"
+        }
+      },
+      {
+        "id": "log_host_un_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "log_untrusted_sig",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\winlogon.exe"
+        }
+      },
+      {
+        "id": "log_host_un",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_host_un_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_host_un_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_host_un_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_host_un_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_host_all_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_loads",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\svchost.exe"
+        }
+      },
+      {
+        "id": "log_host_all_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_loads",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\explorer.exe"
+        }
+      },
+      {
+        "id": "log_host_all_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_loads",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\spoolsv.exe"
+        }
+      },
+      {
+        "id": "log_host_all_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_loads",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\winlogon.exe"
+        }
+      },
+      {
+        "id": "log_host_all",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_host_all_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_host_all_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_host_all_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_host_all_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_host_sig",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "log_host_all",
+            "path": "items"
+          },
+          "field": "EventData.SignatureStatus",
+          "operator": "not_equals",
+          "compare": "Valid"
+        }
+      },
+      {
+        "id": "log_host_procs",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_host_un",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_host_sig",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_not_sys32",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "log_host_procs",
+            "path": "items"
+          },
+          "field": "EventData.ImageLoaded",
+          "operator": "not_contains",
+          "compare": "\\System32\\"
+        }
+      },
+      {
+        "id": "log_not_wow64",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "log_not_sys32",
+            "path": "items"
+          },
+          "field": "EventData.ImageLoaded",
+          "operator": "not_contains",
+          "compare": "\\SysWOW64\\"
+        }
+      },
+      {
+        "id": "log_not_winsxs",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "log_not_wow64",
+            "path": "items"
+          },
+          "field": "EventData.ImageLoaded",
+          "operator": "not_contains",
+          "compare": "\\WinSxS\\"
+        }
+      },
+      {
+        "id": "log_not_pf",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "log_not_winsxs",
+            "path": "items"
+          },
+          "field": "EventData.ImageLoaded",
+          "operator": "not_contains",
+          "compare": "\\Program Files"
+        }
+      },
+      {
+        "id": "log_hijack",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "log_not_pf",
+            "path": "items"
+          },
+          "field": "EventData.ImageLoaded",
+          "operator": "not_contains",
+          "compare": "\\NativeImages_"
+        }
+      },
+      {
+        "id": "log_untrusted",
+        "type": "merge",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_lsass",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_hijack",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ssp_journal",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Usn",
+          "parameters": "{\"env\": [{\"key\": \"FileNameRegex\", \"value\": \"(?i)^(mimilsa\\\\.log|kiwissp\\\\.log|mimilib\\\\.dll|mimispool\\\\.dll)$\"}]}"
+        }
+      },
+      {
+        "id": "ssp_traces",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "ssp_journal",
+            "path": "results"
+          },
+          "field": "Filename",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Untrusted DLLs in system processes, and LSA package persistence, on this host (Wazuh, last 7 days):\n- Modules loaded by lsass.exe that are unsigned or not validly signed (Sysmon 7: a security or authentication package, or a password filter): {{1}}\n- Modules not validly signed loaded by svchost, explorer, spoolsv or winlogon from outside System32/SysWOW64/WinSxS and Program Files (Sysmon 7: a search-order hijack): {{2}}\n- Writes to the LSA package lists (Security, Authentication or Notification Packages; Sysmon 13) by anything but Windows servicing: {{3}}\n- Packages LSA loaded at boot that are not Windows' own (Security 4622/4610; 0 can mean that audit policy is off): {{4}}\n- Interactive, RDP and cached logons (Security 4624: the passwords a malicious package would have seen): {{5}}\n- Distinct DLLs (by SHA-256) of the untrusted loads above that VirusTotal engines flag as malicious: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "lsass_loads",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "host_loads",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "lsa_registry",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "lsa_packages",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "interactive_logons",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "siem_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "On the host itself (Velociraptor):\n- Modules loaded in lsass.exe right now whose signature Windows doesn't trust: {{1}}\n- Modules loaded right now in svchost, explorer, spoolsv or winlogon from outside the Windows DLL folders and Program Files whose signature Windows doesn't trust: {{2}}\n- Service DLLs (ServiceDll, loaded by svchost) whose signature Windows doesn't trust: {{3}}\n- Loads by lsass.exe not validly signed, in the host's own Sysmon log: {{4}}\n- Loads by svchost, explorer, spoolsv or winlogon not validly signed from outside the Windows DLL folders and Program Files, in the host's own Sysmon log: {{5}}\n- NTFS change journal records of Mimikatz's SSP files (mimilsa.log, kiwissp.log: captured passwords; mimilib.dll, mimispool.dll; deleted files included, several records per file): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "lsass_untrusted",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "host_untrusted",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "svc_untrusted",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "log_lsass",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "log_hijack",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "ssp_traces",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Threat intel and next steps:\n- Distinct untrusted DLLs on the host now (loaded modules and service DLLs, by SHA-256) that VirusTotal engines flag as malicious: {{1}}\n- Earlier cases involving this host: {{2}}\nIf a malicious package is confirmed in LSASS (or a mimilsa.log or kiwissp.log exists): every password typed on this host since it was registered must be treated as stolen (reset the accounts that logged on interactively or over RDP, and any service accounts that run here); the Wazuh Sysmon 13 events name the process that wrote the LSA key. Keep a copy of the DLL and the logs, remove the package's name from HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa (Security Packages, Authentication Packages, Notification Packages, OSConfig\\Security Packages), reboot (LSASS can't unload a package, and the reboot also clears an in-memory memssp patch), then delete the DLL and the logs; turn on LSA protection (RunAsPPL), which refuses packages Microsoft hasn't signed. If a hijacked DLL is confirmed in svchost, explorer, spoolsv or winlogon: keep a copy, stop the service or process that loaded it, delete it (and the ServiceDll value or service that points at it), and search every host for its SHA-256 and file name.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "edr_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "lsass_loads",
+            "path": "events"
+          },
+          "source2": {
+            "node": "host_loads",
+            "path": "events"
+          },
+          "source3": {
+            "node": "lsa_registry",
+            "path": "events"
+          },
+          "source4": {
+            "node": "lsa_packages",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "lsass_untrusted",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_untrusted",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_untrusted",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 910
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_untrusted",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ssp_traces",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "untrusted-dll-in-system-process-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1574.001"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1547.005"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "question": "An untrusted DLL in a system process or a malicious LSA package was found on this host (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "system-process-dll-loads-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "lsass_loads",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "host_loads",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "lsa_registry",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "lsa_packages",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "interactive_logons",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "lsass_modules",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "host_modules",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "services",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_loads",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ssp_journal",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "lsass_loads",
+        "target": "siem_dlls"
+      },
+      {
+        "source": "host_loads",
+        "target": "siem_dlls"
+      },
+      {
+        "source": "siem_dlls",
+        "target": "siem_sha"
+      },
+      {
+        "source": "siem_sha",
+        "target": "siem_sha_found"
+      },
+      {
+        "source": "siem_sha_found",
+        "target": "siem_unique"
+      },
+      {
+        "source": "siem_unique",
+        "target": "siem_vt"
+      },
+      {
+        "source": "siem_vt",
+        "target": "siem_malicious"
+      },
+      {
+        "source": "lsass_modules",
+        "target": "lsass_untrusted"
+      },
+      {
+        "source": "host_modules",
+        "target": "host_not_trusted"
+      },
+      {
+        "source": "host_not_trusted",
+        "target": "host_outside_pf"
+      },
+      {
+        "source": "host_outside_pf",
+        "target": "host_untrusted"
+      },
+      {
+        "source": "services",
+        "target": "svc_not_trusted"
+      },
+      {
+        "source": "svc_not_trusted",
+        "target": "svc_with_dll"
+      },
+      {
+        "source": "svc_with_dll",
+        "target": "svc_checked"
+      },
+      {
+        "source": "svc_checked",
+        "target": "svc_untrusted"
+      },
+      {
+        "source": "lsass_untrusted",
+        "target": "edr_dlls"
+      },
+      {
+        "source": "host_untrusted",
+        "target": "edr_dlls"
+      },
+      {
+        "source": "edr_dlls",
+        "target": "edr_sha"
+      },
+      {
+        "source": "edr_sha",
+        "target": "edr_sha_found"
+      },
+      {
+        "source": "edr_sha_found",
+        "target": "edr_unique"
+      },
+      {
+        "source": "edr_unique",
+        "target": "edr_vt"
+      },
+      {
+        "source": "edr_vt",
+        "target": "edr_malicious"
+      },
+      {
+        "source": "svc_untrusted",
+        "target": "svc_sha"
+      },
+      {
+        "source": "svc_sha",
+        "target": "svc_sha_found"
+      },
+      {
+        "source": "sysmon_loads",
+        "target": "log_untrusted_sig"
+      },
+      {
+        "source": "log_untrusted_sig",
+        "target": "log_lsass_un"
+      },
+      {
+        "source": "sysmon_loads",
+        "target": "log_lsass_all"
+      },
+      {
+        "source": "log_lsass_all",
+        "target": "log_lsass_sig"
+      },
+      {
+        "source": "log_lsass_un",
+        "target": "log_lsass"
+      },
+      {
+        "source": "log_lsass_sig",
+        "target": "log_lsass"
+      },
+      {
+        "source": "log_untrusted_sig",
+        "target": "log_host_un_w1"
+      },
+      {
+        "source": "log_untrusted_sig",
+        "target": "log_host_un_w2"
+      },
+      {
+        "source": "log_untrusted_sig",
+        "target": "log_host_un_w3"
+      },
+      {
+        "source": "log_untrusted_sig",
+        "target": "log_host_un_w4"
+      },
+      {
+        "source": "log_host_un_w1",
+        "target": "log_host_un"
+      },
+      {
+        "source": "log_host_un_w2",
+        "target": "log_host_un"
+      },
+      {
+        "source": "log_host_un_w3",
+        "target": "log_host_un"
+      },
+      {
+        "source": "log_host_un_w4",
+        "target": "log_host_un"
+      },
+      {
+        "source": "sysmon_loads",
+        "target": "log_host_all_w1"
+      },
+      {
+        "source": "sysmon_loads",
+        "target": "log_host_all_w2"
+      },
+      {
+        "source": "sysmon_loads",
+        "target": "log_host_all_w3"
+      },
+      {
+        "source": "sysmon_loads",
+        "target": "log_host_all_w4"
+      },
+      {
+        "source": "log_host_all_w1",
+        "target": "log_host_all"
+      },
+      {
+        "source": "log_host_all_w2",
+        "target": "log_host_all"
+      },
+      {
+        "source": "log_host_all_w3",
+        "target": "log_host_all"
+      },
+      {
+        "source": "log_host_all_w4",
+        "target": "log_host_all"
+      },
+      {
+        "source": "log_host_all",
+        "target": "log_host_sig"
+      },
+      {
+        "source": "log_host_un",
+        "target": "log_host_procs"
+      },
+      {
+        "source": "log_host_sig",
+        "target": "log_host_procs"
+      },
+      {
+        "source": "log_host_procs",
+        "target": "log_not_sys32"
+      },
+      {
+        "source": "log_not_sys32",
+        "target": "log_not_wow64"
+      },
+      {
+        "source": "log_not_wow64",
+        "target": "log_not_winsxs"
+      },
+      {
+        "source": "log_not_winsxs",
+        "target": "log_not_pf"
+      },
+      {
+        "source": "log_not_pf",
+        "target": "log_hijack"
+      },
+      {
+        "source": "log_lsass",
+        "target": "log_untrusted"
+      },
+      {
+        "source": "log_hijack",
+        "target": "log_untrusted"
+      },
+      {
+        "source": "ssp_journal",
+        "target": "ssp_traces"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "lsass_loads",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "host_loads",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "lsa_registry",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "lsa_packages",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "interactive_logons",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "lsass_modules",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "host_modules",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "services",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_loads",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ssp_journal",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

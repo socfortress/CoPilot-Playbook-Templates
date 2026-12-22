@@ -1,0 +1,2630 @@
+{
+  "schema_version": 1,
+  "slug": "windows-security-4887-adcs-certificate-abuse",
+  "name": "Security 4887: AD CS certificate abuse (ESC1, ESC4, ESC6, PKINIT)",
+  "description": "Use it on a Certificate Services alert (4886 or 4887 certificate requested or issued, 4899 or 4900 template changed) on a certificate authority, or on an alert naming Certipy, Certify or ForgeCert on a workstation. It reads the host's last 24 hours in Wazuh and the CA's own Security log for a user named as a subject alternative name in a request attribute (ESC6), templates changed to let the requester name the subject or to drop manager approval (ESC4), CA permission changes and ESC1-shaped templates; finds AD CS attack tools on command lines, in PowerShell script blocks and running now (looked up in VirusTotal), certificates the domain controller refused because their SID isn't the account's, certificate logons (PKINIT) and attack certificate files on disk. It posts the findings and what to revoke and fix, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Autoenrollment, web server certificates with a DNS name and smart card logons stay quiet. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "requests",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(4886 OR 4887)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "san_upn",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(4886 OR 4887) AND data_win_eventdata_attributes:(*upn\\=* OR *UPN\\=* OR *Upn\\=*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "template_esc",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4899 AND ((data_win_eventdata_newTemplateContent:*CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT* AND NOT data_win_eventdata_templateContent:*CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT*) OR (data_win_eventdata_templateContent:*CT_FLAG_PEND_ALL_REQUESTS* AND NOT data_win_eventdata_newTemplateContent:*CT_FLAG_PEND_ALL_REQUESTS*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "adcs_tools",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:(*certipy* OR *Certipy* OR *CERTIPY* OR *ForgeCert* OR *forgecert* OR *FORGECERT* OR *ADCSPwn* OR *adcspwn* OR *ADCSPWN* OR *\\/altname* OR *\\/vulnerable* OR *\\-\\-vulnerable* OR *\\/enrolleeSuppliesSubject* OR *\\-upn?* OR *\\/certificate\\:* OR *\\/getcredentials* OR *EDITF_ATTRIBUTESUBJECTALTNAME2* OR *SAN\\:upn* OR *san\\:upn*)) OR (data_win_system_eventID:4104 AND data_win_eventdata_scriptBlockText:(*Certify.Program* OR *ForgeCert* OR *ADCSPwn* OR *EDITF_ATTRIBUTESUBJECTALTNAME2* OR *Get-SmartCardCertificate*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "pkinit",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4768 AND data_win_eventdata_preAuthType:16 AND data_win_eventdata_status:0x0 AND NOT data_win_eventdata_targetUserName:*$",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ca_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(4882|4885|4887|4890|4892|4898|4899|4900)$\"}]}"
+        }
+      },
+      {
+        "id": "e_issued",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ca_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "4887"
+        }
+      },
+      {
+        "id": "e_san_upn",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ca_log",
+            "path": "results"
+          },
+          "field": "EventData.Attributes",
+          "operator": "contains",
+          "compare": "upn="
+        }
+      },
+      {
+        "id": "e_ess_new",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ca_log",
+            "path": "results"
+          },
+          "field": "EventData.NewTemplateContent",
+          "operator": "contains",
+          "compare": "CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT"
+        }
+      },
+      {
+        "id": "e_ess_added",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "e_ess_new",
+            "path": "items"
+          },
+          "field": "EventData.TemplateContent",
+          "operator": "not_contains",
+          "compare": "CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT"
+        }
+      },
+      {
+        "id": "e_changed",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ca_log",
+            "path": "results"
+          },
+          "field": "EventData.NewTemplateContent",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "e_pend_old",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "e_changed",
+            "path": "items"
+          },
+          "field": "EventData.TemplateContent",
+          "operator": "contains",
+          "compare": "CT_FLAG_PEND_ALL_REQUESTS"
+        }
+      },
+      {
+        "id": "e_pend_removed",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "e_pend_old",
+            "path": "items"
+          },
+          "field": "EventData.NewTemplateContent",
+          "operator": "not_contains",
+          "compare": "CT_FLAG_PEND_ALL_REQUESTS"
+        }
+      },
+      {
+        "id": "e_tpl_esc",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_ess_added",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_pend_removed",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_ca_changes_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ca_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "4882"
+        }
+      },
+      {
+        "id": "e_ca_changes_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ca_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "4885"
+        }
+      },
+      {
+        "id": "e_ca_changes_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "ca_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "4890"
+        }
+      },
+      {
+        "id": "e_ca_changes_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "ca_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "4892"
+        }
+      },
+      {
+        "id": "e_ca_changes_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "ca_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "4899"
+        }
+      },
+      {
+        "id": "e_ca_changes_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "ca_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "4900"
+        }
+      },
+      {
+        "id": "e_ca_changes_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_ca_changes_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_ca_changes_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_ca_changes_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "e_ca_changes_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_ca_changes_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_ca_changes_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_ca_changes_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_ca_changes",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_ca_changes_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_ca_changes_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "t_ess",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "ca_log",
+            "path": "results"
+          },
+          "field": "EventData.TemplateContent",
+          "operator": "contains",
+          "compare": "CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT"
+        }
+      },
+      {
+        "id": "t_loaded",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "t_ess",
+            "path": "items"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "4898"
+        }
+      },
+      {
+        "id": "t_no_approval",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "t_loaded",
+            "path": "items"
+          },
+          "field": "EventData.TemplateContent",
+          "operator": "not_contains",
+          "compare": "CT_FLAG_PEND_ALL_REQUESTS"
+        }
+      },
+      {
+        "id": "t_logon_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "t_no_approval",
+            "path": "items"
+          },
+          "field": "EventData.TemplateContent",
+          "operator": "contains",
+          "compare": "1.3.6.1.5.5.7.3.2"
+        }
+      },
+      {
+        "id": "t_logon_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "t_no_approval",
+            "path": "items"
+          },
+          "field": "EventData.TemplateContent",
+          "operator": "contains",
+          "compare": "1.3.6.1.5.2.3.4"
+        }
+      },
+      {
+        "id": "t_logon_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "t_no_approval",
+            "path": "items"
+          },
+          "field": "EventData.TemplateContent",
+          "operator": "contains",
+          "compare": "1.3.6.1.4.1.311.20.2.2"
+        }
+      },
+      {
+        "id": "t_logon_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "t_no_approval",
+            "path": "items"
+          },
+          "field": "EventData.TemplateContent",
+          "operator": "contains",
+          "compare": "2.5.29.37.0"
+        }
+      },
+      {
+        "id": "t_logon",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "t_logon_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "t_logon_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "t_logon_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "t_logon_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "t_names",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "{{1}}",
+          "value1": {
+            "item": "EventData.TemplateInternalName"
+          },
+          "blank": "-"
+        },
+        "foreach": {
+          "node": "t_logon",
+          "path": "items"
+        }
+      },
+      {
+        "id": "t_vuln",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "t_names",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "kdc_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/System.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^41$\"}]}"
+        }
+      },
+      {
+        "id": "kdc_mismatch",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "kdc_log",
+            "path": "results"
+          },
+          "field": "System.Provider.Name",
+          "operator": "contains",
+          "compare": "Key-Distribution-Center"
+        }
+      },
+      {
+        "id": "sysmon",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^1$\"}]}"
+        }
+      },
+      {
+        "id": "c_tools_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "certipy"
+        }
+      },
+      {
+        "id": "c_tools_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "forgecert"
+        }
+      },
+      {
+        "id": "c_tools_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "adcspwn"
+        }
+      },
+      {
+        "id": "c_tools_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "/altname"
+        }
+      },
+      {
+        "id": "c_tools_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "/vulnerable"
+        }
+      },
+      {
+        "id": "c_tools_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "--vulnerable"
+        }
+      },
+      {
+        "id": "c_tools_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "/enrolleesuppliessubject"
+        }
+      },
+      {
+        "id": "c_tools_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-upn "
+        }
+      },
+      {
+        "id": "c_tools_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "/certificate:"
+        }
+      },
+      {
+        "id": "c_tools_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "/getcredentials"
+        }
+      },
+      {
+        "id": "c_tools_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "editf_attributesubjectaltname2"
+        }
+      },
+      {
+        "id": "c_tools_w12",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "san:upn"
+        }
+      },
+      {
+        "id": "c_tools_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "c_tools_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "c_tools_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "c_tools_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "c_tools_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "c_tools_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "c_tools_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "c_tools_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "c_tools_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "c_tools_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "c_tools_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "c_tools_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "c_tools_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "c_tools_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "c_tools_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "c_tools",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "c_tools_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "c_tools_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "c_tools_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "processes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "tools_now_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "certipy"
+        }
+      },
+      {
+        "id": "tools_now_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "adcspwn"
+        }
+      },
+      {
+        "id": "tools_now_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "forgecert"
+        }
+      },
+      {
+        "id": "tools_now_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "/altname"
+        }
+      },
+      {
+        "id": "tools_now_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "/vulnerable"
+        }
+      },
+      {
+        "id": "tools_now_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "/certificate:"
+        }
+      },
+      {
+        "id": "tools_now_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_now_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_now_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_now_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_now_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_now_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_now_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_now_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_now",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_now_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_now_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_hashed",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_now",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "tools_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "tools_hashed",
+          "path": "items"
+        }
+      },
+      {
+        "id": "tools_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "cert_files",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Usn",
+          "parameters": "{\"env\": [{\"key\": \"FileNameRegex\", \"value\": \"(?i)(\\\\.(pfx|p12|ccache|kirbi)$|certipy)\"}]}"
+        }
+      },
+      {
+        "id": "cert_attack_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "cert_files",
+            "path": "results"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": "certipy"
+        }
+      },
+      {
+        "id": "cert_attack_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "cert_files",
+            "path": "results"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": ".ccache"
+        }
+      },
+      {
+        "id": "cert_attack_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "cert_files",
+            "path": "results"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": ".kirbi"
+        }
+      },
+      {
+        "id": "cert_attack_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "cert_files",
+            "path": "results"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": "administrator"
+        }
+      },
+      {
+        "id": "cert_attack_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "cert_files",
+            "path": "results"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": "krbtgt"
+        }
+      },
+      {
+        "id": "cert_attack_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "cert_attack_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cert_attack_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cert_attack_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cert_attack_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cert_attack_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "cert_attack_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cert_attack",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "cert_attack_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cert_attack_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "AD CS certificate abuse review (Security 4887, certificate issued) of this host in Wazuh:\n- Certificate requests received or issued by this CA, last 24 hours (4886, 4887; a request and its issuance are two events): {{1}}\n- Of them, naming a user as a subject alternative name in a request attribute (SAN:upn=): {{2}}. The CA writes that identity into the certificate when EDITF_ATTRIBUTESUBJECTALTNAME2 is on (ESC6): whoever holds it logs on as that user\n- The first of them: requester {{3}}; its attributes (template, ccm: the machine the request came from, the SAN): {{4}}\n- Templates changed to let the requester name the subject, or to drop manager approval, last 7 days (4899, ESC4): {{5}}\n- AD CS attack tools on a command line or in a PowerShell script block, last 24 hours (Certipy, Certify /altname or /vulnerable, ForgeCert, ADCSPwn, Rubeus /certificate:, EDITF_ATTRIBUTESUBJECTALTNAME2 set): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "requests",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "san_upn",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "san_upn",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_requester"
+          },
+          "value4": {
+            "node": "san_upn",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_attributes"
+          },
+          "value5": {
+            "node": "template_esc",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "adcs_tools",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "The same review in the host's own event logs (they keep what Wazuh may not have received):\n- Certificates this CA issued, in its Security log (4887): {{1}}\n- Of them, naming a user as a SAN request attribute (upn=, ESC6): {{2}}\n- Templates changed to let the requester name the subject or to drop manager approval (4899, ESC4): {{3}}\n- CA permission, setting and template security changes (4882, 4885, 4890, 4892, 4899, 4900; ESC7 when a permission was given to an account that shouldn't manage the CA): {{4}}\n- AD CS attack tools on a command line (Sysmon 1): {{5}}\n- Certificates refused by this domain controller because their SID isn't the account's (KDC event 41: a certificate made out for another user): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "e_issued",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "e_san_upn",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "e_tpl_esc",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "e_ca_changes",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "c_tools",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "kdc_mismatch",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Context and next steps for the AD CS review:\n- Templates this CA loads that let any requester name the subject, allow logon (client authentication, smart card, PKINIT or any purpose) and need no manager approval (ESC1-shaped, 4898): {{1}}; the first: {{2}}\n- Kerberos logons with a certificate (PKINIT 4768) for user accounts in Wazuh, last 24 hours: {{3}} (smart card users do this daily; an account that never used a smart card is how a stolen certificate is used)\n- AD CS attack tools running now: {{4}}, of which VirusTotal engines flag as malicious: {{5}}\n- Certificate or ticket files of an attack written to disk (Certipy output, .ccache or .kirbi tickets, a certificate named after administrator or krbtgt): {{6}}\nIf abuse is confirmed: a password reset does not stop a certificate. On the CA, list what the template or the requester got (certutil -view -restrict \"RequesterName=DOMAIN\\user\" -out \"RequestID,RequesterName,UPN,CertificateTemplate\"), revoke each certificate made out for another account (certutil -revoke) and publish a new CRL so the domain controllers refuse it. Fix the cause: remove CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT or require manager approval on the template and narrow who may enroll and write it (ESC1, ESC4); turn EDITF_ATTRIBUTESUBJECTALTNAME2 off and restart Certificate Services (ESC6); undo CA permission changes (ESC7); move the domain controllers to full enforcement of strong certificate mapping (KB5014754). Then look on the domain controllers for PKINIT logons (4768) of the impersonated accounts since the issuance, reset the requesting account, and if ForgeCert was used treat the CA's private key as stolen.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "t_vuln",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "t_vuln",
+            "optional": true,
+            "default": "",
+            "path": "items.0.text"
+          },
+          "value3": {
+            "node": "pkinit",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "tools_now",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "tools_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "cert_attack",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 6180
+        },
+        "inputs": {
+          "source1": {
+            "node": "san_upn",
+            "path": "events"
+          },
+          "source2": {
+            "node": "template_esc",
+            "path": "events"
+          },
+          "source3": {
+            "node": "adcs_tools",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_san_upn",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_tpl_esc",
+            "path": "items"
+          },
+          "source3": {
+            "node": "c_tools",
+            "path": "items"
+          },
+          "source4": {
+            "node": "kdc_mismatch",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_now",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cert_attack",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "adcs-certificate-abuse-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1649"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1558"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 4480,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "question": "AD CS certificate abuse evidence was found (see the findings comments). If this host is the certificate authority or a domain controller, containing it stops certificate issuance or the domain: contain the requesting workstation from its own alert and open a case here. What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 910
+        },
+        "inputs": {
+          "tag": "adcs-certificate-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 6350
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "requests",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "san_upn",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "template_esc",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "adcs_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "pkinit",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ca_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "kdc_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "processes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "cert_files",
+        "branch": "true"
+      },
+      {
+        "source": "ca_log",
+        "target": "e_issued"
+      },
+      {
+        "source": "ca_log",
+        "target": "e_san_upn"
+      },
+      {
+        "source": "ca_log",
+        "target": "e_ess_new"
+      },
+      {
+        "source": "e_ess_new",
+        "target": "e_ess_added"
+      },
+      {
+        "source": "ca_log",
+        "target": "e_changed"
+      },
+      {
+        "source": "e_changed",
+        "target": "e_pend_old"
+      },
+      {
+        "source": "e_pend_old",
+        "target": "e_pend_removed"
+      },
+      {
+        "source": "e_ess_added",
+        "target": "e_tpl_esc"
+      },
+      {
+        "source": "e_pend_removed",
+        "target": "e_tpl_esc"
+      },
+      {
+        "source": "ca_log",
+        "target": "e_ca_changes_w1"
+      },
+      {
+        "source": "ca_log",
+        "target": "e_ca_changes_w2"
+      },
+      {
+        "source": "ca_log",
+        "target": "e_ca_changes_w3"
+      },
+      {
+        "source": "ca_log",
+        "target": "e_ca_changes_w4"
+      },
+      {
+        "source": "ca_log",
+        "target": "e_ca_changes_w5"
+      },
+      {
+        "source": "ca_log",
+        "target": "e_ca_changes_w6"
+      },
+      {
+        "source": "e_ca_changes_w1",
+        "target": "e_ca_changes_m1_1"
+      },
+      {
+        "source": "e_ca_changes_w2",
+        "target": "e_ca_changes_m1_1"
+      },
+      {
+        "source": "e_ca_changes_w3",
+        "target": "e_ca_changes_m1_1"
+      },
+      {
+        "source": "e_ca_changes_w4",
+        "target": "e_ca_changes_m1_1"
+      },
+      {
+        "source": "e_ca_changes_w5",
+        "target": "e_ca_changes_m1_2"
+      },
+      {
+        "source": "e_ca_changes_w6",
+        "target": "e_ca_changes_m1_2"
+      },
+      {
+        "source": "e_ca_changes_m1_1",
+        "target": "e_ca_changes"
+      },
+      {
+        "source": "e_ca_changes_m1_2",
+        "target": "e_ca_changes"
+      },
+      {
+        "source": "ca_log",
+        "target": "t_ess"
+      },
+      {
+        "source": "t_ess",
+        "target": "t_loaded"
+      },
+      {
+        "source": "t_loaded",
+        "target": "t_no_approval"
+      },
+      {
+        "source": "t_no_approval",
+        "target": "t_logon_w1"
+      },
+      {
+        "source": "t_no_approval",
+        "target": "t_logon_w2"
+      },
+      {
+        "source": "t_no_approval",
+        "target": "t_logon_w3"
+      },
+      {
+        "source": "t_no_approval",
+        "target": "t_logon_w4"
+      },
+      {
+        "source": "t_logon_w1",
+        "target": "t_logon"
+      },
+      {
+        "source": "t_logon_w2",
+        "target": "t_logon"
+      },
+      {
+        "source": "t_logon_w3",
+        "target": "t_logon"
+      },
+      {
+        "source": "t_logon_w4",
+        "target": "t_logon"
+      },
+      {
+        "source": "t_logon",
+        "target": "t_names"
+      },
+      {
+        "source": "t_names",
+        "target": "t_vuln"
+      },
+      {
+        "source": "kdc_log",
+        "target": "kdc_mismatch"
+      },
+      {
+        "source": "sysmon",
+        "target": "c_tools_w1"
+      },
+      {
+        "source": "sysmon",
+        "target": "c_tools_w2"
+      },
+      {
+        "source": "sysmon",
+        "target": "c_tools_w3"
+      },
+      {
+        "source": "sysmon",
+        "target": "c_tools_w4"
+      },
+      {
+        "source": "sysmon",
+        "target": "c_tools_w5"
+      },
+      {
+        "source": "sysmon",
+        "target": "c_tools_w6"
+      },
+      {
+        "source": "sysmon",
+        "target": "c_tools_w7"
+      },
+      {
+        "source": "sysmon",
+        "target": "c_tools_w8"
+      },
+      {
+        "source": "sysmon",
+        "target": "c_tools_w9"
+      },
+      {
+        "source": "sysmon",
+        "target": "c_tools_w10"
+      },
+      {
+        "source": "sysmon",
+        "target": "c_tools_w11"
+      },
+      {
+        "source": "sysmon",
+        "target": "c_tools_w12"
+      },
+      {
+        "source": "c_tools_w1",
+        "target": "c_tools_m1_1"
+      },
+      {
+        "source": "c_tools_w2",
+        "target": "c_tools_m1_1"
+      },
+      {
+        "source": "c_tools_w3",
+        "target": "c_tools_m1_1"
+      },
+      {
+        "source": "c_tools_w4",
+        "target": "c_tools_m1_1"
+      },
+      {
+        "source": "c_tools_w5",
+        "target": "c_tools_m1_2"
+      },
+      {
+        "source": "c_tools_w6",
+        "target": "c_tools_m1_2"
+      },
+      {
+        "source": "c_tools_w7",
+        "target": "c_tools_m1_2"
+      },
+      {
+        "source": "c_tools_w8",
+        "target": "c_tools_m1_2"
+      },
+      {
+        "source": "c_tools_w9",
+        "target": "c_tools_m1_3"
+      },
+      {
+        "source": "c_tools_w10",
+        "target": "c_tools_m1_3"
+      },
+      {
+        "source": "c_tools_w11",
+        "target": "c_tools_m1_3"
+      },
+      {
+        "source": "c_tools_w12",
+        "target": "c_tools_m1_3"
+      },
+      {
+        "source": "c_tools_m1_1",
+        "target": "c_tools"
+      },
+      {
+        "source": "c_tools_m1_2",
+        "target": "c_tools"
+      },
+      {
+        "source": "c_tools_m1_3",
+        "target": "c_tools"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w1"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w2"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w3"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w4"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w5"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w6"
+      },
+      {
+        "source": "tools_now_w1",
+        "target": "tools_now_m1_1"
+      },
+      {
+        "source": "tools_now_w2",
+        "target": "tools_now_m1_1"
+      },
+      {
+        "source": "tools_now_w3",
+        "target": "tools_now_m1_1"
+      },
+      {
+        "source": "tools_now_w4",
+        "target": "tools_now_m1_1"
+      },
+      {
+        "source": "tools_now_w5",
+        "target": "tools_now_m1_2"
+      },
+      {
+        "source": "tools_now_w6",
+        "target": "tools_now_m1_2"
+      },
+      {
+        "source": "tools_now_m1_1",
+        "target": "tools_now"
+      },
+      {
+        "source": "tools_now_m1_2",
+        "target": "tools_now"
+      },
+      {
+        "source": "tools_now",
+        "target": "tools_hashed"
+      },
+      {
+        "source": "tools_hashed",
+        "target": "tools_vt"
+      },
+      {
+        "source": "tools_vt",
+        "target": "tools_malicious"
+      },
+      {
+        "source": "cert_files",
+        "target": "cert_attack_w1"
+      },
+      {
+        "source": "cert_files",
+        "target": "cert_attack_w2"
+      },
+      {
+        "source": "cert_files",
+        "target": "cert_attack_w3"
+      },
+      {
+        "source": "cert_files",
+        "target": "cert_attack_w4"
+      },
+      {
+        "source": "cert_files",
+        "target": "cert_attack_w5"
+      },
+      {
+        "source": "cert_attack_w1",
+        "target": "cert_attack_m1_1"
+      },
+      {
+        "source": "cert_attack_w2",
+        "target": "cert_attack_m1_1"
+      },
+      {
+        "source": "cert_attack_w3",
+        "target": "cert_attack_m1_1"
+      },
+      {
+        "source": "cert_attack_w4",
+        "target": "cert_attack_m1_1"
+      },
+      {
+        "source": "cert_attack_w5",
+        "target": "cert_attack_m1_2"
+      },
+      {
+        "source": "cert_attack_m1_1",
+        "target": "cert_attack"
+      },
+      {
+        "source": "cert_attack_m1_2",
+        "target": "cert_attack"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "requests",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "san_upn",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "template_esc",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "adcs_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "pkinit",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ca_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "kdc_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "processes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "cert_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

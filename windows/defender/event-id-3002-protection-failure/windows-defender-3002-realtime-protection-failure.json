@@ -1,0 +1,3318 @@
+{
+  "schema_version": 1,
+  "slug": "windows-defender-3002-realtime-protection-failure",
+  "name": "Defender 3002/2001/2003: protection or update failure, tampering check",
+  "description": "Use it on a Microsoft Defender alert for a real-time protection feature that failed (3002) or a security intelligence or engine update that failed (2001, 2003). It searches the host's last 24 hours in Wazuh for the failures and for what causes them on purpose: signatures removed, Defender's minifilter unloaded, its drivers or services disabled, its engine killed, its folders locked, firewall rules or hosts entries cutting it off from updates and the cloud, and EDR-killer tools; reads the host's own Defender log for failures, recoveries and updates refused with access denied; reads the hosts file, firewall rules, Defender's services and drivers, the Prefetch for EDR-killer tools, and the drivers installed, looking up those from user-writable folders in VirusTotal. An offline host failing its updates or a feature that recovers is reported but never decides. It posts the findings, then: any evidence of tampering tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "protection_failures",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_providerName:Microsoft-Windows-Windows?Defender AND (data_win_system_eventID:5008 OR (data_win_system_eventID:3002 AND NOT data_win_system_message:*Network?Inspection?System*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "update_failures",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_providerName:Microsoft-Windows-Windows?Defender AND data_win_system_eventID:(2001 OR 2003 OR 2004 OR 2006)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sabotage_commands",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:(((*RemoveDefinitions* OR *removedefinitions* OR *REMOVEDEFINITIONS*) AND (*-All* OR *-all* OR *-ALL* OR *\\/All* OR *\\/all*) AND NOT (*SignatureUpdate* OR *signatureupdate* OR *SIGNATUREUPDATE*)) OR ((*fltmc* OR *fltMC* OR *FLTMC*) AND (*unload* OR *Unload* OR *UNLOAD* OR *detach* OR *Detach*) AND (*WdFilter* OR *wdfilter* OR *WDFILTER*)) OR ((*WinDefend* OR *windefend* OR *WINDEFEND* OR *WdFilter* OR *wdfilter* OR *WDFILTER* OR *WdBoot* OR *wdboot* OR *WdNisDrv* OR *wdnisdrv* OR *WdNisSvc* OR *wdnissvc*) AND (*sc?stop* OR *sc.exe*stop* OR *net?stop* OR *Stop-Service* OR *stop-service* OR *sc?delete* OR *sc.exe*delete* OR *start=?disabled* OR *start=disabled* OR *StartupType?Disabled* OR *\\/d?4* OR *\\/D?4* OR *-Value?4* OR *-value?4*)) OR ((*taskkill* OR *TASKKILL* OR *Stop-Process* OR *stop-process*) AND (*MsMpEng* OR *msmpeng* OR *MSMPENG* OR *NisSrv* OR *nissrv*)) OR ((*icacls* OR *ICACLS* OR *takeown* OR *TAKEOWN* OR *Set-Acl* OR *set-acl*) AND (*Windows?Defender* OR *windows?defender* OR *WINDOWS?DEFENDER* OR *Definition?Updates* OR *definition?updates*)) OR ((*netsh* OR *NETSH* OR *NetFirewallRule* OR *netfirewallrule*) AND (*MsMpEng* OR *msmpeng* OR *MSMPENG* OR *MpCmdRun* OR *mpcmdrun* OR *NisSrv* OR *MsSense* OR *SenseCncProxy*) AND (*block* OR *Block* OR *BLOCK*)) OR ((*drivers*etc*hosts* OR *DRIVERS*ETC*HOSTS*) AND (*wdcp* OR *definitionupdates* OR *DefinitionUpdates* OR *windowsupdate* OR *update.microsoft* OR *wd.microsoft* OR *smartscreen* OR *go.microsoft.com* OR *download.microsoft.com*)) OR ((*Disable-Feature* OR *disable-feature*) AND (*Windows-Defender* OR *windows-defender*)) OR (*Backstab* OR *backstab* OR *EDRSilencer* OR *edrsilencer* OR *blockedr* OR *KillDefender* OR *killdefender* OR *EDRSandBlast* OR *EDRSandblast* OR *edrsandblast* OR *dControl.exe* OR *dcontrol.exe* OR *DefenderControl* OR *defendnot*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sabotage_traces",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:4104 AND data_win_eventdata_scriptBlockText:((*RemoveDefinitions* AND *-All* AND NOT *SignatureUpdate*) OR ((*WinDefend* OR *WdFilter* OR *WdBoot* OR *WdNisDrv* OR *WdNisSvc*) AND (*sc?stop* OR *sc.exe?stop* OR *Stop-Service* OR *sc?delete* OR *start=?disabled* OR *StartupType?Disabled* OR *\\/d?4* OR *-Value?4*)) OR (*Stop-Process* AND (*MsMpEng* OR *NisSrv*)) OR (*NetFirewallRule* AND (*MsMpEng* OR *MpCmdRun* OR *NisSrv*) AND *Block*) OR (*etc*hosts* AND (*wdcp* OR *definitionupdates* OR *windowsupdate* OR *update.microsoft* OR *wd.microsoft*)) OR ((*Set-Acl* OR *icacls* OR *takeown*) AND (*Windows?Defender* OR *Definition?Updates*)))) OR (data_win_system_providerName:Microsoft-Windows-Windows?Firewall?With?Advanced?Security AND data_win_system_eventID:(2004 OR 2005 OR 2097 OR 2099) AND data_win_system_message:(*Action\\:?Block* AND (*MsMpEng.exe* OR *msmpeng.exe* OR *MpCmdRun.exe* OR *mpcmdrun.exe* OR *NisSrv.exe* OR *MsSense.exe* OR *SenseCncProxy.exe*)) AND NOT data_win_eventdata_modifyingApplication:(*\\\\MsMpEng.exe OR *\\\\NisSrv.exe)) OR (data_win_system_eventID:13 AND data_win_eventdata_targetObject:((*\\\\WdFilter\\\\* OR *\\\\wdfilter\\\\* OR *\\\\WdBoot\\\\* OR *\\\\WdNisDrv\\\\* OR *\\\\WdNisSvc\\\\* OR *\\\\WinDefend\\\\* OR *\\\\windefend\\\\* OR *\\\\Sense\\\\*) AND (*Start OR *start)) AND data_win_eventdata_details:*0x00000004*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "detections",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_providerName:Microsoft-Windows-Windows?Defender AND data_win_system_eventID:(1116 OR 1117 OR 1118 OR 1119)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "defender_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Windows Defender%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(2001|2003|2004|2006|3002|3007)$\"}]}"
+        }
+      },
+      {
+        "id": "host_rtp_failed",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "defender_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "3002"
+        }
+      },
+      {
+        "id": "host_core_failed_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_rtp_failed",
+            "path": "items"
+          },
+          "field": "EventData.Feature Name",
+          "operator": "contains",
+          "compare": "On Access"
+        }
+      },
+      {
+        "id": "host_core_failed_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "host_rtp_failed",
+            "path": "items"
+          },
+          "field": "EventData.Feature Name",
+          "operator": "contains",
+          "compare": "Behavior Monitoring"
+        }
+      },
+      {
+        "id": "host_core_failed_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_rtp_failed",
+            "path": "items"
+          },
+          "field": "EventData.Feature Name",
+          "operator": "contains",
+          "compare": "IE Downloads"
+        }
+      },
+      {
+        "id": "host_core_failed_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "host_rtp_failed",
+            "path": "items"
+          },
+          "field": "EventData.Feature Name",
+          "operator": "contains",
+          "compare": "IOAV"
+        }
+      },
+      {
+        "id": "host_core_failed_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "host_rtp_failed",
+            "path": "items"
+          },
+          "field": "EventData.Feature Name",
+          "operator": "contains",
+          "compare": "Script"
+        }
+      },
+      {
+        "id": "host_core_failed_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_core_failed_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_core_failed_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_core_failed_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "host_core_failed_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_core_failed_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_core_failed_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_core_failed",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_core_failed_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_core_failed_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_recovered",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "defender_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "3007"
+        }
+      },
+      {
+        "id": "host_update_failed_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "defender_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "2001"
+        }
+      },
+      {
+        "id": "host_update_failed_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "defender_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "2003"
+        }
+      },
+      {
+        "id": "host_update_failed_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "defender_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "2006"
+        }
+      },
+      {
+        "id": "host_update_failed",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "host_update_failed_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_update_failed_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "host_update_failed_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "host_access_denied",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_update_failed",
+            "path": "items"
+          },
+          "field": "EventData.Error Code",
+          "operator": "contains",
+          "compare": "0x80070005"
+        }
+      },
+      {
+        "id": "host_sig_load_failed",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "defender_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "2004"
+        }
+      },
+      {
+        "id": "hosts_file",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.HostsFile",
+          "parameters": "{\"env\": [{\"key\": \"HostnameRegex\", \"value\": \"(?i)(microsoft|windowsupdate)\"}]}"
+        }
+      },
+      {
+        "id": "firewall_rules",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Sys.FirewallRules",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "services",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Services",
+          "parameters": "{\"env\": [{\"key\": \"NameRegex\", \"value\": \"^(WinDefend|WdNisSvc|Sense|SecurityHealthService|wscsvc|MDCoreSvc)$\"}]}"
+        }
+      },
+      {
+        "id": "drivers",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Sys.Drivers",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "hosts_blocking_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "hosts_file",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "wdcp.microsoft.com"
+        }
+      },
+      {
+        "id": "hosts_blocking_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "hosts_file",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "wdcpalt.microsoft.com"
+        }
+      },
+      {
+        "id": "hosts_blocking_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "hosts_file",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "definitionupdates.microsoft.com"
+        }
+      },
+      {
+        "id": "hosts_blocking_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "hosts_file",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "windowsupdate"
+        }
+      },
+      {
+        "id": "hosts_blocking_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "hosts_file",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "update.microsoft.com"
+        }
+      },
+      {
+        "id": "hosts_blocking_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "hosts_file",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "wd.microsoft.com"
+        }
+      },
+      {
+        "id": "hosts_blocking_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "hosts_file",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "smartscreen"
+        }
+      },
+      {
+        "id": "hosts_blocking_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "hosts_file",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "endpoint.security.microsoft.com"
+        }
+      },
+      {
+        "id": "hosts_blocking_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "hosts_file",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "go.microsoft.com"
+        }
+      },
+      {
+        "id": "hosts_blocking_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "hosts_file",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "download.microsoft.com"
+        }
+      },
+      {
+        "id": "hosts_blocking_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "hosts_file",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "delivery.mp.microsoft.com"
+        }
+      },
+      {
+        "id": "hosts_blocking_w12",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "hosts_file",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "unitedstates.cp.wd.microsoft.com"
+        }
+      },
+      {
+        "id": "hosts_blocking_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "hosts_blocking_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hosts_blocking_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hosts_blocking_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hosts_blocking_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hosts_blocking_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "hosts_blocking_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hosts_blocking_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hosts_blocking_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hosts_blocking_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hosts_blocking_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "hosts_blocking_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hosts_blocking_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hosts_blocking_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hosts_blocking_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hosts_blocking",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "hosts_blocking_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hosts_blocking_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hosts_blocking_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "fw_defender_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "firewall_rules",
+            "path": "results"
+          },
+          "field": "App",
+          "operator": "contains",
+          "compare": "MsMpEng.exe"
+        }
+      },
+      {
+        "id": "fw_defender_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "firewall_rules",
+            "path": "results"
+          },
+          "field": "App",
+          "operator": "contains",
+          "compare": "MpCmdRun.exe"
+        }
+      },
+      {
+        "id": "fw_defender_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "firewall_rules",
+            "path": "results"
+          },
+          "field": "App",
+          "operator": "contains",
+          "compare": "NisSrv.exe"
+        }
+      },
+      {
+        "id": "fw_defender_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "firewall_rules",
+            "path": "results"
+          },
+          "field": "App",
+          "operator": "contains",
+          "compare": "MsSense.exe"
+        }
+      },
+      {
+        "id": "fw_defender_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "firewall_rules",
+            "path": "results"
+          },
+          "field": "App",
+          "operator": "contains",
+          "compare": "SenseCncProxy.exe"
+        }
+      },
+      {
+        "id": "fw_defender_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "firewall_rules",
+            "path": "results"
+          },
+          "field": "App",
+          "operator": "contains",
+          "compare": "MpDefenderCoreService.exe"
+        }
+      },
+      {
+        "id": "fw_defender_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "fw_defender_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "fw_defender_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "fw_defender_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "fw_defender_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "fw_defender_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "fw_defender_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "fw_defender_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "fw_defender",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "fw_defender_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "fw_defender_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "fw_block",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "fw_defender",
+            "path": "items"
+          },
+          "field": "Action",
+          "operator": "equals",
+          "compare": "Block"
+        }
+      },
+      {
+        "id": "fw_active",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "fw_block",
+            "path": "items"
+          },
+          "field": "Active",
+          "operator": "equals",
+          "compare": "Yes"
+        }
+      },
+      {
+        "id": "fw_blocking",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "fw_active",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "not_contains",
+          "compare": "service restriction rule"
+        }
+      },
+      {
+        "id": "services_disabled",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "services",
+            "path": "results"
+          },
+          "field": "StartMode",
+          "operator": "equals",
+          "compare": "Disabled"
+        }
+      },
+      {
+        "id": "wd_drivers_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "drivers",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "WdFilter"
+        }
+      },
+      {
+        "id": "wd_drivers_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "drivers",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "WdBoot"
+        }
+      },
+      {
+        "id": "wd_drivers_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "drivers",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "WdNisDrv"
+        }
+      },
+      {
+        "id": "wd_drivers",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "wd_drivers_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "wd_drivers_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "wd_drivers_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "drivers_disabled",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "wd_drivers",
+            "path": "items"
+          },
+          "field": "StartMode",
+          "operator": "equals",
+          "compare": "Disabled"
+        }
+      },
+      {
+        "id": "defender_disabled",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "services_disabled",
+            "path": "items"
+          },
+          "source2": {
+            "node": "drivers_disabled",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "wdfilter",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "wd_drivers",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "equals",
+          "compare": "WdFilter"
+        }
+      },
+      {
+        "id": "wdfilter_down",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "wdfilter",
+            "path": "items"
+          },
+          "field": "State",
+          "operator": "not_equals",
+          "compare": "Running"
+        }
+      },
+      {
+        "id": "killer_drivers_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "drivers",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "zam64.sys"
+        }
+      },
+      {
+        "id": "killer_drivers_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "drivers",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "zamguard64.sys"
+        }
+      },
+      {
+        "id": "killer_drivers_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "drivers",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "truesight.sys"
+        }
+      },
+      {
+        "id": "killer_drivers_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "drivers",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "gmer64.sys"
+        }
+      },
+      {
+        "id": "killer_drivers_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "drivers",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "kevp64.sys"
+        }
+      },
+      {
+        "id": "killer_drivers_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "drivers",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "wsftprm.sys"
+        }
+      },
+      {
+        "id": "killer_drivers_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "killer_drivers_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "killer_drivers_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "killer_drivers_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "killer_drivers_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "killer_drivers_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "killer_drivers_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "killer_drivers_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "killer_drivers",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "killer_drivers_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "killer_drivers_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "odd_drivers_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "drivers",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "\\Users\\"
+        }
+      },
+      {
+        "id": "odd_drivers_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "drivers",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "\\Temp\\"
+        }
+      },
+      {
+        "id": "odd_drivers_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "drivers",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "\\AppData\\"
+        }
+      },
+      {
+        "id": "odd_drivers_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "drivers",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "\\ProgramData\\"
+        }
+      },
+      {
+        "id": "odd_drivers_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "drivers",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "odd_drivers_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source1": {
+            "node": "odd_drivers_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "odd_drivers_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "odd_drivers_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "odd_drivers_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "odd_drivers_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source1": {
+            "node": "odd_drivers_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "odd_drivers",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "odd_drivers_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "odd_drivers_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "drivers_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hashes.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "odd_drivers",
+          "path": "items"
+        }
+      },
+      {
+        "id": "drivers_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "drivers_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prefetch",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Prefetch",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "tools_executed_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6690
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "backstab"
+        }
+      },
+      {
+        "id": "tools_executed_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6860
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "edrsilencer"
+        }
+      },
+      {
+        "id": "tools_executed_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7030
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "killdefender"
+        }
+      },
+      {
+        "id": "tools_executed_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7200
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "edrsandblast"
+        }
+      },
+      {
+        "id": "tools_executed_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7370
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "aukill"
+        }
+      },
+      {
+        "id": "tools_executed_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7540
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "blackout"
+        }
+      },
+      {
+        "id": "tools_executed_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7710
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "terminator"
+        }
+      },
+      {
+        "id": "tools_executed_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7880
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "dcontrol"
+        }
+      },
+      {
+        "id": "tools_executed_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8050
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "defendercontrol"
+        }
+      },
+      {
+        "id": "tools_executed_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8220
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "defendnot"
+        }
+      },
+      {
+        "id": "tools_executed_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8390
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "powerrun"
+        }
+      },
+      {
+        "id": "tools_executed_w12",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8560
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "advancedrun"
+        }
+      },
+      {
+        "id": "tools_executed_w13",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8730
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "nsudo"
+        }
+      },
+      {
+        "id": "tools_executed_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_executed_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_executed_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_executed_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_executed_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_executed_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_executed_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_executed_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_executed_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_executed_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_executed_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_executed_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_executed_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_executed_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_executed_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_executed_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_executed_w13",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_executed",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_executed_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_executed_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_executed_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_executed_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 8900
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Defender protection failure review (Defender 3002/2001/2003). Wazuh, this host, last 24 hours:\n- Real-time protection features or the engine that failed (3002 and 5008; Network Inspection System's failures on hosts missing an update left out): {{1}}\n- Security intelligence, engine or platform updates that failed, or signatures that failed to load (2001/2003/2006/2004; an offline or proxied host fails these every day): {{2}}\n- Commands that break Defender (signatures removed with -RemoveDefinitions -All, fltmc unload WdFilter, Defender's service or drivers stopped or disabled, MsMpEng killed, its folders locked with icacls or takeown, a firewall rule or hosts entry cutting it off, DISM, Backstab, EDRSilencer, KillDefender, EDRSandBlast): {{3}}\n- The same in PowerShell script blocks, firewall rules added to block Defender's programs, and Defender's drivers or services set to Disabled in the registry (4104, firewall 2004/2005, Sysmon 13): {{4}}\n- Threats Defender detected or acted on before (1116-1119; intruders break Defender right after it catches their tool): {{5}}\n- Earlier cases involving this host: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "protection_failures",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "update_failures",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "sabotage_commands",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "sabotage_traces",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "detections",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "host_review_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "The host's own Defender log (as far back as it goes) and its drivers now:\n- Core real-time protection features that failed (3002: On Access, Behavior Monitoring, IOAV, script scanning): {{1}}\n- Features that recovered (3007; fewer recoveries than failures means a feature may still be down): {{2}}\n- Security intelligence, engine or platform updates that failed (2001/2003/2006): {{3}}\n- Of them, refused with access denied (0x80070005: Defender couldn't write its own folder, whose permissions may have been changed): {{4}}\n- Signatures that failed to load, Defender falling back to the last good set (2004; after signatures are deleted or corrupted): {{5}}\n- WdFilter, the on-access scanning driver, not loaded now: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "host_core_failed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "host_recovered",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "host_update_failed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "host_access_denied",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "host_sig_load_failed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "wdfilter_down",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "host_review",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "host_review_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What is cutting Defender off on this host now, and what to do:\n- Hosts file entries for Defender's update or cloud hosts (definitionupdates, wdcp, Windows Update, SmartScreen): {{1}}\n- Active firewall rules blocking Defender's programs (MsMpEng, MpCmdRun, NisSrv, MsSense): {{2}}\n- Defender's services or drivers set to Disabled (WinDefend, WdNisSvc, Sense, Security Center, WdFilter, WdBoot, WdNisDrv): {{3}}\n- EDR-killer or Defender-tamper tools that ran, in the Prefetch (Backstab, EDRSilencer, KillDefender, EDRSandBlast, AuKill, Blackout, Terminator, dControl, NSudo, PowerRun, AdvancedRun): {{4}}\n- Drivers of the EDR killers installed (zam64, zamguard64, truesight, gmer64, kevp64, wsftprm): {{5}}\n- Drivers installed from a user-writable folder that VirusTotal engines flag as malicious: {{6}}\nIf tampering is confirmed, treat Defender as blind since the first failure: contain the host; remove the hosts entries and firewall rules found, set Defender's drivers and services back to their defaults and delete the vulnerable driver's service; restore the signatures (MpCmdRun -RemoveDefinitions -DynamicSignatures, then MpCmdRun -SignatureUpdate) and confirm with Get-MpComputerStatus that real-time protection and the engine are running; run a full offline scan, since anything dropped while it was blind was never scanned; find the account that ran the commands and reset it; search other hosts for 3002, 2001 and the same commands or drivers; and turn Tamper Protection on.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "hosts_blocking",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "fw_blocking",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "defender_disabled",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "tools_executed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "killer_drivers",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "drivers_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 9070
+        },
+        "inputs": {
+          "source1": {
+            "node": "sabotage_commands",
+            "path": "events"
+          },
+          "source2": {
+            "node": "sabotage_traces",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "hosts_blocking",
+            "path": "items"
+          },
+          "source2": {
+            "node": "fw_blocking",
+            "path": "items"
+          },
+          "source3": {
+            "node": "defender_disabled",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_executed",
+            "path": "items"
+          },
+          "source2": {
+            "node": "killer_drivers",
+            "path": "items"
+          },
+          "source3": {
+            "node": "drivers_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "defender-sabotage-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1562.001"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Defender's protection on this host failed and evidence of tampering was found: a command, a setting or a tool that cuts Defender off or breaks it (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "defender-failure-reviewed-no-tampering"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 9240
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "protection_failures",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "update_failures",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sabotage_commands",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sabotage_traces",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "detections",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "defender_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "hosts_file",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "firewall_rules",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "services",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "drivers",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prefetch",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "defender_log",
+        "target": "host_rtp_failed"
+      },
+      {
+        "source": "host_rtp_failed",
+        "target": "host_core_failed_w1"
+      },
+      {
+        "source": "host_rtp_failed",
+        "target": "host_core_failed_w2"
+      },
+      {
+        "source": "host_rtp_failed",
+        "target": "host_core_failed_w3"
+      },
+      {
+        "source": "host_rtp_failed",
+        "target": "host_core_failed_w4"
+      },
+      {
+        "source": "host_rtp_failed",
+        "target": "host_core_failed_w5"
+      },
+      {
+        "source": "host_core_failed_w1",
+        "target": "host_core_failed_m1_1"
+      },
+      {
+        "source": "host_core_failed_w2",
+        "target": "host_core_failed_m1_1"
+      },
+      {
+        "source": "host_core_failed_w3",
+        "target": "host_core_failed_m1_1"
+      },
+      {
+        "source": "host_core_failed_w4",
+        "target": "host_core_failed_m1_1"
+      },
+      {
+        "source": "host_core_failed_w5",
+        "target": "host_core_failed_m1_2"
+      },
+      {
+        "source": "host_core_failed_m1_1",
+        "target": "host_core_failed"
+      },
+      {
+        "source": "host_core_failed_m1_2",
+        "target": "host_core_failed"
+      },
+      {
+        "source": "defender_log",
+        "target": "host_recovered"
+      },
+      {
+        "source": "defender_log",
+        "target": "host_update_failed_w1"
+      },
+      {
+        "source": "defender_log",
+        "target": "host_update_failed_w2"
+      },
+      {
+        "source": "defender_log",
+        "target": "host_update_failed_w3"
+      },
+      {
+        "source": "host_update_failed_w1",
+        "target": "host_update_failed"
+      },
+      {
+        "source": "host_update_failed_w2",
+        "target": "host_update_failed"
+      },
+      {
+        "source": "host_update_failed_w3",
+        "target": "host_update_failed"
+      },
+      {
+        "source": "host_update_failed",
+        "target": "host_access_denied"
+      },
+      {
+        "source": "defender_log",
+        "target": "host_sig_load_failed"
+      },
+      {
+        "source": "hosts_file",
+        "target": "hosts_blocking_w1"
+      },
+      {
+        "source": "hosts_file",
+        "target": "hosts_blocking_w2"
+      },
+      {
+        "source": "hosts_file",
+        "target": "hosts_blocking_w3"
+      },
+      {
+        "source": "hosts_file",
+        "target": "hosts_blocking_w4"
+      },
+      {
+        "source": "hosts_file",
+        "target": "hosts_blocking_w5"
+      },
+      {
+        "source": "hosts_file",
+        "target": "hosts_blocking_w6"
+      },
+      {
+        "source": "hosts_file",
+        "target": "hosts_blocking_w7"
+      },
+      {
+        "source": "hosts_file",
+        "target": "hosts_blocking_w8"
+      },
+      {
+        "source": "hosts_file",
+        "target": "hosts_blocking_w9"
+      },
+      {
+        "source": "hosts_file",
+        "target": "hosts_blocking_w10"
+      },
+      {
+        "source": "hosts_file",
+        "target": "hosts_blocking_w11"
+      },
+      {
+        "source": "hosts_file",
+        "target": "hosts_blocking_w12"
+      },
+      {
+        "source": "hosts_blocking_w1",
+        "target": "hosts_blocking_m1_1"
+      },
+      {
+        "source": "hosts_blocking_w2",
+        "target": "hosts_blocking_m1_1"
+      },
+      {
+        "source": "hosts_blocking_w3",
+        "target": "hosts_blocking_m1_1"
+      },
+      {
+        "source": "hosts_blocking_w4",
+        "target": "hosts_blocking_m1_1"
+      },
+      {
+        "source": "hosts_blocking_w5",
+        "target": "hosts_blocking_m1_2"
+      },
+      {
+        "source": "hosts_blocking_w6",
+        "target": "hosts_blocking_m1_2"
+      },
+      {
+        "source": "hosts_blocking_w7",
+        "target": "hosts_blocking_m1_2"
+      },
+      {
+        "source": "hosts_blocking_w8",
+        "target": "hosts_blocking_m1_2"
+      },
+      {
+        "source": "hosts_blocking_w9",
+        "target": "hosts_blocking_m1_3"
+      },
+      {
+        "source": "hosts_blocking_w10",
+        "target": "hosts_blocking_m1_3"
+      },
+      {
+        "source": "hosts_blocking_w11",
+        "target": "hosts_blocking_m1_3"
+      },
+      {
+        "source": "hosts_blocking_w12",
+        "target": "hosts_blocking_m1_3"
+      },
+      {
+        "source": "hosts_blocking_m1_1",
+        "target": "hosts_blocking"
+      },
+      {
+        "source": "hosts_blocking_m1_2",
+        "target": "hosts_blocking"
+      },
+      {
+        "source": "hosts_blocking_m1_3",
+        "target": "hosts_blocking"
+      },
+      {
+        "source": "firewall_rules",
+        "target": "fw_defender_w1"
+      },
+      {
+        "source": "firewall_rules",
+        "target": "fw_defender_w2"
+      },
+      {
+        "source": "firewall_rules",
+        "target": "fw_defender_w3"
+      },
+      {
+        "source": "firewall_rules",
+        "target": "fw_defender_w4"
+      },
+      {
+        "source": "firewall_rules",
+        "target": "fw_defender_w5"
+      },
+      {
+        "source": "firewall_rules",
+        "target": "fw_defender_w6"
+      },
+      {
+        "source": "fw_defender_w1",
+        "target": "fw_defender_m1_1"
+      },
+      {
+        "source": "fw_defender_w2",
+        "target": "fw_defender_m1_1"
+      },
+      {
+        "source": "fw_defender_w3",
+        "target": "fw_defender_m1_1"
+      },
+      {
+        "source": "fw_defender_w4",
+        "target": "fw_defender_m1_1"
+      },
+      {
+        "source": "fw_defender_w5",
+        "target": "fw_defender_m1_2"
+      },
+      {
+        "source": "fw_defender_w6",
+        "target": "fw_defender_m1_2"
+      },
+      {
+        "source": "fw_defender_m1_1",
+        "target": "fw_defender"
+      },
+      {
+        "source": "fw_defender_m1_2",
+        "target": "fw_defender"
+      },
+      {
+        "source": "fw_defender",
+        "target": "fw_block"
+      },
+      {
+        "source": "fw_block",
+        "target": "fw_active"
+      },
+      {
+        "source": "fw_active",
+        "target": "fw_blocking"
+      },
+      {
+        "source": "services",
+        "target": "services_disabled"
+      },
+      {
+        "source": "drivers",
+        "target": "wd_drivers_w1"
+      },
+      {
+        "source": "drivers",
+        "target": "wd_drivers_w2"
+      },
+      {
+        "source": "drivers",
+        "target": "wd_drivers_w3"
+      },
+      {
+        "source": "wd_drivers_w1",
+        "target": "wd_drivers"
+      },
+      {
+        "source": "wd_drivers_w2",
+        "target": "wd_drivers"
+      },
+      {
+        "source": "wd_drivers_w3",
+        "target": "wd_drivers"
+      },
+      {
+        "source": "wd_drivers",
+        "target": "drivers_disabled"
+      },
+      {
+        "source": "services_disabled",
+        "target": "defender_disabled"
+      },
+      {
+        "source": "drivers_disabled",
+        "target": "defender_disabled"
+      },
+      {
+        "source": "wd_drivers",
+        "target": "wdfilter"
+      },
+      {
+        "source": "wdfilter",
+        "target": "wdfilter_down"
+      },
+      {
+        "source": "drivers",
+        "target": "killer_drivers_w1"
+      },
+      {
+        "source": "drivers",
+        "target": "killer_drivers_w2"
+      },
+      {
+        "source": "drivers",
+        "target": "killer_drivers_w3"
+      },
+      {
+        "source": "drivers",
+        "target": "killer_drivers_w4"
+      },
+      {
+        "source": "drivers",
+        "target": "killer_drivers_w5"
+      },
+      {
+        "source": "drivers",
+        "target": "killer_drivers_w6"
+      },
+      {
+        "source": "killer_drivers_w1",
+        "target": "killer_drivers_m1_1"
+      },
+      {
+        "source": "killer_drivers_w2",
+        "target": "killer_drivers_m1_1"
+      },
+      {
+        "source": "killer_drivers_w3",
+        "target": "killer_drivers_m1_1"
+      },
+      {
+        "source": "killer_drivers_w4",
+        "target": "killer_drivers_m1_1"
+      },
+      {
+        "source": "killer_drivers_w5",
+        "target": "killer_drivers_m1_2"
+      },
+      {
+        "source": "killer_drivers_w6",
+        "target": "killer_drivers_m1_2"
+      },
+      {
+        "source": "killer_drivers_m1_1",
+        "target": "killer_drivers"
+      },
+      {
+        "source": "killer_drivers_m1_2",
+        "target": "killer_drivers"
+      },
+      {
+        "source": "drivers",
+        "target": "odd_drivers_w1"
+      },
+      {
+        "source": "drivers",
+        "target": "odd_drivers_w2"
+      },
+      {
+        "source": "drivers",
+        "target": "odd_drivers_w3"
+      },
+      {
+        "source": "drivers",
+        "target": "odd_drivers_w4"
+      },
+      {
+        "source": "drivers",
+        "target": "odd_drivers_w5"
+      },
+      {
+        "source": "odd_drivers_w1",
+        "target": "odd_drivers_m1_1"
+      },
+      {
+        "source": "odd_drivers_w2",
+        "target": "odd_drivers_m1_1"
+      },
+      {
+        "source": "odd_drivers_w3",
+        "target": "odd_drivers_m1_1"
+      },
+      {
+        "source": "odd_drivers_w4",
+        "target": "odd_drivers_m1_1"
+      },
+      {
+        "source": "odd_drivers_w5",
+        "target": "odd_drivers_m1_2"
+      },
+      {
+        "source": "odd_drivers_m1_1",
+        "target": "odd_drivers"
+      },
+      {
+        "source": "odd_drivers_m1_2",
+        "target": "odd_drivers"
+      },
+      {
+        "source": "odd_drivers",
+        "target": "drivers_vt"
+      },
+      {
+        "source": "drivers_vt",
+        "target": "drivers_malicious"
+      },
+      {
+        "source": "prefetch",
+        "target": "tools_executed_w1"
+      },
+      {
+        "source": "prefetch",
+        "target": "tools_executed_w2"
+      },
+      {
+        "source": "prefetch",
+        "target": "tools_executed_w3"
+      },
+      {
+        "source": "prefetch",
+        "target": "tools_executed_w4"
+      },
+      {
+        "source": "prefetch",
+        "target": "tools_executed_w5"
+      },
+      {
+        "source": "prefetch",
+        "target": "tools_executed_w6"
+      },
+      {
+        "source": "prefetch",
+        "target": "tools_executed_w7"
+      },
+      {
+        "source": "prefetch",
+        "target": "tools_executed_w8"
+      },
+      {
+        "source": "prefetch",
+        "target": "tools_executed_w9"
+      },
+      {
+        "source": "prefetch",
+        "target": "tools_executed_w10"
+      },
+      {
+        "source": "prefetch",
+        "target": "tools_executed_w11"
+      },
+      {
+        "source": "prefetch",
+        "target": "tools_executed_w12"
+      },
+      {
+        "source": "prefetch",
+        "target": "tools_executed_w13"
+      },
+      {
+        "source": "tools_executed_w1",
+        "target": "tools_executed_m1_1"
+      },
+      {
+        "source": "tools_executed_w2",
+        "target": "tools_executed_m1_1"
+      },
+      {
+        "source": "tools_executed_w3",
+        "target": "tools_executed_m1_1"
+      },
+      {
+        "source": "tools_executed_w4",
+        "target": "tools_executed_m1_1"
+      },
+      {
+        "source": "tools_executed_w5",
+        "target": "tools_executed_m1_2"
+      },
+      {
+        "source": "tools_executed_w6",
+        "target": "tools_executed_m1_2"
+      },
+      {
+        "source": "tools_executed_w7",
+        "target": "tools_executed_m1_2"
+      },
+      {
+        "source": "tools_executed_w8",
+        "target": "tools_executed_m1_2"
+      },
+      {
+        "source": "tools_executed_w9",
+        "target": "tools_executed_m1_3"
+      },
+      {
+        "source": "tools_executed_w10",
+        "target": "tools_executed_m1_3"
+      },
+      {
+        "source": "tools_executed_w11",
+        "target": "tools_executed_m1_3"
+      },
+      {
+        "source": "tools_executed_w12",
+        "target": "tools_executed_m1_3"
+      },
+      {
+        "source": "tools_executed_w13",
+        "target": "tools_executed_m1_4"
+      },
+      {
+        "source": "tools_executed_m1_1",
+        "target": "tools_executed"
+      },
+      {
+        "source": "tools_executed_m1_2",
+        "target": "tools_executed"
+      },
+      {
+        "source": "tools_executed_m1_3",
+        "target": "tools_executed"
+      },
+      {
+        "source": "tools_executed_m1_4",
+        "target": "tools_executed"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "host_review_text",
+        "branch": "true"
+      },
+      {
+        "source": "host_review_text",
+        "target": "host_review"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "protection_failures",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "update_failures",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sabotage_commands",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sabotage_traces",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "detections",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "defender_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "hosts_file",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "firewall_rules",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "services",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "drivers",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "prefetch",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

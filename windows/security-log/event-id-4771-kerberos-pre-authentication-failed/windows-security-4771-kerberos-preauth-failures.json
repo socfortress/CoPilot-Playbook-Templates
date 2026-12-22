@@ -1,0 +1,3215 @@
+{
+  "schema_version": 1,
+  "slug": "windows-security-4771-kerberos-preauth-failures",
+  "name": "Security 4771: Kerberos password spraying (pre-authentication failures)",
+  "description": "Use it on a Kerberos pre-authentication failure alert (Security 4771 on a domain controller), above all a burst of them, or a Kerbrute or Rubeus brute alert. It reads the host's last 24 hours in Wazuh and the domain controller's own Security log per source address: an address failing pre-authentication on many different accounts (spraying), and a spraying address that then got a TGT (a guessed password, with the account); flags failing public addresses VirusTotal knows; and looks for the tool on the host that ran it: spraying tools on a command line or in a script block, a program other than LSASS talking to Kerberos port 88, and the tool running now, looked up in VirusTotal. It notes lockouts, user enumeration, clock-skew failures, the domain role and earlier cases, posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign (on a domain controller, contain the source host instead); none tags it reviewed. A stale saved password failing as one account stays quiet. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "bad_password",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4771 AND data_win_eventdata_status:(0x18 OR 0x12) AND NOT data_win_eventdata_ipAddress:(- OR 127.0.0.1 OR \\:\\:1 OR \\:\\:ffff\\:127.0.0.1)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "odd_tgts",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4768 AND data_win_eventdata_status:0x0 AND data_win_eventdata_preAuthType:2 AND NOT data_win_eventdata_ticketOptions:(0x40810010 OR 0x40810000) AND NOT data_win_eventdata_targetUserName:*$ AND NOT data_win_eventdata_ipAddress:(- OR 127.0.0.1 OR \\:\\:1 OR \\:\\:ffff\\:127.0.0.1)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "lockouts",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4740",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "spray_tools",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:(*kerbrute* OR *Kerbrute* OR *KERBRUTE* OR *passwordspray* OR *PasswordSpray* OR *Passwordspray* OR *PASSWORDSPRAY* OR *bruteuser* OR *brute?/password* OR *Brute?/password* OR *brute?/passwords* OR *spray?/password* OR *Spray?/password* OR *SharpSpray* OR *sharpspray* OR *Spray-Passwords* OR *spray-passwords* OR *SprayEmptyPassword* OR *sprayhound* OR *smartbrute*)) OR (data_win_system_eventID:4104 AND data_win_eventdata_scriptBlockText:(*kerbrute* OR *Kerbrute* OR *KERBRUTE* OR *passwordspray* OR *PasswordSpray* OR *Passwordspray* OR *PASSWORDSPRAY* OR *bruteuser* OR *brute?/password* OR *Brute?/password* OR *brute?/passwords* OR *spray?/password* OR *Spray?/password* OR *SharpSpray* OR *sharpspray* OR *Spray-Passwords* OR *spray-passwords* OR *SprayEmptyPassword* OR *sprayhound* OR *smartbrute*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "kerberos_clients",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:3 AND data_win_eventdata_destinationPort:88 AND NOT data_win_eventdata_image:(*\\\\lsass.exe OR *\\\\LSASS.EXE OR *\\\\Lsass.exe OR *\\\\java.exe OR *\\\\javaw.exe)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "s_fail_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "bad_password",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_ipAddress",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "s_src_x",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "[{{1}}]",
+          "value1": {
+            "item": "data_win_eventdata_ipAddress"
+          },
+          "blank": "-"
+        },
+        "foreach": {
+          "node": "s_fail_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "s_srcs",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "s_src_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "s_pair_x",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "[{{1}}] {{2}}",
+          "value1": {
+            "item": "data_win_eventdata_ipAddress"
+          },
+          "value2": {
+            "item": "data_win_eventdata_targetUserName"
+          },
+          "blank": "-"
+        },
+        "foreach": {
+          "node": "s_fail_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "s_pairs",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "s_pair_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "s_src_accounts",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "s_pairs",
+            "path": "items"
+          },
+          "field": "text",
+          "operator": "contains",
+          "compare": {
+            "item": "text"
+          }
+        },
+        "foreach": {
+          "node": "s_srcs",
+          "path": "items"
+        }
+      },
+      {
+        "id": "s_spray",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "s_src_accounts",
+            "path": "items"
+          },
+          "field": "count",
+          "operator": "greater_than",
+          "compare": "7"
+        }
+      },
+      {
+        "id": "s_succ_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "odd_tgts",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_ipAddress",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "s_spray_tgts",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "s_succ_rows",
+            "path": "items"
+          },
+          "field": "data_win_eventdata_ipAddress",
+          "operator": "equals",
+          "compare": {
+            "item": "items.0.values.value1"
+          }
+        },
+        "foreach": {
+          "node": "s_spray",
+          "path": "items"
+        }
+      },
+      {
+        "id": "s_guessed",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "s_spray_tgts",
+            "path": "items"
+          },
+          "field": "count",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "s_src_public_x",
+        "type": "extract",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "item": "text"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "s_srcs",
+          "path": "items"
+        }
+      },
+      {
+        "id": "s_src_public",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "s_src_public_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "s_src_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "s_src_public",
+          "path": "items"
+        }
+      },
+      {
+        "id": "s_src_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "s_src_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "2"
+        }
+      },
+      {
+        "id": "sec_failures",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^4771$\"}]}"
+        }
+      },
+      {
+        "id": "e_bad",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_failures",
+            "path": "results"
+          },
+          "field": "EventData.Status",
+          "operator": "equals",
+          "compare": "24"
+        }
+      },
+      {
+        "id": "e_revoked",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_failures",
+            "path": "results"
+          },
+          "field": "EventData.Status",
+          "operator": "equals",
+          "compare": "18"
+        }
+      },
+      {
+        "id": "e_fail",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_bad",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_revoked",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_fail_addr",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "e_fail",
+            "path": "items"
+          },
+          "field": "EventData.IpAddress",
+          "operator": "contains",
+          "compare": "."
+        }
+      },
+      {
+        "id": "e_fail_remote",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "e_fail_addr",
+            "path": "items"
+          },
+          "field": "EventData.IpAddress",
+          "operator": "not_contains",
+          "compare": "127.0.0.1"
+        }
+      },
+      {
+        "id": "e_src_x",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "[{{1}}]",
+          "value1": {
+            "item": "EventData.IpAddress"
+          },
+          "blank": "-"
+        },
+        "foreach": {
+          "node": "e_fail_remote",
+          "path": "items"
+        }
+      },
+      {
+        "id": "e_srcs",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_src_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_pair_x",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "[{{1}}] {{2}}",
+          "value1": {
+            "item": "EventData.IpAddress"
+          },
+          "value2": {
+            "item": "EventData.TargetUserName"
+          },
+          "blank": "-"
+        },
+        "foreach": {
+          "node": "e_fail_remote",
+          "path": "items"
+        }
+      },
+      {
+        "id": "e_pairs",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_pair_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_src_accounts",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "e_pairs",
+            "path": "items"
+          },
+          "field": "text",
+          "operator": "contains",
+          "compare": {
+            "item": "text"
+          }
+        },
+        "foreach": {
+          "node": "e_srcs",
+          "path": "items"
+        }
+      },
+      {
+        "id": "e_spray",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "e_src_accounts",
+            "path": "items"
+          },
+          "field": "count",
+          "operator": "greater_than",
+          "compare": "9"
+        }
+      },
+      {
+        "id": "e_clock_skew",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_failures",
+            "path": "results"
+          },
+          "field": "EventData.Status",
+          "operator": "equals",
+          "compare": "37"
+        }
+      },
+      {
+        "id": "sec_tgts",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^4768$\"}]}"
+        }
+      },
+      {
+        "id": "e_tgt_kerbrute",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_tgts",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\"TicketOptions\": 16, \"Status\": 0, "
+        }
+      },
+      {
+        "id": "e_tgt_rubeus",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_tgts",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\"TicketOptions\": 1082130448, \"Status\": 0, "
+        }
+      },
+      {
+        "id": "e_tgt_impacket",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_tgts",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\"TicketOptions\": 1350565888, \"Status\": 0, "
+        }
+      },
+      {
+        "id": "e_tool_tgts",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_tgt_kerbrute",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_tgt_rubeus",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_tgt_impacket",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_tool_user_tgts",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "e_tool_tgts",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "not_contains",
+          "compare": "$"
+        }
+      },
+      {
+        "id": "e_spray_tgts",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "e_tool_user_tgts",
+            "path": "items"
+          },
+          "field": "EventData.IpAddress",
+          "operator": "equals",
+          "compare": {
+            "item": "items.0.values.value1"
+          }
+        },
+        "foreach": {
+          "node": "e_spray",
+          "path": "items"
+        }
+      },
+      {
+        "id": "e_guessed",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "e_spray_tgts",
+            "path": "items"
+          },
+          "field": "count",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "e_unknown_user",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_tgts",
+            "path": "results"
+          },
+          "field": "EventData.Status",
+          "operator": "equals",
+          "compare": "6"
+        }
+      },
+      {
+        "id": "sysmon",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(1|3)$\"}]}"
+        }
+      },
+      {
+        "id": "e_proc_tools_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "kerbrute"
+        }
+      },
+      {
+        "id": "e_proc_tools_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "passwordspray"
+        }
+      },
+      {
+        "id": "e_proc_tools_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "bruteuser"
+        }
+      },
+      {
+        "id": "e_proc_tools_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "brute /password"
+        }
+      },
+      {
+        "id": "e_proc_tools_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "spray /password"
+        }
+      },
+      {
+        "id": "e_proc_tools_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "sharpspray"
+        }
+      },
+      {
+        "id": "e_proc_tools_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "spray-passwords"
+        }
+      },
+      {
+        "id": "e_proc_tools_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "sprayemptypassword"
+        }
+      },
+      {
+        "id": "e_proc_tools_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "sprayhound"
+        }
+      },
+      {
+        "id": "e_proc_tools_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "smartbrute"
+        }
+      },
+      {
+        "id": "e_proc_tools_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_proc_tools_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_proc_tools_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_proc_tools_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "e_proc_tools_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_proc_tools_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_proc_tools_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_proc_tools_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_proc_tools_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "e_proc_tools_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_proc_tools_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_proc_tools_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_proc_tools_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_proc_tools",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_proc_tools_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_proc_tools_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_proc_tools_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_port88",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon",
+            "path": "results"
+          },
+          "field": "EventData.DestinationPort",
+          "operator": "equals",
+          "compare": "88"
+        }
+      },
+      {
+        "id": "e_port88_not_lsass",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "e_port88",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\lsass.exe"
+        }
+      },
+      {
+        "id": "e_krb_clients",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "e_port88_not_lsass",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\java"
+        }
+      },
+      {
+        "id": "script_blocks",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.PowershellScriptblock",
+          "parameters": "{\"env\": [{\"key\": \"SearchStrings\", \"value\": \"(?i)(kerbrute|passwordspray|bruteuser|brute /password|spray /password|sharpspray|spray-passwords|sprayemptypassword)\"}, {\"key\": \"LogLevel\", \"value\": \"All\"}]}"
+        }
+      },
+      {
+        "id": "ps_tools_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "script_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "kerbrute"
+        }
+      },
+      {
+        "id": "ps_tools_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "script_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "passwordspray"
+        }
+      },
+      {
+        "id": "ps_tools_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "script_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "bruteuser"
+        }
+      },
+      {
+        "id": "ps_tools_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "script_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "brute /password"
+        }
+      },
+      {
+        "id": "ps_tools_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "script_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "spray /password"
+        }
+      },
+      {
+        "id": "ps_tools_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "script_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "sharpspray"
+        }
+      },
+      {
+        "id": "ps_tools_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "script_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "spray-passwords"
+        }
+      },
+      {
+        "id": "ps_tools_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "script_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "sprayemptypassword"
+        }
+      },
+      {
+        "id": "ps_tools_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "script_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "sprayhound"
+        }
+      },
+      {
+        "id": "ps_tools_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "script_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "smartbrute"
+        }
+      },
+      {
+        "id": "ps_tools_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_tools_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_tools_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ps_tools_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ps_tools_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_tools_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_tools_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_tools_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ps_tools_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ps_tools_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_tools_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_tools_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_tools_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_tools",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_tools_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_tools_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ps_tools_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_tools",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_proc_tools",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_tools",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "processes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "tools_now_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "kerbrute"
+        }
+      },
+      {
+        "id": "tools_now_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "passwordspray"
+        }
+      },
+      {
+        "id": "tools_now_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "bruteuser"
+        }
+      },
+      {
+        "id": "tools_now_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "brute /password"
+        }
+      },
+      {
+        "id": "tools_now_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "spray /password"
+        }
+      },
+      {
+        "id": "tools_now_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "sharpspray"
+        }
+      },
+      {
+        "id": "tools_now_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "spray-passwords"
+        }
+      },
+      {
+        "id": "tools_now_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "sprayemptypassword"
+        }
+      },
+      {
+        "id": "tools_now_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "sprayhound"
+        }
+      },
+      {
+        "id": "tools_now_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6690
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "smartbrute"
+        }
+      },
+      {
+        "id": "tools_now_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_now_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_now_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_now_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_now_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_now_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_now_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_now_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_now_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_now_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_now_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_now_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_now_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_now",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_now_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_now_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_now_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_hashed",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_now",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "tools_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "tools_hashed",
+          "path": "items"
+        }
+      },
+      {
+        "id": "tools_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "domain_role",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.DomainRole",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "host_tools",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "{{1}} in the host's Sysmon and PowerShell logs, {{2}} running now, {{3}} of them flagged by VirusTotal engines",
+          "value1": {
+            "node": "e_tools",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "tools_now",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "tools_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "siem_more",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "{{1}}\n- Failing public addresses that 3 or more VirusTotal engines flag as malicious (port 88 should never face the internet): {{2}}",
+          "value1": {
+            "node": "lockouts",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "s_src_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "host_ctx",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 6860
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "{{1}}\n- Earlier cases involving this host: {{2}}",
+          "value1": {
+            "node": "domain_role",
+            "optional": true,
+            "default": "",
+            "path": "results.0.DomainRole"
+          },
+          "value2": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Kerberos password spraying review (Security 4771, pre-authentication failed) of this host in Wazuh, last 24 hours:\n- Pre-authentication failures from other hosts with a bad password (0x18) or a disabled, locked or expired account (0x12): {{1}}\n- Addresses that failed on 8 or more different accounts among the newest 25 (password spraying): {{2}}\n- A spraying address and one account it tried: {{3}}\n- Spraying addresses that then got a TGT as a Kerberos client that isn't Windows (Kerbrute, Rubeus, Impacket: a guessed password): {{4}}, the newest for the account {{5}}\n- Accounts locked out (4740): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "bad_password",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "s_spray",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "s_spray",
+            "optional": true,
+            "default": "",
+            "path": "items.0.items.0.text"
+          },
+          "value4": {
+            "node": "s_guessed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "s_guessed",
+            "optional": true,
+            "default": "",
+            "path": "items.0.items.0.data_win_eventdata_targetUserName"
+          },
+          "value6": {
+            "node": "siem_more",
+            "optional": true,
+            "default": "",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "The same review in the host's own event logs (the first 200 failures from the network its Security log holds):\n- This host's domain role: {{1}}\n- Bad-password pre-authentication failures (Security 4771, 0x18): {{2}} (the first 200 failures from other hosts, revoked accounts included, are read per address)\n- Addresses that failed on 10 or more different accounts (password spraying): {{3}}, the first one with one account it tried: {{4}}\n- Spraying addresses that then got a TGT for a user account, asked for as Kerbrute, Rubeus or Impacket ask (Security 4768, a guessed password): {{5}}, the account: {{6}} (its password is known to the attacker, unless it is that host's own account)\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "host_ctx",
+            "optional": true,
+            "default": "",
+            "path": "text"
+          },
+          "value2": {
+            "node": "e_bad",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "e_spray",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "e_spray",
+            "optional": true,
+            "default": "",
+            "path": "items.0.items.0.text"
+          },
+          "value5": {
+            "node": "e_guessed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "e_guessed",
+            "optional": true,
+            "default": "",
+            "path": "items.0.items.0.EventData.TargetUserName"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Context and next steps for the Kerberos password spraying review:\n- TGT requests for accounts that don't exist (Security 4768, status 0x6: a user list tried by kerbrute userenum before the spray): {{1}}\n- Failures from clock skew (0x25: a host whose clock is off fails every account; not password guessing): {{2}}\n- Programs other than LSASS talking to Kerberos port 88: {{3}} in Wazuh, {{4}} in the host's Sysmon log (Windows talks Kerberos from LSASS only: usually Kerbrute, Rubeus or Impacket's Python; a single-sign-on agent with a Kerberos client of its own does it too)\n- Kerberos spraying tools (Kerbrute, Rubeus brute, DomainPasswordSpray, SharpSpray) on a command line or in a script block: {{5}} in Wazuh; {{6}}\nIf spraying is confirmed: investigate the source address named above (it ran the tool: contain it there, never the domain controller) and look for its other credential attacks (Kerberoasting, AS-REP roasting). Reset the password of every account that got a TGT from that address and end its sessions, then review what those accounts did after (4624, 4769 from new hosts). Treat every sprayed account with a weak password as exposed: force a change, ban the sprayed password in the password policy, and unlock the accounts the spray locked out. One account failing hundreds of times from one address is a stale saved password, not a spray: fix it at that host.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "e_unknown_user",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "e_clock_skew",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "kerberos_clients",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "e_krb_clients",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "spray_tools",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "host_tools",
+            "optional": true,
+            "default": "",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "s_spray",
+            "path": "items"
+          },
+          "source2": {
+            "node": "s_src_malicious",
+            "path": "items"
+          },
+          "source3": {
+            "node": "spray_tools",
+            "path": "events"
+          },
+          "source4": {
+            "node": "kerberos_clients",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_spray",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_tools",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_krb_clients",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_now",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 910
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "kerberos-password-spraying-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1110.003"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6080,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Kerberos password spraying was found (see the findings comments). If this host is a domain controller, contain the source host named there instead and open a case only here. What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "kerberos-preauth-failures-reviewed-no-spraying"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 7030
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "bad_password",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "odd_tgts",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "lockouts",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "spray_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "kerberos_clients",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sec_failures",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sec_tgts",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "script_blocks",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "processes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "domain_role",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sysmon",
+        "target": "e_proc_tools_w1"
+      },
+      {
+        "source": "sysmon",
+        "target": "e_proc_tools_w2"
+      },
+      {
+        "source": "sysmon",
+        "target": "e_proc_tools_w3"
+      },
+      {
+        "source": "sysmon",
+        "target": "e_proc_tools_w4"
+      },
+      {
+        "source": "sysmon",
+        "target": "e_proc_tools_w5"
+      },
+      {
+        "source": "sysmon",
+        "target": "e_proc_tools_w6"
+      },
+      {
+        "source": "sysmon",
+        "target": "e_proc_tools_w7"
+      },
+      {
+        "source": "sysmon",
+        "target": "e_proc_tools_w8"
+      },
+      {
+        "source": "sysmon",
+        "target": "e_proc_tools_w9"
+      },
+      {
+        "source": "sysmon",
+        "target": "e_proc_tools_w10"
+      },
+      {
+        "source": "e_proc_tools_w1",
+        "target": "e_proc_tools_m1_1"
+      },
+      {
+        "source": "e_proc_tools_w2",
+        "target": "e_proc_tools_m1_1"
+      },
+      {
+        "source": "e_proc_tools_w3",
+        "target": "e_proc_tools_m1_1"
+      },
+      {
+        "source": "e_proc_tools_w4",
+        "target": "e_proc_tools_m1_1"
+      },
+      {
+        "source": "e_proc_tools_w5",
+        "target": "e_proc_tools_m1_2"
+      },
+      {
+        "source": "e_proc_tools_w6",
+        "target": "e_proc_tools_m1_2"
+      },
+      {
+        "source": "e_proc_tools_w7",
+        "target": "e_proc_tools_m1_2"
+      },
+      {
+        "source": "e_proc_tools_w8",
+        "target": "e_proc_tools_m1_2"
+      },
+      {
+        "source": "e_proc_tools_w9",
+        "target": "e_proc_tools_m1_3"
+      },
+      {
+        "source": "e_proc_tools_w10",
+        "target": "e_proc_tools_m1_3"
+      },
+      {
+        "source": "e_proc_tools_m1_1",
+        "target": "e_proc_tools"
+      },
+      {
+        "source": "e_proc_tools_m1_2",
+        "target": "e_proc_tools"
+      },
+      {
+        "source": "e_proc_tools_m1_3",
+        "target": "e_proc_tools"
+      },
+      {
+        "source": "script_blocks",
+        "target": "ps_tools_w1"
+      },
+      {
+        "source": "script_blocks",
+        "target": "ps_tools_w2"
+      },
+      {
+        "source": "script_blocks",
+        "target": "ps_tools_w3"
+      },
+      {
+        "source": "script_blocks",
+        "target": "ps_tools_w4"
+      },
+      {
+        "source": "script_blocks",
+        "target": "ps_tools_w5"
+      },
+      {
+        "source": "script_blocks",
+        "target": "ps_tools_w6"
+      },
+      {
+        "source": "script_blocks",
+        "target": "ps_tools_w7"
+      },
+      {
+        "source": "script_blocks",
+        "target": "ps_tools_w8"
+      },
+      {
+        "source": "script_blocks",
+        "target": "ps_tools_w9"
+      },
+      {
+        "source": "script_blocks",
+        "target": "ps_tools_w10"
+      },
+      {
+        "source": "ps_tools_w1",
+        "target": "ps_tools_m1_1"
+      },
+      {
+        "source": "ps_tools_w2",
+        "target": "ps_tools_m1_1"
+      },
+      {
+        "source": "ps_tools_w3",
+        "target": "ps_tools_m1_1"
+      },
+      {
+        "source": "ps_tools_w4",
+        "target": "ps_tools_m1_1"
+      },
+      {
+        "source": "ps_tools_w5",
+        "target": "ps_tools_m1_2"
+      },
+      {
+        "source": "ps_tools_w6",
+        "target": "ps_tools_m1_2"
+      },
+      {
+        "source": "ps_tools_w7",
+        "target": "ps_tools_m1_2"
+      },
+      {
+        "source": "ps_tools_w8",
+        "target": "ps_tools_m1_2"
+      },
+      {
+        "source": "ps_tools_w9",
+        "target": "ps_tools_m1_3"
+      },
+      {
+        "source": "ps_tools_w10",
+        "target": "ps_tools_m1_3"
+      },
+      {
+        "source": "ps_tools_m1_1",
+        "target": "ps_tools"
+      },
+      {
+        "source": "ps_tools_m1_2",
+        "target": "ps_tools"
+      },
+      {
+        "source": "ps_tools_m1_3",
+        "target": "ps_tools"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w1"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w2"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w3"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w4"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w5"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w6"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w7"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w8"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w9"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w10"
+      },
+      {
+        "source": "tools_now_w1",
+        "target": "tools_now_m1_1"
+      },
+      {
+        "source": "tools_now_w2",
+        "target": "tools_now_m1_1"
+      },
+      {
+        "source": "tools_now_w3",
+        "target": "tools_now_m1_1"
+      },
+      {
+        "source": "tools_now_w4",
+        "target": "tools_now_m1_1"
+      },
+      {
+        "source": "tools_now_w5",
+        "target": "tools_now_m1_2"
+      },
+      {
+        "source": "tools_now_w6",
+        "target": "tools_now_m1_2"
+      },
+      {
+        "source": "tools_now_w7",
+        "target": "tools_now_m1_2"
+      },
+      {
+        "source": "tools_now_w8",
+        "target": "tools_now_m1_2"
+      },
+      {
+        "source": "tools_now_w9",
+        "target": "tools_now_m1_3"
+      },
+      {
+        "source": "tools_now_w10",
+        "target": "tools_now_m1_3"
+      },
+      {
+        "source": "tools_now_m1_1",
+        "target": "tools_now"
+      },
+      {
+        "source": "tools_now_m1_2",
+        "target": "tools_now"
+      },
+      {
+        "source": "tools_now_m1_3",
+        "target": "tools_now"
+      },
+      {
+        "source": "bad_password",
+        "target": "s_fail_rows"
+      },
+      {
+        "source": "s_fail_rows",
+        "target": "s_src_x"
+      },
+      {
+        "source": "s_src_x",
+        "target": "s_srcs"
+      },
+      {
+        "source": "s_fail_rows",
+        "target": "s_pair_x"
+      },
+      {
+        "source": "s_pair_x",
+        "target": "s_pairs"
+      },
+      {
+        "source": "s_pairs",
+        "target": "s_src_accounts"
+      },
+      {
+        "source": "s_srcs",
+        "target": "s_src_accounts"
+      },
+      {
+        "source": "s_src_accounts",
+        "target": "s_spray"
+      },
+      {
+        "source": "odd_tgts",
+        "target": "s_succ_rows"
+      },
+      {
+        "source": "s_succ_rows",
+        "target": "s_spray_tgts"
+      },
+      {
+        "source": "s_spray",
+        "target": "s_spray_tgts"
+      },
+      {
+        "source": "s_spray_tgts",
+        "target": "s_guessed"
+      },
+      {
+        "source": "s_srcs",
+        "target": "s_src_public_x"
+      },
+      {
+        "source": "s_src_public_x",
+        "target": "s_src_public"
+      },
+      {
+        "source": "s_src_public",
+        "target": "s_src_vt"
+      },
+      {
+        "source": "s_src_vt",
+        "target": "s_src_malicious"
+      },
+      {
+        "source": "sec_failures",
+        "target": "e_bad"
+      },
+      {
+        "source": "sec_failures",
+        "target": "e_revoked"
+      },
+      {
+        "source": "e_bad",
+        "target": "e_fail"
+      },
+      {
+        "source": "e_revoked",
+        "target": "e_fail"
+      },
+      {
+        "source": "e_fail",
+        "target": "e_fail_addr"
+      },
+      {
+        "source": "e_fail_addr",
+        "target": "e_fail_remote"
+      },
+      {
+        "source": "e_fail_remote",
+        "target": "e_src_x"
+      },
+      {
+        "source": "e_src_x",
+        "target": "e_srcs"
+      },
+      {
+        "source": "e_fail_remote",
+        "target": "e_pair_x"
+      },
+      {
+        "source": "e_pair_x",
+        "target": "e_pairs"
+      },
+      {
+        "source": "e_pairs",
+        "target": "e_src_accounts"
+      },
+      {
+        "source": "e_srcs",
+        "target": "e_src_accounts"
+      },
+      {
+        "source": "e_src_accounts",
+        "target": "e_spray"
+      },
+      {
+        "source": "sec_failures",
+        "target": "e_clock_skew"
+      },
+      {
+        "source": "sec_tgts",
+        "target": "e_tgt_kerbrute"
+      },
+      {
+        "source": "sec_tgts",
+        "target": "e_tgt_rubeus"
+      },
+      {
+        "source": "sec_tgts",
+        "target": "e_tgt_impacket"
+      },
+      {
+        "source": "e_tgt_kerbrute",
+        "target": "e_tool_tgts"
+      },
+      {
+        "source": "e_tgt_rubeus",
+        "target": "e_tool_tgts"
+      },
+      {
+        "source": "e_tgt_impacket",
+        "target": "e_tool_tgts"
+      },
+      {
+        "source": "e_tool_tgts",
+        "target": "e_tool_user_tgts"
+      },
+      {
+        "source": "e_tool_user_tgts",
+        "target": "e_spray_tgts"
+      },
+      {
+        "source": "e_spray",
+        "target": "e_spray_tgts"
+      },
+      {
+        "source": "e_spray_tgts",
+        "target": "e_guessed"
+      },
+      {
+        "source": "sec_tgts",
+        "target": "e_unknown_user"
+      },
+      {
+        "source": "sysmon",
+        "target": "e_port88"
+      },
+      {
+        "source": "e_port88",
+        "target": "e_port88_not_lsass"
+      },
+      {
+        "source": "e_port88_not_lsass",
+        "target": "e_krb_clients"
+      },
+      {
+        "source": "e_proc_tools",
+        "target": "e_tools"
+      },
+      {
+        "source": "ps_tools",
+        "target": "e_tools"
+      },
+      {
+        "source": "tools_now",
+        "target": "tools_hashed"
+      },
+      {
+        "source": "tools_hashed",
+        "target": "tools_vt"
+      },
+      {
+        "source": "tools_vt",
+        "target": "tools_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "host_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "siem_more",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "host_ctx",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "bad_password",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "odd_tgts",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "lockouts",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "spray_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "kerberos_clients",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sec_failures",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sec_tgts",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "script_blocks",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "processes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "domain_role",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

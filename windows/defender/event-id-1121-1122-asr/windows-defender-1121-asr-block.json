@@ -1,0 +1,4083 @@
+{
+  "schema_version": 1,
+  "slug": "windows-defender-1121-asr-block",
+  "name": "Defender 1121/1122: Attack Surface Reduction block, real payload or noise",
+  "description": "Use it on a Microsoft Defender Attack Surface Reduction alert (event 1121 blocked, 1122 audited): Office or Outlook child processes, executable content from email, obfuscated or downloaded scripts, credential theft from LSASS. It searches the host's Wazuh events for ASR events that stopped a real payload (a shell or LOLBin started by Office, a script from Downloads or an attachment, executable content from email, a web download in the command line), LSASS rule events from a dumping tool, the same attack carried out another way (Office starting a shell, LSASS read with dump rights), and every ASR event of the last 7 days; reads the host's own Defender log for the same; scans documents in the users' downloads and caches for macros that start programs; and lists unsigned programs running from scratch folders, looked up in VirusTotal. It posts the findings, then: any sign of a real attack tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; a legitimate program tripping a rule tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "enrichment",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "asr_week",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_providerName:Microsoft-Windows-Windows?Defender AND data_win_system_eventID:(1121 OR 1122)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "asr_payload",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_providerName:Microsoft-Windows-Windows?Defender AND data_win_system_eventID:(1121 OR 1122) AND ((data_win_system_message:(*D4F940AB* OR *d4f940ab* OR *26190899* OR *3B576869* OR *3b576869* OR *75668C1F* OR *75668c1f* OR *92E97FA1* OR *92e97fa1* OR *7674BA52* OR *7674ba52* OR *BE9BA2D9* OR *be9ba2d9*) AND data_win_system_message:(*cmd.exe* OR *CMD.EXE* OR *powershell* OR *PowerShell* OR *POWERSHELL* OR *pwsh.exe* OR *wscript* OR *WScript* OR *WSCRIPT* OR *cscript* OR *CScript* OR *CSCRIPT* OR *mshta* OR *MSHTA* OR *rundll32* OR *RUNDLL32* OR *regsvr32* OR *REGSVR32* OR *certutil* OR *CertUtil* OR *bitsadmin* OR *msiexec* OR *schtasks* OR *wmic.exe* OR *WMIC.exe* OR *msbuild* OR *MSBuild* OR *installutil* OR *InstallUtil* OR *msdt.exe* OR *curl.exe*)) OR data_win_system_message:(*D3E037E1* OR *d3e037e1* OR *BE9BA2D9* OR *be9ba2d9*) OR (data_win_system_message:(*5BEB7EFE* OR *5beb7efe*) AND data_win_system_message:(*\\\\Downloads\\\\* OR *Content.Outlook* OR *Olk\\\\Attachments* OR *\\\\Temp1_* OR *\\\\7zO* OR *Rar$* OR *\\\\INetCache\\\\* OR *\\\\Users\\\\Public\\\\* OR *\\\\users\\\\public\\\\*)) OR data_win_system_message:(*DownloadString* OR *downloadstring* OR *DownloadFile* OR *downloadfile* OR *DownloadData* OR *Invoke-WebRequest* OR *invoke-webrequest* OR *Invoke-RestMethod* OR *Net.WebClient* OR *net.webclient* OR *Start-BitsTransfer* OR *FromBase64String* OR *frombase64string* OR *-urlcache* OR *IEX\\(* OR *iex\\(* OR *IEX?\\(* OR *iex?\\(* OR *\\/i\\:http* OR *bitsadmin?\\/transfer*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "asr_lsass_tool",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_providerName:Microsoft-Windows-Windows?Defender AND data_win_system_eventID:(1121 OR 1122) AND data_win_system_message:(*9E6C4E1F* OR *9e6c4e1f*) AND data_win_system_message:(*procdump* OR *ProcDump* OR *PROCDUMP* OR *mimikatz* OR *Mimikatz* OR *nanodump* OR *pypykatz* OR *lsassy* OR *rundll32* OR *RUNDLL32* OR *Taskmgr.exe* OR *taskmgr.exe* OR *powershell* OR *PowerShell* OR *POWERSHELL* OR *\\\\Users\\\\Public\\\\* OR *\\\\users\\\\public\\\\* OR *\\\\Downloads\\\\* OR *\\\\AppData\\\\Local\\\\Temp\\\\* OR *\\\\Windows\\\\Temp\\\\* OR *\\\\WINDOWS\\\\Temp\\\\* OR *\\\\Windows\\\\temp\\\\* OR *\\\\PerfLogs\\\\*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "attack_ran",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND ((data_win_eventdata_parentImage:(*\\\\WINWORD.EXE OR *\\\\winword.exe OR *\\\\Winword.exe OR *\\\\EXCEL.EXE OR *\\\\excel.exe OR *\\\\Excel.exe OR *\\\\POWERPNT.EXE OR *\\\\powerpnt.exe OR *\\\\OUTLOOK.EXE OR *\\\\outlook.exe OR *\\\\Outlook.exe OR *\\\\MSACCESS.EXE OR *\\\\MSPUB.EXE OR *\\\\ONENOTE.EXE OR *\\\\onenote.exe OR *\\\\EQNEDT32.EXE OR *\\\\AcroRd32.exe OR *\\\\Acrobat.exe) AND data_win_eventdata_image:(*\\\\cmd.exe OR *\\\\CMD.EXE OR *\\\\powershell.exe OR *\\\\POWERSHELL.EXE OR *\\\\pwsh.exe OR *\\\\wscript.exe OR *\\\\WScript.exe OR *\\\\cscript.exe OR *\\\\CScript.exe OR *\\\\mshta.exe OR *\\\\MSHTA.EXE OR *\\\\rundll32.exe OR *\\\\RUNDLL32.EXE OR *\\\\regsvr32.exe OR *\\\\REGSVR32.EXE OR *\\\\certutil.exe OR *\\\\CertUtil.exe OR *\\\\bitsadmin.exe OR *\\\\msdt.exe OR *\\\\schtasks.exe OR *\\\\wmic.exe OR *\\\\WMIC.exe OR *\\\\msbuild.exe OR *\\\\MSBuild.exe OR *\\\\curl.exe) AND NOT (data_win_eventdata_image:(*\\\\rundll32.exe OR *\\\\RUNDLL32.EXE) AND data_win_eventdata_commandLine:(*PhotoViewer.dll* OR *photoviewer.dll* OR *shimgvw.dll* OR *SHIMGVW.DLL* OR *OpenAs_RunDLL*))) OR (data_win_eventdata_image:(*\\\\wscript.exe OR *\\\\WScript.exe OR *\\\\cscript.exe OR *\\\\CScript.exe OR *\\\\mshta.exe OR *\\\\MSHTA.EXE) AND data_win_eventdata_commandLine:(*\\\\Downloads\\\\* OR *Content.Outlook* OR *\\\\Olk\\\\* OR *Temp1_* OR *\\\\7zO* OR *Rar$* OR *\\\\INetCache\\\\*)) OR data_win_eventdata_image:(*Content.Outlook* OR *\\\\Olk\\\\*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "lsass_dump_access",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:10 AND data_win_eventdata_targetImage:(*\\\\lsass.exe OR *\\\\LSASS.EXE) AND data_win_eventdata_grantedAccess:(0x1010 OR 0x1410 OR 0x1418 OR 0x1438 OR 0x143a OR 0x143A OR 0x1f0fff OR 0x1F0FFF OR 0x1f1fff OR 0x1F1FFF OR 0x1f3fff OR 0x1F3FFF OR 0x1fffff OR 0x1FFFFF) AND NOT data_win_eventdata_sourceImage:(*\\\\MsMpEng.exe OR *\\\\csrss.exe OR *\\\\wininit.exe OR *\\\\lsm.exe OR *\\\\svchost.exe OR *\\\\services.exe OR *\\\\wmiprvse.exe OR *\\\\WmiPrvSE.exe OR *\\\\MsSense.exe OR *\\\\SenseIR.exe OR *\\\\SenseNdr.exe OR *\\\\taskmgr.exe OR *\\\\Taskmgr.exe OR *\\\\VsTskMgr.exe OR *\\\\CSFalconService.exe OR *\\\\SentinelAgent.exe OR *\\\\wazuh-agent.exe OR *\\\\Velociraptor.exe OR *\\\\velociraptor.exe)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "asr_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Windows Defender%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(1121|1122)$\"}]}"
+        }
+      },
+      {
+        "id": "asr_blocks",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "1121"
+        }
+      },
+      {
+        "id": "asr_audits",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "1122"
+        }
+      },
+      {
+        "id": "shell_target_rows_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Path",
+          "operator": "contains",
+          "compare": "\\cmd.exe"
+        }
+      },
+      {
+        "id": "shell_target_rows_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Path",
+          "operator": "contains",
+          "compare": "\\powershell.exe"
+        }
+      },
+      {
+        "id": "shell_target_rows_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Path",
+          "operator": "contains",
+          "compare": "\\pwsh.exe"
+        }
+      },
+      {
+        "id": "shell_target_rows_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Path",
+          "operator": "contains",
+          "compare": "\\wscript.exe"
+        }
+      },
+      {
+        "id": "shell_target_rows_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Path",
+          "operator": "contains",
+          "compare": "\\cscript.exe"
+        }
+      },
+      {
+        "id": "shell_target_rows_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Path",
+          "operator": "contains",
+          "compare": "\\mshta.exe"
+        }
+      },
+      {
+        "id": "shell_target_rows_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Path",
+          "operator": "contains",
+          "compare": "\\rundll32.exe"
+        }
+      },
+      {
+        "id": "shell_target_rows_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Path",
+          "operator": "contains",
+          "compare": "\\regsvr32.exe"
+        }
+      },
+      {
+        "id": "shell_target_rows_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Path",
+          "operator": "contains",
+          "compare": "\\certutil.exe"
+        }
+      },
+      {
+        "id": "shell_target_rows_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Path",
+          "operator": "contains",
+          "compare": "\\bitsadmin.exe"
+        }
+      },
+      {
+        "id": "shell_target_rows_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Path",
+          "operator": "contains",
+          "compare": "\\msiexec.exe"
+        }
+      },
+      {
+        "id": "shell_target_rows_w12",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Path",
+          "operator": "contains",
+          "compare": "\\schtasks.exe"
+        }
+      },
+      {
+        "id": "shell_target_rows_w13",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Path",
+          "operator": "contains",
+          "compare": "\\wmic.exe"
+        }
+      },
+      {
+        "id": "shell_target_rows_w14",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Path",
+          "operator": "contains",
+          "compare": "\\msbuild.exe"
+        }
+      },
+      {
+        "id": "shell_target_rows_w15",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Path",
+          "operator": "contains",
+          "compare": "\\msdt.exe"
+        }
+      },
+      {
+        "id": "shell_target_rows_w16",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Path",
+          "operator": "contains",
+          "compare": "\\curl.exe"
+        }
+      },
+      {
+        "id": "shell_target_rows_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "shell_target_rows_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "shell_target_rows_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "shell_target_rows_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "shell_target_rows_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "shell_target_rows_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "shell_target_rows_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "shell_target_rows_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "shell_target_rows_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "shell_target_rows_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "shell_target_rows_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "shell_target_rows_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "shell_target_rows_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "shell_target_rows_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "shell_target_rows_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "shell_target_rows_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "shell_target_rows_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "shell_target_rows_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "shell_target_rows_w15",
+            "path": "items"
+          },
+          "source4": {
+            "node": "shell_target_rows_w16",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "shell_target_rows",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "shell_target_rows_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "shell_target_rows_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "shell_target_rows_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "shell_target_rows_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "office_shell_rows_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_target_rows",
+            "path": "items"
+          },
+          "field": "EventData.ID",
+          "operator": "contains",
+          "compare": "d4f940ab"
+        }
+      },
+      {
+        "id": "office_shell_rows_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_target_rows",
+            "path": "items"
+          },
+          "field": "EventData.ID",
+          "operator": "contains",
+          "compare": "26190899"
+        }
+      },
+      {
+        "id": "office_shell_rows_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_target_rows",
+            "path": "items"
+          },
+          "field": "EventData.ID",
+          "operator": "contains",
+          "compare": "3b576869"
+        }
+      },
+      {
+        "id": "office_shell_rows_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_target_rows",
+            "path": "items"
+          },
+          "field": "EventData.ID",
+          "operator": "contains",
+          "compare": "75668c1f"
+        }
+      },
+      {
+        "id": "office_shell_rows_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_target_rows",
+            "path": "items"
+          },
+          "field": "EventData.ID",
+          "operator": "contains",
+          "compare": "92e97fa1"
+        }
+      },
+      {
+        "id": "office_shell_rows_w6",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_target_rows",
+            "path": "items"
+          },
+          "field": "EventData.ID",
+          "operator": "contains",
+          "compare": "7674ba52"
+        }
+      },
+      {
+        "id": "office_shell_rows_w7",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_target_rows",
+            "path": "items"
+          },
+          "field": "EventData.ID",
+          "operator": "contains",
+          "compare": "be9ba2d9"
+        }
+      },
+      {
+        "id": "office_shell_rows_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "office_shell_rows_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "office_shell_rows_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "office_shell_rows_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "office_shell_rows_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "office_shell_rows_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "office_shell_rows_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "office_shell_rows_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "office_shell_rows_w7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "office_shell_rows",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "office_shell_rows_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "office_shell_rows_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "staged_rows_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\\Downloads\\"
+        }
+      },
+      {
+        "id": "staged_rows_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\\Content.Outlook\\"
+        }
+      },
+      {
+        "id": "staged_rows_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\\Olk\\Attachments\\"
+        }
+      },
+      {
+        "id": "staged_rows_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\\Temp1_"
+        }
+      },
+      {
+        "id": "staged_rows_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\\7zO"
+        }
+      },
+      {
+        "id": "staged_rows_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\\Rar$"
+        }
+      },
+      {
+        "id": "staged_rows_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\\INetCache\\"
+        }
+      },
+      {
+        "id": "staged_rows_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "staged_rows_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "staged_rows_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "staged_rows_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "staged_rows_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "staged_rows_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "staged_rows_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "staged_rows_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "staged_rows_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "staged_rows_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "staged_rows_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "staged_rows",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "staged_rows_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "staged_rows_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "obfuscated_staged",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "staged_rows",
+            "path": "items"
+          },
+          "field": "EventData.ID",
+          "operator": "contains",
+          "compare": "5beb7efe"
+        }
+      },
+      {
+        "id": "downloader_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.ID",
+          "operator": "contains",
+          "compare": "d3e037e1"
+        }
+      },
+      {
+        "id": "email_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.ID",
+          "operator": "contains",
+          "compare": "be9ba2d9"
+        }
+      },
+      {
+        "id": "delivery_rows",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "obfuscated_staged",
+            "path": "items"
+          },
+          "source2": {
+            "node": "downloader_rows",
+            "path": "items"
+          },
+          "source3": {
+            "node": "email_rows",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cradle_rows_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Target Commandline",
+          "operator": "contains",
+          "compare": "DownloadString"
+        }
+      },
+      {
+        "id": "cradle_rows_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Target Commandline",
+          "operator": "contains",
+          "compare": "DownloadFile"
+        }
+      },
+      {
+        "id": "cradle_rows_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Target Commandline",
+          "operator": "contains",
+          "compare": "DownloadData"
+        }
+      },
+      {
+        "id": "cradle_rows_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Target Commandline",
+          "operator": "contains",
+          "compare": "Invoke-WebRequest"
+        }
+      },
+      {
+        "id": "cradle_rows_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Target Commandline",
+          "operator": "contains",
+          "compare": "Invoke-RestMethod"
+        }
+      },
+      {
+        "id": "cradle_rows_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Target Commandline",
+          "operator": "contains",
+          "compare": "Net.WebClient"
+        }
+      },
+      {
+        "id": "cradle_rows_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Target Commandline",
+          "operator": "contains",
+          "compare": "Start-BitsTransfer"
+        }
+      },
+      {
+        "id": "cradle_rows_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Target Commandline",
+          "operator": "contains",
+          "compare": "FromBase64String"
+        }
+      },
+      {
+        "id": "cradle_rows_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Target Commandline",
+          "operator": "contains",
+          "compare": "-urlcache"
+        }
+      },
+      {
+        "id": "cradle_rows_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Target Commandline",
+          "operator": "contains",
+          "compare": "IEX("
+        }
+      },
+      {
+        "id": "cradle_rows_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Target Commandline",
+          "operator": "contains",
+          "compare": "IEX ("
+        }
+      },
+      {
+        "id": "cradle_rows_w12",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6690
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Target Commandline",
+          "operator": "contains",
+          "compare": "/i:http"
+        }
+      },
+      {
+        "id": "cradle_rows_w13",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6860
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Target Commandline",
+          "operator": "contains",
+          "compare": "bitsadmin /transfer"
+        }
+      },
+      {
+        "id": "cradle_rows_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "cradle_rows_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cradle_rows_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cradle_rows_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cradle_rows_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cradle_rows_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "cradle_rows_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cradle_rows_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cradle_rows_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cradle_rows_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cradle_rows_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "cradle_rows_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cradle_rows_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cradle_rows_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cradle_rows_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cradle_rows_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "cradle_rows_w13",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cradle_rows",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "cradle_rows_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cradle_rows_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cradle_rows_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cradle_rows_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7030
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Process Name",
+          "operator": "contains",
+          "compare": "procdump"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7200
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Process Name",
+          "operator": "contains",
+          "compare": "mimikatz"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7370
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Process Name",
+          "operator": "contains",
+          "compare": "nanodump"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7540
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Process Name",
+          "operator": "contains",
+          "compare": "pypykatz"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7710
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Process Name",
+          "operator": "contains",
+          "compare": "lsassy"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7880
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Process Name",
+          "operator": "contains",
+          "compare": "\\rundll32.exe"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8050
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Process Name",
+          "operator": "contains",
+          "compare": "\\taskmgr.exe"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8220
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Process Name",
+          "operator": "contains",
+          "compare": "\\powershell.exe"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8390
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Process Name",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8560
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Process Name",
+          "operator": "contains",
+          "compare": "\\Downloads\\"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8730
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Process Name",
+          "operator": "contains",
+          "compare": "\\AppData\\Local\\Temp\\"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_w12",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8900
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Process Name",
+          "operator": "contains",
+          "compare": "\\Windows\\Temp\\"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_w13",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9070
+        },
+        "inputs": {
+          "source": {
+            "node": "asr_log",
+            "path": "results"
+          },
+          "field": "EventData.Process Name",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "lsass_tool_candidates_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "lsass_tool_candidates_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "lsass_tool_candidates_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "lsass_tool_candidates_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "lsass_tool_candidates_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "lsass_tool_candidates_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "lsass_tool_candidates_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "lsass_tool_candidates_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "lsass_tool_candidates_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "lsass_tool_candidates_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "lsass_tool_candidates_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "lsass_tool_candidates_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "lsass_tool_candidates_w13",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "lsass_tool_candidates",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "lsass_tool_candidates_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "lsass_tool_candidates_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "lsass_tool_candidates_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "lsass_tool_candidates_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "lsass_tool_rows",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "lsass_tool_candidates",
+            "path": "items"
+          },
+          "field": "EventData.ID",
+          "operator": "contains",
+          "compare": "9e6c4e1f"
+        }
+      },
+      {
+        "id": "macros",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Applications.OfficeMacros",
+          "parameters": "{\"env\": [{\"key\": \"officeFileSearchGlob\", \"value\": \"C:\\\\Users\\\\*\\\\{Downloads,Desktop,AppData}\\\\**\\\\\"}]}"
+        }
+      },
+      {
+        "id": "macro_docs_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9240
+        },
+        "inputs": {
+          "source": {
+            "node": "macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "powershell"
+        }
+      },
+      {
+        "id": "macro_docs_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9410
+        },
+        "inputs": {
+          "source": {
+            "node": "macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "cmd.exe /c"
+        }
+      },
+      {
+        "id": "macro_docs_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9580
+        },
+        "inputs": {
+          "source": {
+            "node": "macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "cmd /c"
+        }
+      },
+      {
+        "id": "macro_docs_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9750
+        },
+        "inputs": {
+          "source": {
+            "node": "macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "WScript.Shell"
+        }
+      },
+      {
+        "id": "macro_docs_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9920
+        },
+        "inputs": {
+          "source": {
+            "node": "macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "ShellExecute"
+        }
+      },
+      {
+        "id": "macro_docs_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 10090
+        },
+        "inputs": {
+          "source": {
+            "node": "macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "Win32_Process"
+        }
+      },
+      {
+        "id": "macro_docs_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 10260
+        },
+        "inputs": {
+          "source": {
+            "node": "macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "URLDownloadToFile"
+        }
+      },
+      {
+        "id": "macro_docs_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 10430
+        },
+        "inputs": {
+          "source": {
+            "node": "macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "mshta"
+        }
+      },
+      {
+        "id": "macro_docs_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 10600
+        },
+        "inputs": {
+          "source": {
+            "node": "macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "regsvr32"
+        }
+      },
+      {
+        "id": "macro_docs_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 10770
+        },
+        "inputs": {
+          "source": {
+            "node": "macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "rundll32"
+        }
+      },
+      {
+        "id": "macro_docs_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 10940
+        },
+        "inputs": {
+          "source": {
+            "node": "macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "certutil"
+        }
+      },
+      {
+        "id": "macro_docs_w12",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 11110
+        },
+        "inputs": {
+          "source": {
+            "node": "macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "bitsadmin"
+        }
+      },
+      {
+        "id": "macro_docs_w13",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 11280
+        },
+        "inputs": {
+          "source": {
+            "node": "macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "VirtualAlloc"
+        }
+      },
+      {
+        "id": "macro_docs_w14",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 11450
+        },
+        "inputs": {
+          "source": {
+            "node": "macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "CreateThread"
+        }
+      },
+      {
+        "id": "macro_docs_w15",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 11620
+        },
+        "inputs": {
+          "source": {
+            "node": "macros",
+            "path": "results"
+          },
+          "field": "Code",
+          "operator": "contains",
+          "compare": "RtlMoveMemory"
+        }
+      },
+      {
+        "id": "macro_docs_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source1": {
+            "node": "macro_docs_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "macro_docs_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "macro_docs_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "macro_docs_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "macro_docs_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source1": {
+            "node": "macro_docs_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "macro_docs_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "macro_docs_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "macro_docs_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "macro_docs_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source1": {
+            "node": "macro_docs_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "macro_docs_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "macro_docs_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "macro_docs_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "macro_docs_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source1": {
+            "node": "macro_docs_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "macro_docs_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "macro_docs_w15",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "macro_docs",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "macro_docs_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "macro_docs_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "macro_docs_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "macro_docs_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"UntrustedAuthenticode\", \"value\": \"Y\"}]}"
+        }
+      },
+      {
+        "id": "unsigned_running",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 11790
+        },
+        "inputs": {
+          "source": {
+            "node": "running",
+            "path": "results"
+          },
+          "field": "Authenticode.Trusted",
+          "operator": "not_equals",
+          "compare": "trusted"
+        }
+      },
+      {
+        "id": "staged_running_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned_running",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "staged_running_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned_running",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "staged_running_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned_running",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\AppData\\Local\\Temp\\"
+        }
+      },
+      {
+        "id": "staged_running_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned_running",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\Windows\\Temp\\"
+        }
+      },
+      {
+        "id": "staged_running_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned_running",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\Downloads\\"
+        }
+      },
+      {
+        "id": "staged_running_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned_running",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\Content.Outlook\\"
+        }
+      },
+      {
+        "id": "staged_running_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned_running",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\AppData\\Roaming\\"
+        }
+      },
+      {
+        "id": "staged_running_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned_running",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\ProgramData\\"
+        }
+      },
+      {
+        "id": "staged_running_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "staged_running_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "staged_running_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "staged_running_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "staged_running_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "staged_running_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "staged_running_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "staged_running_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "staged_running_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "staged_running_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "staged_running",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "staged_running_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "staged_running_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "staged_running",
+          "path": "items"
+        }
+      },
+      {
+        "id": "running_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "running_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 11960
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Attack Surface Reduction review (Defender 1121 block / 1122 audit) on this host, from Wazuh:\n- ASR blocks and audits in the last 7 days, any rule (a rule tripping every day is usually a legitimate program; a burst is an attack): {{1}}\n- ASR events in the last 24 hours on a real payload (an Office or email rule on a shell, script host or LOLBin; a script from Downloads, an attachment or a zip; JavaScript/VBScript launching a download; executable content from email; a web download in the command line): {{2}}\n- LSASS credential-theft rule events from a dumping tool (ProcDump, Mimikatz, comsvcs via rundll32, Task Manager, PowerShell) or a program in a scratch folder, last 24 hours: {{3}}\n- The same attack carried out another way, last 24 hours (Sysmon 1: Office or Outlook starting a shell, script host or LOLBin; a script run from Downloads, an attachment cache or a zip; a program started from Outlook's cache): {{4}}\n- LSASS opened with rights to read its memory by a process that is neither Windows' own nor a security agent, last 24 hours (Sysmon 10: credentials dumped despite the rule): {{5}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "asr_week",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "asr_payload",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "asr_lsass_tool",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "attack_ran",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "lsass_dump_access",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What the host's own Defender log shows (it holds weeks of history; the event times are in it):\n- ASR blocks (1121): {{1}}\n- ASR audits (1122: the rule is in audit mode, so the operation ran): {{2}}\n- Office or email rule events on a shell, script host or LOLBin (a macro or attachment handing over to its payload): {{3}}\n- Phishing delivery stopped or audited: an obfuscated script from Downloads, an attachment cache, a zip or Users\\Public, JavaScript/VBScript launching a downloaded program, or executable content from email: {{4}}\n- LSASS rule events from a dumping tool or a program in a scratch folder: {{5}}\n- ASR events whose target command line downloads from the web or decodes a payload: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "asr_blocks",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "asr_audits",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "office_shell_rows",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "delivery_rows",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "lsass_tool_rows",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "cradle_rows",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Around the ASR event, and what to do next:\n- Attachments the email rule stopped (executable content from Outlook or webmail), in the host's log: {{1}}\n- Documents in the users' Downloads, Desktop or caches whose macro starts or fetches a program or runs code in memory: {{2}}\n- Programs running now from scratch folders, Roaming or ProgramData, not signed by a trusted publisher: {{3}}\n- Of them, flagged malicious by VirusTotal engines: {{4}}\n- Earlier cases involving this host: {{5}}\nIf a real payload was stopped or got through: contain the host; find the email that delivered the document or attachment and purge it from every mailbox, block its sender and the URLs and domains in the blocked command line; delete the document and any dropped file; check which other hosts received or ran it. If the LSASS rule stopped a dumping tool, or LSASS was read anyway, treat every account that logged on to this host as compromised and reset their passwords. Keep the rule in block mode (an audit-mode rule let the operation run). If a legitimate program tripped the rule, add a per-rule exclusion for its exact path rather than switching the rule off.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "email_rows",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "macro_docs",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "staged_running",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "running_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 12130
+        },
+        "inputs": {
+          "source1": {
+            "node": "asr_payload",
+            "path": "events"
+          },
+          "source2": {
+            "node": "asr_lsass_tool",
+            "path": "events"
+          },
+          "source3": {
+            "node": "attack_ran",
+            "path": "events"
+          },
+          "source4": {
+            "node": "lsass_dump_access",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "office_shell_rows",
+            "path": "items"
+          },
+          "source2": {
+            "node": "delivery_rows",
+            "path": "items"
+          },
+          "source3": {
+            "node": "lsass_tool_rows",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cradle_rows",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "macro_docs",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "asr-blocked-attack-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1566"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1003.001"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Attack Surface Reduction stopped what looks like a real attack on this host (a phishing payload, a malicious script or credential theft from LSASS: see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "asr-block-reviewed-no-attack"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 12300
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 4990
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "asr_week",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "asr_payload",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "asr_lsass_tool",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "attack_ran",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "lsass_dump_access",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "asr_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "macros",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "running",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "asr_log",
+        "target": "asr_blocks"
+      },
+      {
+        "source": "asr_log",
+        "target": "asr_audits"
+      },
+      {
+        "source": "asr_log",
+        "target": "shell_target_rows_w1"
+      },
+      {
+        "source": "asr_log",
+        "target": "shell_target_rows_w2"
+      },
+      {
+        "source": "asr_log",
+        "target": "shell_target_rows_w3"
+      },
+      {
+        "source": "asr_log",
+        "target": "shell_target_rows_w4"
+      },
+      {
+        "source": "asr_log",
+        "target": "shell_target_rows_w5"
+      },
+      {
+        "source": "asr_log",
+        "target": "shell_target_rows_w6"
+      },
+      {
+        "source": "asr_log",
+        "target": "shell_target_rows_w7"
+      },
+      {
+        "source": "asr_log",
+        "target": "shell_target_rows_w8"
+      },
+      {
+        "source": "asr_log",
+        "target": "shell_target_rows_w9"
+      },
+      {
+        "source": "asr_log",
+        "target": "shell_target_rows_w10"
+      },
+      {
+        "source": "asr_log",
+        "target": "shell_target_rows_w11"
+      },
+      {
+        "source": "asr_log",
+        "target": "shell_target_rows_w12"
+      },
+      {
+        "source": "asr_log",
+        "target": "shell_target_rows_w13"
+      },
+      {
+        "source": "asr_log",
+        "target": "shell_target_rows_w14"
+      },
+      {
+        "source": "asr_log",
+        "target": "shell_target_rows_w15"
+      },
+      {
+        "source": "asr_log",
+        "target": "shell_target_rows_w16"
+      },
+      {
+        "source": "shell_target_rows_w1",
+        "target": "shell_target_rows_m1_1"
+      },
+      {
+        "source": "shell_target_rows_w2",
+        "target": "shell_target_rows_m1_1"
+      },
+      {
+        "source": "shell_target_rows_w3",
+        "target": "shell_target_rows_m1_1"
+      },
+      {
+        "source": "shell_target_rows_w4",
+        "target": "shell_target_rows_m1_1"
+      },
+      {
+        "source": "shell_target_rows_w5",
+        "target": "shell_target_rows_m1_2"
+      },
+      {
+        "source": "shell_target_rows_w6",
+        "target": "shell_target_rows_m1_2"
+      },
+      {
+        "source": "shell_target_rows_w7",
+        "target": "shell_target_rows_m1_2"
+      },
+      {
+        "source": "shell_target_rows_w8",
+        "target": "shell_target_rows_m1_2"
+      },
+      {
+        "source": "shell_target_rows_w9",
+        "target": "shell_target_rows_m1_3"
+      },
+      {
+        "source": "shell_target_rows_w10",
+        "target": "shell_target_rows_m1_3"
+      },
+      {
+        "source": "shell_target_rows_w11",
+        "target": "shell_target_rows_m1_3"
+      },
+      {
+        "source": "shell_target_rows_w12",
+        "target": "shell_target_rows_m1_3"
+      },
+      {
+        "source": "shell_target_rows_w13",
+        "target": "shell_target_rows_m1_4"
+      },
+      {
+        "source": "shell_target_rows_w14",
+        "target": "shell_target_rows_m1_4"
+      },
+      {
+        "source": "shell_target_rows_w15",
+        "target": "shell_target_rows_m1_4"
+      },
+      {
+        "source": "shell_target_rows_w16",
+        "target": "shell_target_rows_m1_4"
+      },
+      {
+        "source": "shell_target_rows_m1_1",
+        "target": "shell_target_rows"
+      },
+      {
+        "source": "shell_target_rows_m1_2",
+        "target": "shell_target_rows"
+      },
+      {
+        "source": "shell_target_rows_m1_3",
+        "target": "shell_target_rows"
+      },
+      {
+        "source": "shell_target_rows_m1_4",
+        "target": "shell_target_rows"
+      },
+      {
+        "source": "shell_target_rows",
+        "target": "office_shell_rows_w1"
+      },
+      {
+        "source": "shell_target_rows",
+        "target": "office_shell_rows_w2"
+      },
+      {
+        "source": "shell_target_rows",
+        "target": "office_shell_rows_w3"
+      },
+      {
+        "source": "shell_target_rows",
+        "target": "office_shell_rows_w4"
+      },
+      {
+        "source": "shell_target_rows",
+        "target": "office_shell_rows_w5"
+      },
+      {
+        "source": "shell_target_rows",
+        "target": "office_shell_rows_w6"
+      },
+      {
+        "source": "shell_target_rows",
+        "target": "office_shell_rows_w7"
+      },
+      {
+        "source": "office_shell_rows_w1",
+        "target": "office_shell_rows_m1_1"
+      },
+      {
+        "source": "office_shell_rows_w2",
+        "target": "office_shell_rows_m1_1"
+      },
+      {
+        "source": "office_shell_rows_w3",
+        "target": "office_shell_rows_m1_1"
+      },
+      {
+        "source": "office_shell_rows_w4",
+        "target": "office_shell_rows_m1_1"
+      },
+      {
+        "source": "office_shell_rows_w5",
+        "target": "office_shell_rows_m1_2"
+      },
+      {
+        "source": "office_shell_rows_w6",
+        "target": "office_shell_rows_m1_2"
+      },
+      {
+        "source": "office_shell_rows_w7",
+        "target": "office_shell_rows_m1_2"
+      },
+      {
+        "source": "office_shell_rows_m1_1",
+        "target": "office_shell_rows"
+      },
+      {
+        "source": "office_shell_rows_m1_2",
+        "target": "office_shell_rows"
+      },
+      {
+        "source": "asr_log",
+        "target": "staged_rows_w1"
+      },
+      {
+        "source": "asr_log",
+        "target": "staged_rows_w2"
+      },
+      {
+        "source": "asr_log",
+        "target": "staged_rows_w3"
+      },
+      {
+        "source": "asr_log",
+        "target": "staged_rows_w4"
+      },
+      {
+        "source": "asr_log",
+        "target": "staged_rows_w5"
+      },
+      {
+        "source": "asr_log",
+        "target": "staged_rows_w6"
+      },
+      {
+        "source": "asr_log",
+        "target": "staged_rows_w7"
+      },
+      {
+        "source": "asr_log",
+        "target": "staged_rows_w8"
+      },
+      {
+        "source": "staged_rows_w1",
+        "target": "staged_rows_m1_1"
+      },
+      {
+        "source": "staged_rows_w2",
+        "target": "staged_rows_m1_1"
+      },
+      {
+        "source": "staged_rows_w3",
+        "target": "staged_rows_m1_1"
+      },
+      {
+        "source": "staged_rows_w4",
+        "target": "staged_rows_m1_1"
+      },
+      {
+        "source": "staged_rows_w5",
+        "target": "staged_rows_m1_2"
+      },
+      {
+        "source": "staged_rows_w6",
+        "target": "staged_rows_m1_2"
+      },
+      {
+        "source": "staged_rows_w7",
+        "target": "staged_rows_m1_2"
+      },
+      {
+        "source": "staged_rows_w8",
+        "target": "staged_rows_m1_2"
+      },
+      {
+        "source": "staged_rows_m1_1",
+        "target": "staged_rows"
+      },
+      {
+        "source": "staged_rows_m1_2",
+        "target": "staged_rows"
+      },
+      {
+        "source": "staged_rows",
+        "target": "obfuscated_staged"
+      },
+      {
+        "source": "asr_log",
+        "target": "downloader_rows"
+      },
+      {
+        "source": "asr_log",
+        "target": "email_rows"
+      },
+      {
+        "source": "obfuscated_staged",
+        "target": "delivery_rows"
+      },
+      {
+        "source": "downloader_rows",
+        "target": "delivery_rows"
+      },
+      {
+        "source": "email_rows",
+        "target": "delivery_rows"
+      },
+      {
+        "source": "asr_log",
+        "target": "cradle_rows_w1"
+      },
+      {
+        "source": "asr_log",
+        "target": "cradle_rows_w2"
+      },
+      {
+        "source": "asr_log",
+        "target": "cradle_rows_w3"
+      },
+      {
+        "source": "asr_log",
+        "target": "cradle_rows_w4"
+      },
+      {
+        "source": "asr_log",
+        "target": "cradle_rows_w5"
+      },
+      {
+        "source": "asr_log",
+        "target": "cradle_rows_w6"
+      },
+      {
+        "source": "asr_log",
+        "target": "cradle_rows_w7"
+      },
+      {
+        "source": "asr_log",
+        "target": "cradle_rows_w8"
+      },
+      {
+        "source": "asr_log",
+        "target": "cradle_rows_w9"
+      },
+      {
+        "source": "asr_log",
+        "target": "cradle_rows_w10"
+      },
+      {
+        "source": "asr_log",
+        "target": "cradle_rows_w11"
+      },
+      {
+        "source": "asr_log",
+        "target": "cradle_rows_w12"
+      },
+      {
+        "source": "asr_log",
+        "target": "cradle_rows_w13"
+      },
+      {
+        "source": "cradle_rows_w1",
+        "target": "cradle_rows_m1_1"
+      },
+      {
+        "source": "cradle_rows_w2",
+        "target": "cradle_rows_m1_1"
+      },
+      {
+        "source": "cradle_rows_w3",
+        "target": "cradle_rows_m1_1"
+      },
+      {
+        "source": "cradle_rows_w4",
+        "target": "cradle_rows_m1_1"
+      },
+      {
+        "source": "cradle_rows_w5",
+        "target": "cradle_rows_m1_2"
+      },
+      {
+        "source": "cradle_rows_w6",
+        "target": "cradle_rows_m1_2"
+      },
+      {
+        "source": "cradle_rows_w7",
+        "target": "cradle_rows_m1_2"
+      },
+      {
+        "source": "cradle_rows_w8",
+        "target": "cradle_rows_m1_2"
+      },
+      {
+        "source": "cradle_rows_w9",
+        "target": "cradle_rows_m1_3"
+      },
+      {
+        "source": "cradle_rows_w10",
+        "target": "cradle_rows_m1_3"
+      },
+      {
+        "source": "cradle_rows_w11",
+        "target": "cradle_rows_m1_3"
+      },
+      {
+        "source": "cradle_rows_w12",
+        "target": "cradle_rows_m1_3"
+      },
+      {
+        "source": "cradle_rows_w13",
+        "target": "cradle_rows_m1_4"
+      },
+      {
+        "source": "cradle_rows_m1_1",
+        "target": "cradle_rows"
+      },
+      {
+        "source": "cradle_rows_m1_2",
+        "target": "cradle_rows"
+      },
+      {
+        "source": "cradle_rows_m1_3",
+        "target": "cradle_rows"
+      },
+      {
+        "source": "cradle_rows_m1_4",
+        "target": "cradle_rows"
+      },
+      {
+        "source": "asr_log",
+        "target": "lsass_tool_candidates_w1"
+      },
+      {
+        "source": "asr_log",
+        "target": "lsass_tool_candidates_w2"
+      },
+      {
+        "source": "asr_log",
+        "target": "lsass_tool_candidates_w3"
+      },
+      {
+        "source": "asr_log",
+        "target": "lsass_tool_candidates_w4"
+      },
+      {
+        "source": "asr_log",
+        "target": "lsass_tool_candidates_w5"
+      },
+      {
+        "source": "asr_log",
+        "target": "lsass_tool_candidates_w6"
+      },
+      {
+        "source": "asr_log",
+        "target": "lsass_tool_candidates_w7"
+      },
+      {
+        "source": "asr_log",
+        "target": "lsass_tool_candidates_w8"
+      },
+      {
+        "source": "asr_log",
+        "target": "lsass_tool_candidates_w9"
+      },
+      {
+        "source": "asr_log",
+        "target": "lsass_tool_candidates_w10"
+      },
+      {
+        "source": "asr_log",
+        "target": "lsass_tool_candidates_w11"
+      },
+      {
+        "source": "asr_log",
+        "target": "lsass_tool_candidates_w12"
+      },
+      {
+        "source": "asr_log",
+        "target": "lsass_tool_candidates_w13"
+      },
+      {
+        "source": "lsass_tool_candidates_w1",
+        "target": "lsass_tool_candidates_m1_1"
+      },
+      {
+        "source": "lsass_tool_candidates_w2",
+        "target": "lsass_tool_candidates_m1_1"
+      },
+      {
+        "source": "lsass_tool_candidates_w3",
+        "target": "lsass_tool_candidates_m1_1"
+      },
+      {
+        "source": "lsass_tool_candidates_w4",
+        "target": "lsass_tool_candidates_m1_1"
+      },
+      {
+        "source": "lsass_tool_candidates_w5",
+        "target": "lsass_tool_candidates_m1_2"
+      },
+      {
+        "source": "lsass_tool_candidates_w6",
+        "target": "lsass_tool_candidates_m1_2"
+      },
+      {
+        "source": "lsass_tool_candidates_w7",
+        "target": "lsass_tool_candidates_m1_2"
+      },
+      {
+        "source": "lsass_tool_candidates_w8",
+        "target": "lsass_tool_candidates_m1_2"
+      },
+      {
+        "source": "lsass_tool_candidates_w9",
+        "target": "lsass_tool_candidates_m1_3"
+      },
+      {
+        "source": "lsass_tool_candidates_w10",
+        "target": "lsass_tool_candidates_m1_3"
+      },
+      {
+        "source": "lsass_tool_candidates_w11",
+        "target": "lsass_tool_candidates_m1_3"
+      },
+      {
+        "source": "lsass_tool_candidates_w12",
+        "target": "lsass_tool_candidates_m1_3"
+      },
+      {
+        "source": "lsass_tool_candidates_w13",
+        "target": "lsass_tool_candidates_m1_4"
+      },
+      {
+        "source": "lsass_tool_candidates_m1_1",
+        "target": "lsass_tool_candidates"
+      },
+      {
+        "source": "lsass_tool_candidates_m1_2",
+        "target": "lsass_tool_candidates"
+      },
+      {
+        "source": "lsass_tool_candidates_m1_3",
+        "target": "lsass_tool_candidates"
+      },
+      {
+        "source": "lsass_tool_candidates_m1_4",
+        "target": "lsass_tool_candidates"
+      },
+      {
+        "source": "lsass_tool_candidates",
+        "target": "lsass_tool_rows"
+      },
+      {
+        "source": "macros",
+        "target": "macro_docs_w1"
+      },
+      {
+        "source": "macros",
+        "target": "macro_docs_w2"
+      },
+      {
+        "source": "macros",
+        "target": "macro_docs_w3"
+      },
+      {
+        "source": "macros",
+        "target": "macro_docs_w4"
+      },
+      {
+        "source": "macros",
+        "target": "macro_docs_w5"
+      },
+      {
+        "source": "macros",
+        "target": "macro_docs_w6"
+      },
+      {
+        "source": "macros",
+        "target": "macro_docs_w7"
+      },
+      {
+        "source": "macros",
+        "target": "macro_docs_w8"
+      },
+      {
+        "source": "macros",
+        "target": "macro_docs_w9"
+      },
+      {
+        "source": "macros",
+        "target": "macro_docs_w10"
+      },
+      {
+        "source": "macros",
+        "target": "macro_docs_w11"
+      },
+      {
+        "source": "macros",
+        "target": "macro_docs_w12"
+      },
+      {
+        "source": "macros",
+        "target": "macro_docs_w13"
+      },
+      {
+        "source": "macros",
+        "target": "macro_docs_w14"
+      },
+      {
+        "source": "macros",
+        "target": "macro_docs_w15"
+      },
+      {
+        "source": "macro_docs_w1",
+        "target": "macro_docs_m1_1"
+      },
+      {
+        "source": "macro_docs_w2",
+        "target": "macro_docs_m1_1"
+      },
+      {
+        "source": "macro_docs_w3",
+        "target": "macro_docs_m1_1"
+      },
+      {
+        "source": "macro_docs_w4",
+        "target": "macro_docs_m1_1"
+      },
+      {
+        "source": "macro_docs_w5",
+        "target": "macro_docs_m1_2"
+      },
+      {
+        "source": "macro_docs_w6",
+        "target": "macro_docs_m1_2"
+      },
+      {
+        "source": "macro_docs_w7",
+        "target": "macro_docs_m1_2"
+      },
+      {
+        "source": "macro_docs_w8",
+        "target": "macro_docs_m1_2"
+      },
+      {
+        "source": "macro_docs_w9",
+        "target": "macro_docs_m1_3"
+      },
+      {
+        "source": "macro_docs_w10",
+        "target": "macro_docs_m1_3"
+      },
+      {
+        "source": "macro_docs_w11",
+        "target": "macro_docs_m1_3"
+      },
+      {
+        "source": "macro_docs_w12",
+        "target": "macro_docs_m1_3"
+      },
+      {
+        "source": "macro_docs_w13",
+        "target": "macro_docs_m1_4"
+      },
+      {
+        "source": "macro_docs_w14",
+        "target": "macro_docs_m1_4"
+      },
+      {
+        "source": "macro_docs_w15",
+        "target": "macro_docs_m1_4"
+      },
+      {
+        "source": "macro_docs_m1_1",
+        "target": "macro_docs"
+      },
+      {
+        "source": "macro_docs_m1_2",
+        "target": "macro_docs"
+      },
+      {
+        "source": "macro_docs_m1_3",
+        "target": "macro_docs"
+      },
+      {
+        "source": "macro_docs_m1_4",
+        "target": "macro_docs"
+      },
+      {
+        "source": "unsigned_running",
+        "target": "staged_running_w1"
+      },
+      {
+        "source": "unsigned_running",
+        "target": "staged_running_w2"
+      },
+      {
+        "source": "unsigned_running",
+        "target": "staged_running_w3"
+      },
+      {
+        "source": "unsigned_running",
+        "target": "staged_running_w4"
+      },
+      {
+        "source": "unsigned_running",
+        "target": "staged_running_w5"
+      },
+      {
+        "source": "unsigned_running",
+        "target": "staged_running_w6"
+      },
+      {
+        "source": "unsigned_running",
+        "target": "staged_running_w7"
+      },
+      {
+        "source": "unsigned_running",
+        "target": "staged_running_w8"
+      },
+      {
+        "source": "staged_running_w1",
+        "target": "staged_running_m1_1"
+      },
+      {
+        "source": "staged_running_w2",
+        "target": "staged_running_m1_1"
+      },
+      {
+        "source": "staged_running_w3",
+        "target": "staged_running_m1_1"
+      },
+      {
+        "source": "staged_running_w4",
+        "target": "staged_running_m1_1"
+      },
+      {
+        "source": "staged_running_w5",
+        "target": "staged_running_m1_2"
+      },
+      {
+        "source": "staged_running_w6",
+        "target": "staged_running_m1_2"
+      },
+      {
+        "source": "staged_running_w7",
+        "target": "staged_running_m1_2"
+      },
+      {
+        "source": "staged_running_w8",
+        "target": "staged_running_m1_2"
+      },
+      {
+        "source": "staged_running_m1_1",
+        "target": "staged_running"
+      },
+      {
+        "source": "staged_running_m1_2",
+        "target": "staged_running"
+      },
+      {
+        "source": "running",
+        "target": "unsigned_running"
+      },
+      {
+        "source": "staged_running",
+        "target": "running_vt"
+      },
+      {
+        "source": "running_vt",
+        "target": "running_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "asr_week",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "asr_payload",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "asr_lsass_tool",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "attack_ran",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "lsass_dump_access",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "asr_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "macros",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "running",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

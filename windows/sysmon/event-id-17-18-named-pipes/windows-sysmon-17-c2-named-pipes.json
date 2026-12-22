@@ -1,0 +1,4051 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-17-c2-named-pipes",
+  "name": "Sysmon 17/18: C2 named pipes (Cobalt Strike, Metasploit, Covenant, Empire)",
+  "description": "Use it on a Sysmon named pipe alert (event 17 or 18) naming a C2 framework's pipe (Cobalt Strike MSSE-*-server, msagent_*, postex_*, status_*; Metasploit msf-pipe; Covenant gruntsvc), on a getsystem or unmanaged PowerShell alert, or on any Cobalt Strike beacon alert. It searches the host's last 24 hours in Wazuh for those default pipes and for pipes created or connected by binaries in staging folders, for getsystem's named pipe impersonation (a service echoing into a pipe), for PSHost pipes in processes that aren't PowerShell hosts, and for rundll32 or dllhost started without arguments, and counts the host's pipe events (none means pipes aren't logged); reads the same pipes, and PSHost pipes in other processes, in the host's own Sysmon log, other hosts opening those pipes over SMB in its Security log (5145) and the getsystem service in its System log; lists every pipe each process holds open now, rundll32 or dllhost running without arguments and binaries running from staging folders (with VirusTotal); and notes earlier cases. Browsers, printer and backup agents, SQL Server, Exchange, WMI and PowerShell's own pipes don't count. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "c2_pipes",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(17 OR 18) AND (data_win_eventdata_pipeName:(*\\\\MSSE-*-server OR *\\\\msagent_?? OR *\\\\status_?? OR *\\\\postex_???? OR *\\\\postex_ssh_???? OR *\\\\demoagent_* OR *\\\\msf-pipe OR *\\\\gruntsvc OR *\\\\jaccdpqnvbrrxlaf OR *\\\\Posh* OR *\\\\imposecost OR *\\\\imposingcost) OR data_win_eventdata_image:(*\\\\Users\\\\Public\\\\* OR *\\\\Users\\\\\\\\Public\\\\* OR *\\\\users\\\\public\\\\* OR *\\\\users\\\\\\\\public\\\\* OR *\\\\USERS\\\\PUBLIC\\\\* OR *\\\\USERS\\\\\\\\PUBLIC\\\\* OR *\\\\PerfLogs\\\\* OR *\\\\perflogs\\\\* OR *\\\\PERFLOGS\\\\* OR *\\\\Windows\\\\Tasks\\\\* OR *\\\\Windows\\\\\\\\Tasks\\\\* OR *\\\\windows\\\\tasks\\\\* OR *\\\\windows\\\\\\\\tasks\\\\* OR *\\\\WINDOWS\\\\Tasks\\\\* OR *\\\\WINDOWS\\\\\\\\Tasks\\\\* OR *\\\\WINDOWS\\\\TASKS\\\\* OR *\\\\WINDOWS\\\\\\\\TASKS\\\\* OR *\\\\$Recycle.Bin\\\\* OR *\\\\$RECYCLE.BIN\\\\* OR *\\\\$recycle.bin\\\\*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "getsystem",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:(7045 OR 4697) AND (data_win_eventdata_imagePath:(*echo* AND *\\\\pipe\\\\*) OR data_win_eventdata_serviceFileName:(*echo* AND *\\\\pipe\\\\*))) OR (data_win_system_eventID:1 AND data_win_eventdata_commandLine:(*echo* AND *\\\\pipe\\\\*) AND data_win_eventdata_parentImage:(*\\\\services.exe OR *\\\\SERVICES.EXE))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "unmanaged_ps",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:17 AND data_win_eventdata_pipeName:(*PSHost* OR *pshost*) AND NOT data_win_eventdata_image:(*\\\\powershell.exe OR *\\\\POWERSHELL.EXE OR *\\\\PowerShell.exe OR *\\\\pwsh.exe OR *\\\\powershell_ise.exe OR *\\\\PowerShell_ISE.exe OR *\\\\wsmprovhost.exe OR *\\\\ServerManager.exe OR *\\\\sdiagnhost.exe OR *\\\\devenv.exe OR *\\\\wmiprvse.exe OR *\\\\WmiPrvSE.exe OR *\\\\WMIPRVSE.EXE OR *\\\\w3wp.exe OR *\\\\dsac.exe OR *\\\\SQLPS.exe OR *\\\\SQLPS.EXE OR *\\\\sqlps.exe OR *\\\\Exchange?Server\\\\* OR *\\\\Citrix\\\\*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sacrificial",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_commandLine:(rundll32.exe OR RUNDLL32.EXE OR dllhost.exe OR DllHost.exe OR DLLHOST.EXE OR *\\\\rundll32.exe OR *\\\\rundll32.exe? OR *\\\\rundll32.exe?? OR *\\\\RUNDLL32.EXE OR *\\\\RUNDLL32.EXE? OR *\\\\RUNDLL32.EXE?? OR *\\\\dllhost.exe OR *\\\\dllhost.exe? OR *\\\\dllhost.exe?? OR *\\\\DllHost.exe OR *\\\\DllHost.exe? OR *\\\\DllHost.exe?? OR *\\\\DLLHOST.EXE OR *\\\\DLLHOST.EXE? OR *\\\\DLLHOST.EXE??)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "pipe_events",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(17 OR 18)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sysmon_pipes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(17|18)$\"}]}"
+        }
+      },
+      {
+        "id": "ep_msse",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\MSSE-"
+        }
+      },
+      {
+        "id": "ep_msse_server",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_msse",
+            "path": "items"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "-server"
+        }
+      },
+      {
+        "id": "ep_pshost",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\PSHost."
+        }
+      },
+      {
+        "id": "smb_pipes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^5145$\"}]}"
+        }
+      },
+      {
+        "id": "smb_links",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "smb_pipe_names",
+            "path": "items"
+          },
+          "field": "EventData.ShareName",
+          "operator": "contains",
+          "compare": "IPC$"
+        }
+      },
+      {
+        "id": "getsystem_svc",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.ServiceCreationComspec",
+          "parameters": "{\"env\": [{\"key\": \"ComspecRegex\", \"value\": \"(?i)echo.{1,120}\\\\\\\\\\\\\\\\\\\\.\\\\\\\\pipe\\\\\\\\\"}]}"
+        }
+      },
+      {
+        "id": "getsystem_found",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "getsystem_svc",
+            "path": "results"
+          },
+          "field": "ImagePath",
+          "operator": "contains",
+          "compare": "\\pipe\\"
+        }
+      },
+      {
+        "id": "open_handles",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Handles",
+          "parameters": "{\"env\": [{\"key\": \"processRegex\", \"value\": \".\"}, {\"key\": \"Files\", \"value\": \"Y\"}]}"
+        }
+      },
+      {
+        "id": "open_msse",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "open_handles",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "NamedPipe\\MSSE-"
+        }
+      },
+      {
+        "id": "open_msse_server",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "open_msse",
+            "path": "items"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "-server"
+        }
+      },
+      {
+        "id": "open_pshost",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "open_handles",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "NamedPipe\\PSHost."
+        }
+      },
+      {
+        "id": "sacrificial_now",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"ProcessRegex\", \"value\": \"(?i)^(rundll32|dllhost)\\\\.exe$\"}]}"
+        }
+      },
+      {
+        "id": "processes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "staged_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "staged_found",
+          "path": "items"
+        }
+      },
+      {
+        "id": "staged_malicious",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "staged_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ep_names_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\msagent_"
+        }
+      },
+      {
+        "id": "ep_names_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\postex_"
+        }
+      },
+      {
+        "id": "ep_names_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\status_"
+        }
+      },
+      {
+        "id": "ep_names_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\demoagent_"
+        }
+      },
+      {
+        "id": "ep_names_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\msf-pipe"
+        }
+      },
+      {
+        "id": "ep_names_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\gruntsvc"
+        }
+      },
+      {
+        "id": "ep_names_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\jaccdpqnvbrrxlaf"
+        }
+      },
+      {
+        "id": "ep_names_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\Posh"
+        }
+      },
+      {
+        "id": "ep_names_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\imposecost"
+        }
+      },
+      {
+        "id": "ep_names_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\imposingcost"
+        }
+      },
+      {
+        "id": "ep_names_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_names_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_names_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_names_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_names_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_names_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_names_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_names_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_names_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_names_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_names_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_names_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_names_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_names",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_names_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_names_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_names_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_staged_pipes_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "ep_staged_pipes_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "ep_staged_pipes_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\Windows\\Tasks\\"
+        }
+      },
+      {
+        "id": "ep_staged_pipes_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\$Recycle.Bin\\"
+        }
+      },
+      {
+        "id": "ep_staged_pipes",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_staged_pipes_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_staged_pipes_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_staged_pipes_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_staged_pipes_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "smb_pipe_names_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "smb_pipes",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "MSSE-"
+        }
+      },
+      {
+        "id": "smb_pipe_names_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "smb_pipes",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "msagent_"
+        }
+      },
+      {
+        "id": "smb_pipe_names_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "smb_pipes",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "postex_"
+        }
+      },
+      {
+        "id": "smb_pipe_names_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "smb_pipes",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "demoagent_"
+        }
+      },
+      {
+        "id": "smb_pipe_names_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "smb_pipes",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "msf-pipe"
+        }
+      },
+      {
+        "id": "smb_pipe_names_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "smb_pipes",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "gruntsvc"
+        }
+      },
+      {
+        "id": "smb_pipe_names_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "smb_pipes",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "jaccdpqnvbrrxlaf"
+        }
+      },
+      {
+        "id": "smb_pipe_names_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "smb_pipes",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "imposecost"
+        }
+      },
+      {
+        "id": "smb_pipe_names_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "smb_pipes",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "imposingcost"
+        }
+      },
+      {
+        "id": "smb_pipe_names_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "smb_pipe_names_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "smb_pipe_names_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "smb_pipe_names_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "smb_pipe_names_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "smb_pipe_names_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "smb_pipe_names_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "smb_pipe_names_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "smb_pipe_names_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "smb_pipe_names_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "smb_pipe_names_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "smb_pipe_names_w9",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "smb_pipe_names",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "smb_pipe_names_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "smb_pipe_names_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "smb_pipe_names_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_unmanaged_rest_1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_pshost",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\powershell.exe"
+        }
+      },
+      {
+        "id": "ep_unmanaged_rest_2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unmanaged_rest_1",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\powershell_ise.exe"
+        }
+      },
+      {
+        "id": "ep_unmanaged_rest_3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unmanaged_rest_2",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\pwsh.exe"
+        }
+      },
+      {
+        "id": "ep_unmanaged_rest_4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unmanaged_rest_3",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\wsmprovhost.exe"
+        }
+      },
+      {
+        "id": "ep_unmanaged_rest_5",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unmanaged_rest_4",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\ServerManager.exe"
+        }
+      },
+      {
+        "id": "ep_unmanaged_rest_6",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unmanaged_rest_5",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\sdiagnhost.exe"
+        }
+      },
+      {
+        "id": "ep_unmanaged_rest_7",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unmanaged_rest_6",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\devenv.exe"
+        }
+      },
+      {
+        "id": "ep_unmanaged_rest_8",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unmanaged_rest_7",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\wmiprvse.exe"
+        }
+      },
+      {
+        "id": "ep_unmanaged_rest_9",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unmanaged_rest_8",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\w3wp.exe"
+        }
+      },
+      {
+        "id": "ep_unmanaged_rest_10",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unmanaged_rest_9",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\dsac.exe"
+        }
+      },
+      {
+        "id": "ep_unmanaged_rest_11",
+        "type": "filter",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unmanaged_rest_10",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\SQLPS.exe"
+        }
+      },
+      {
+        "id": "ep_unmanaged_rest_12",
+        "type": "filter",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unmanaged_rest_11",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\Exchange Server\\"
+        }
+      },
+      {
+        "id": "ep_unmanaged_rest",
+        "type": "filter",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unmanaged_rest_12",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\Citrix\\"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": ".rundll32"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": ".dllhost"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": ".notepad"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": ".explorer"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": ".svchost"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": ".werfault"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": ".msiexec"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": ".spoolsv"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": ".lsass"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": ".winlogon"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": ".taskhostw"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_w12",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6690
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": ".runtimebroker"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_w13",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6860
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": ".searchprotocolhost"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_w14",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7030
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": ".regsvr32"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_w15",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7200
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": ".mstsc"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_w16",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7370
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_pipes",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": ".gpupdate"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_pshost_targets_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_pshost_targets_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_pshost_targets_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_pshost_targets_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_pshost_targets_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_pshost_targets_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_pshost_targets_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_pshost_targets_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_pshost_targets_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_pshost_targets_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_pshost_targets_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_pshost_targets_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_pshost_targets_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_pshost_targets_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_pshost_targets_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_pshost_targets_w15",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_pshost_targets_w16",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_pshost_targets",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_pshost_targets_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_pshost_targets_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_pshost_targets_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_pshost_targets_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "open_names_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7540
+        },
+        "inputs": {
+          "source": {
+            "node": "open_handles",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "NamedPipe\\msagent_"
+        }
+      },
+      {
+        "id": "open_names_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7710
+        },
+        "inputs": {
+          "source": {
+            "node": "open_handles",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "NamedPipe\\postex_"
+        }
+      },
+      {
+        "id": "open_names_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7880
+        },
+        "inputs": {
+          "source": {
+            "node": "open_handles",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "NamedPipe\\status_"
+        }
+      },
+      {
+        "id": "open_names_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8050
+        },
+        "inputs": {
+          "source": {
+            "node": "open_handles",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "NamedPipe\\demoagent_"
+        }
+      },
+      {
+        "id": "open_names_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8220
+        },
+        "inputs": {
+          "source": {
+            "node": "open_handles",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "NamedPipe\\msf-pipe"
+        }
+      },
+      {
+        "id": "open_names_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8390
+        },
+        "inputs": {
+          "source": {
+            "node": "open_handles",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "NamedPipe\\gruntsvc"
+        }
+      },
+      {
+        "id": "open_names_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8560
+        },
+        "inputs": {
+          "source": {
+            "node": "open_handles",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "NamedPipe\\jaccdpqnvbrrxlaf"
+        }
+      },
+      {
+        "id": "open_names_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8730
+        },
+        "inputs": {
+          "source": {
+            "node": "open_handles",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "NamedPipe\\Posh"
+        }
+      },
+      {
+        "id": "open_names_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8900
+        },
+        "inputs": {
+          "source": {
+            "node": "open_handles",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "NamedPipe\\imposecost"
+        }
+      },
+      {
+        "id": "open_names_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9070
+        },
+        "inputs": {
+          "source": {
+            "node": "open_handles",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "contains",
+          "compare": "NamedPipe\\imposingcost"
+        }
+      },
+      {
+        "id": "open_names_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source1": {
+            "node": "open_names_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "open_names_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "open_names_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "open_names_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "open_names_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source1": {
+            "node": "open_names_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "open_names_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "open_names_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "open_names_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "open_names_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source1": {
+            "node": "open_names_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "open_names_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "open_names",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "open_names_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "open_names_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "open_names_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "open_unmanaged_1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "open_pshost",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "\\powershell.exe"
+        }
+      },
+      {
+        "id": "open_unmanaged_2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "open_unmanaged_1",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "\\powershell_ise.exe"
+        }
+      },
+      {
+        "id": "open_unmanaged_3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "open_unmanaged_2",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "\\pwsh.exe"
+        }
+      },
+      {
+        "id": "open_unmanaged_4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "open_unmanaged_3",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "\\wsmprovhost.exe"
+        }
+      },
+      {
+        "id": "open_unmanaged_5",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "open_unmanaged_4",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "\\ServerManager.exe"
+        }
+      },
+      {
+        "id": "open_unmanaged_6",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "open_unmanaged_5",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "\\sdiagnhost.exe"
+        }
+      },
+      {
+        "id": "open_unmanaged_7",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "open_unmanaged_6",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "\\devenv.exe"
+        }
+      },
+      {
+        "id": "open_unmanaged_8",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "open_unmanaged_7",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "\\wmiprvse.exe"
+        }
+      },
+      {
+        "id": "open_unmanaged_9",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "open_unmanaged_8",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "\\w3wp.exe"
+        }
+      },
+      {
+        "id": "open_unmanaged_10",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "open_unmanaged_9",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "\\dsac.exe"
+        }
+      },
+      {
+        "id": "open_unmanaged_11",
+        "type": "filter",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "open_unmanaged_10",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "\\SQLPS.exe"
+        }
+      },
+      {
+        "id": "open_unmanaged_12",
+        "type": "filter",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "open_unmanaged_11",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "\\Exchange Server\\"
+        }
+      },
+      {
+        "id": "open_unmanaged",
+        "type": "filter",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "open_unmanaged_12",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "\\Citrix\\"
+        }
+      },
+      {
+        "id": "sacrificial_found_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9240
+        },
+        "inputs": {
+          "source": {
+            "node": "sacrificial_now",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": ".exe\", \"Exe\":"
+        }
+      },
+      {
+        "id": "sacrificial_found_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9410
+        },
+        "inputs": {
+          "source": {
+            "node": "sacrificial_now",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": ".exe\\\"\", \"Exe\":"
+        }
+      },
+      {
+        "id": "sacrificial_found_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9580
+        },
+        "inputs": {
+          "source": {
+            "node": "sacrificial_now",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": ".exe\",\"Exe\":"
+        }
+      },
+      {
+        "id": "sacrificial_found_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9750
+        },
+        "inputs": {
+          "source": {
+            "node": "sacrificial_now",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": ".exe\\\"\",\"Exe\":"
+        }
+      },
+      {
+        "id": "sacrificial_found",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source1": {
+            "node": "sacrificial_found_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sacrificial_found_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sacrificial_found_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sacrificial_found_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "staged_found_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9920
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "staged_found_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 10090
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "staged_found_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 10260
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\Windows\\Tasks\\"
+        }
+      },
+      {
+        "id": "staged_found_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 10430
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\$Recycle.Bin\\"
+        }
+      },
+      {
+        "id": "staged_found",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source1": {
+            "node": "staged_found_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "staged_found_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "staged_found_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "staged_found_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_default_pipes",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_names",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_msse_server",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_unmanaged_targets",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_pshost_targets",
+            "path": "items"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\PSHost."
+        }
+      },
+      {
+        "id": "ep_unmanaged",
+        "type": "merge",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_unmanaged_rest",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_unmanaged_targets",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_log_other",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "getsystem_found",
+            "path": "items"
+          },
+          "source2": {
+            "node": "smb_links",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "open_c2_pipes",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "open_names",
+            "path": "items"
+          },
+          "source2": {
+            "node": "open_msse_server",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 10600
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "C2 named pipes review (Sysmon 17/18) of this host in Wazuh, last 24 hours:\n- Named pipe events from this host (Sysmon 17/18): {{1}}. 0 means its Sysmon configuration doesn't log pipes, and the pipe searches below can't see anything: the host's own checks (next comments) still can.\n- Pipes with a C2 framework's default name (Cobalt Strike MSSE-*-server, msagent_*, status_*, postex_*; Metasploit msf-pipe; Covenant gruntsvc; PoshC2), or created or connected by a binary in Users\\Public, PerfLogs, Windows\\Tasks or the recycle bin: {{2}}\n- getsystem named pipe impersonation (Meterpreter, Cobalt Strike: a service or services.exe child running cmd /c echo <random> > \\\\.\\pipe\\<random>): {{3}}\n- PSHost pipes created by a process that isn't a PowerShell host (unmanaged PowerShell: Empire psinject, powerpick): {{4}}\n- rundll32.exe or dllhost.exe started with no argument (a beacon's sacrificial process for its post-exploitation jobs): {{5}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "pipe_events",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "c2_pipes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "getsystem",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "unmanaged_ps",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "sacrificial",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "C2 named pipes on the host itself (its own logs, and the pipes held open now):\n- Pipes with a C2 framework's default name in the host's Sysmon log (17/18): {{1}}\n- Pipes created or connected by a binary in Users\\Public, PerfLogs, Windows\\Tasks or the recycle bin, in the Sysmon log: {{2}}\n- PSHost pipes created by a process that isn't a PowerShell host, in the Sysmon log (unmanaged PowerShell): {{3}}\n- getsystem services in the host's System log (7045, echo into \\\\.\\pipe\\): {{4}}\n- C2 default pipes held open right now (MSSE-*-server, msagent_, postex_, status_, msf-pipe, gruntsvc, PoshC2), by any process: {{5}}\n- PSHost pipes held open now by a process that isn't a PowerShell host (unmanaged PowerShell running now): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "ep_default_pipes",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "ep_staged_pipes",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "ep_unmanaged",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "getsystem_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "open_c2_pipes",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "open_unmanaged",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Processes running now, and next steps for the C2 named pipes review:\n- rundll32.exe or dllhost.exe running now with no argument (a beacon's sacrificial process): {{1}}\n- Binaries running now from Users\\Public, PerfLogs, Windows\\Tasks or the recycle bin: {{2}}\n- Of them, binaries VirusTotal engines flag as malicious: {{3}}\n- Other hosts opening this host's C2 pipes over SMB (Security 5145 on IPC$, logged only with detailed file share auditing; its IpAddress is the parent beacon's host): {{4}}\n- Earlier cases involving this host: {{5}}\nThe processes, pipe names and command lines are in the results of the open_c2_pipes, open_unmanaged, ep_default_pipes, ep_staged_pipes, smb_links, sacrificial_found and staged_found blocks. If a C2 pipe is confirmed: contain the host first (an SMB beacon is a pivot: other implants may reach the internet only through this one); take a memory image of the pipe's process before killing it (the beacon's configuration, its C2 address and watermark are in memory); find its parent beacon (the host that opened this host's pipe: the smb_links IpAddress, else the network logons to this host around the pipe's creation) and the hosts this one linked to (network logons from it), and run this review on each; reset the credentials used on this host (post-exploitation jobs dump them); remove the service a getsystem left (a random name running cmd /c echo) and the staged binaries; then hunt the same pipe names on every host.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "sacrificial_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "staged_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "staged_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "smb_links",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "case_text",
+        "type": "format",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "{{1}}\n\n{{2}}\n\n{{3}}\n(The case note was posted via a playbook.)",
+          "value1": {
+            "node": "findings_text",
+            "optional": true,
+            "default": "",
+            "path": "text"
+          },
+          "value2": {
+            "node": "endpoint_text",
+            "optional": true,
+            "default": "",
+            "path": "text"
+          },
+          "value3": {
+            "node": "context_text",
+            "optional": true,
+            "default": "",
+            "path": "text"
+          },
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 10770
+        },
+        "inputs": {
+          "source1": {
+            "node": "c2_pipes",
+            "path": "events"
+          },
+          "source2": {
+            "node": "getsystem",
+            "path": "events"
+          },
+          "source3": {
+            "node": "unmanaged_ps",
+            "path": "events"
+          },
+          "source4": {
+            "node": "sacrificial",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_default_pipes",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_staged_pipes",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_unmanaged",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_log_other",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "open_c2_pipes",
+            "path": "items"
+          },
+          "source2": {
+            "node": "open_unmanaged",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sacrificial_found",
+            "path": "items"
+          },
+          "source4": {
+            "node": "staged_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "c2-named-pipe-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 8880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1071"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 8880,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1570"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 8880,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1055"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 8880,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Command and control over named pipes (Cobalt Strike, Metasploit, Covenant default pipes, getsystem, unmanaged PowerShell or a sacrificial process) was found on this host (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 9680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 9680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 9680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 10080,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 10480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 10880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 11280,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "case_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 10080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 10480,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8880,
+          "y": 910
+        },
+        "inputs": {
+          "tag": "named-pipe-alert-reviewed-no-c2"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "c2_pipes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "getsystem",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "unmanaged_ps",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sacrificial",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "pipe_events",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_pipes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "smb_pipes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "getsystem_svc",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "open_handles",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sacrificial_now",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "processes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_msse"
+      },
+      {
+        "source": "ep_msse",
+        "target": "ep_msse_server"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost"
+      },
+      {
+        "source": "smb_pipe_names",
+        "target": "smb_links"
+      },
+      {
+        "source": "getsystem_svc",
+        "target": "getsystem_found"
+      },
+      {
+        "source": "open_handles",
+        "target": "open_msse"
+      },
+      {
+        "source": "open_msse",
+        "target": "open_msse_server"
+      },
+      {
+        "source": "open_handles",
+        "target": "open_pshost"
+      },
+      {
+        "source": "staged_found",
+        "target": "staged_vt"
+      },
+      {
+        "source": "staged_vt",
+        "target": "staged_malicious"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_names_w1"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_names_w2"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_names_w3"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_names_w4"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_names_w5"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_names_w6"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_names_w7"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_names_w8"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_names_w9"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_names_w10"
+      },
+      {
+        "source": "ep_names_w1",
+        "target": "ep_names_m1_1"
+      },
+      {
+        "source": "ep_names_w2",
+        "target": "ep_names_m1_1"
+      },
+      {
+        "source": "ep_names_w3",
+        "target": "ep_names_m1_1"
+      },
+      {
+        "source": "ep_names_w4",
+        "target": "ep_names_m1_1"
+      },
+      {
+        "source": "ep_names_w5",
+        "target": "ep_names_m1_2"
+      },
+      {
+        "source": "ep_names_w6",
+        "target": "ep_names_m1_2"
+      },
+      {
+        "source": "ep_names_w7",
+        "target": "ep_names_m1_2"
+      },
+      {
+        "source": "ep_names_w8",
+        "target": "ep_names_m1_2"
+      },
+      {
+        "source": "ep_names_w9",
+        "target": "ep_names_m1_3"
+      },
+      {
+        "source": "ep_names_w10",
+        "target": "ep_names_m1_3"
+      },
+      {
+        "source": "ep_names_m1_1",
+        "target": "ep_names"
+      },
+      {
+        "source": "ep_names_m1_2",
+        "target": "ep_names"
+      },
+      {
+        "source": "ep_names_m1_3",
+        "target": "ep_names"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_staged_pipes_w1"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_staged_pipes_w2"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_staged_pipes_w3"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_staged_pipes_w4"
+      },
+      {
+        "source": "ep_staged_pipes_w1",
+        "target": "ep_staged_pipes"
+      },
+      {
+        "source": "ep_staged_pipes_w2",
+        "target": "ep_staged_pipes"
+      },
+      {
+        "source": "ep_staged_pipes_w3",
+        "target": "ep_staged_pipes"
+      },
+      {
+        "source": "ep_staged_pipes_w4",
+        "target": "ep_staged_pipes"
+      },
+      {
+        "source": "smb_pipes",
+        "target": "smb_pipe_names_w1"
+      },
+      {
+        "source": "smb_pipes",
+        "target": "smb_pipe_names_w2"
+      },
+      {
+        "source": "smb_pipes",
+        "target": "smb_pipe_names_w3"
+      },
+      {
+        "source": "smb_pipes",
+        "target": "smb_pipe_names_w4"
+      },
+      {
+        "source": "smb_pipes",
+        "target": "smb_pipe_names_w5"
+      },
+      {
+        "source": "smb_pipes",
+        "target": "smb_pipe_names_w6"
+      },
+      {
+        "source": "smb_pipes",
+        "target": "smb_pipe_names_w7"
+      },
+      {
+        "source": "smb_pipes",
+        "target": "smb_pipe_names_w8"
+      },
+      {
+        "source": "smb_pipes",
+        "target": "smb_pipe_names_w9"
+      },
+      {
+        "source": "smb_pipe_names_w1",
+        "target": "smb_pipe_names_m1_1"
+      },
+      {
+        "source": "smb_pipe_names_w2",
+        "target": "smb_pipe_names_m1_1"
+      },
+      {
+        "source": "smb_pipe_names_w3",
+        "target": "smb_pipe_names_m1_1"
+      },
+      {
+        "source": "smb_pipe_names_w4",
+        "target": "smb_pipe_names_m1_1"
+      },
+      {
+        "source": "smb_pipe_names_w5",
+        "target": "smb_pipe_names_m1_2"
+      },
+      {
+        "source": "smb_pipe_names_w6",
+        "target": "smb_pipe_names_m1_2"
+      },
+      {
+        "source": "smb_pipe_names_w7",
+        "target": "smb_pipe_names_m1_2"
+      },
+      {
+        "source": "smb_pipe_names_w8",
+        "target": "smb_pipe_names_m1_2"
+      },
+      {
+        "source": "smb_pipe_names_w9",
+        "target": "smb_pipe_names_m1_3"
+      },
+      {
+        "source": "smb_pipe_names_m1_1",
+        "target": "smb_pipe_names"
+      },
+      {
+        "source": "smb_pipe_names_m1_2",
+        "target": "smb_pipe_names"
+      },
+      {
+        "source": "smb_pipe_names_m1_3",
+        "target": "smb_pipe_names"
+      },
+      {
+        "source": "ep_pshost",
+        "target": "ep_unmanaged_rest_1"
+      },
+      {
+        "source": "ep_unmanaged_rest_1",
+        "target": "ep_unmanaged_rest_2"
+      },
+      {
+        "source": "ep_unmanaged_rest_2",
+        "target": "ep_unmanaged_rest_3"
+      },
+      {
+        "source": "ep_unmanaged_rest_3",
+        "target": "ep_unmanaged_rest_4"
+      },
+      {
+        "source": "ep_unmanaged_rest_4",
+        "target": "ep_unmanaged_rest_5"
+      },
+      {
+        "source": "ep_unmanaged_rest_5",
+        "target": "ep_unmanaged_rest_6"
+      },
+      {
+        "source": "ep_unmanaged_rest_6",
+        "target": "ep_unmanaged_rest_7"
+      },
+      {
+        "source": "ep_unmanaged_rest_7",
+        "target": "ep_unmanaged_rest_8"
+      },
+      {
+        "source": "ep_unmanaged_rest_8",
+        "target": "ep_unmanaged_rest_9"
+      },
+      {
+        "source": "ep_unmanaged_rest_9",
+        "target": "ep_unmanaged_rest_10"
+      },
+      {
+        "source": "ep_unmanaged_rest_10",
+        "target": "ep_unmanaged_rest_11"
+      },
+      {
+        "source": "ep_unmanaged_rest_11",
+        "target": "ep_unmanaged_rest_12"
+      },
+      {
+        "source": "ep_unmanaged_rest_12",
+        "target": "ep_unmanaged_rest"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost_targets_w1"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost_targets_w2"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost_targets_w3"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost_targets_w4"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost_targets_w5"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost_targets_w6"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost_targets_w7"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost_targets_w8"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost_targets_w9"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost_targets_w10"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost_targets_w11"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost_targets_w12"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost_targets_w13"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost_targets_w14"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost_targets_w15"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "ep_pshost_targets_w16"
+      },
+      {
+        "source": "ep_pshost_targets_w1",
+        "target": "ep_pshost_targets_m1_1"
+      },
+      {
+        "source": "ep_pshost_targets_w2",
+        "target": "ep_pshost_targets_m1_1"
+      },
+      {
+        "source": "ep_pshost_targets_w3",
+        "target": "ep_pshost_targets_m1_1"
+      },
+      {
+        "source": "ep_pshost_targets_w4",
+        "target": "ep_pshost_targets_m1_1"
+      },
+      {
+        "source": "ep_pshost_targets_w5",
+        "target": "ep_pshost_targets_m1_2"
+      },
+      {
+        "source": "ep_pshost_targets_w6",
+        "target": "ep_pshost_targets_m1_2"
+      },
+      {
+        "source": "ep_pshost_targets_w7",
+        "target": "ep_pshost_targets_m1_2"
+      },
+      {
+        "source": "ep_pshost_targets_w8",
+        "target": "ep_pshost_targets_m1_2"
+      },
+      {
+        "source": "ep_pshost_targets_w9",
+        "target": "ep_pshost_targets_m1_3"
+      },
+      {
+        "source": "ep_pshost_targets_w10",
+        "target": "ep_pshost_targets_m1_3"
+      },
+      {
+        "source": "ep_pshost_targets_w11",
+        "target": "ep_pshost_targets_m1_3"
+      },
+      {
+        "source": "ep_pshost_targets_w12",
+        "target": "ep_pshost_targets_m1_3"
+      },
+      {
+        "source": "ep_pshost_targets_w13",
+        "target": "ep_pshost_targets_m1_4"
+      },
+      {
+        "source": "ep_pshost_targets_w14",
+        "target": "ep_pshost_targets_m1_4"
+      },
+      {
+        "source": "ep_pshost_targets_w15",
+        "target": "ep_pshost_targets_m1_4"
+      },
+      {
+        "source": "ep_pshost_targets_w16",
+        "target": "ep_pshost_targets_m1_4"
+      },
+      {
+        "source": "ep_pshost_targets_m1_1",
+        "target": "ep_pshost_targets"
+      },
+      {
+        "source": "ep_pshost_targets_m1_2",
+        "target": "ep_pshost_targets"
+      },
+      {
+        "source": "ep_pshost_targets_m1_3",
+        "target": "ep_pshost_targets"
+      },
+      {
+        "source": "ep_pshost_targets_m1_4",
+        "target": "ep_pshost_targets"
+      },
+      {
+        "source": "open_handles",
+        "target": "open_names_w1"
+      },
+      {
+        "source": "open_handles",
+        "target": "open_names_w2"
+      },
+      {
+        "source": "open_handles",
+        "target": "open_names_w3"
+      },
+      {
+        "source": "open_handles",
+        "target": "open_names_w4"
+      },
+      {
+        "source": "open_handles",
+        "target": "open_names_w5"
+      },
+      {
+        "source": "open_handles",
+        "target": "open_names_w6"
+      },
+      {
+        "source": "open_handles",
+        "target": "open_names_w7"
+      },
+      {
+        "source": "open_handles",
+        "target": "open_names_w8"
+      },
+      {
+        "source": "open_handles",
+        "target": "open_names_w9"
+      },
+      {
+        "source": "open_handles",
+        "target": "open_names_w10"
+      },
+      {
+        "source": "open_names_w1",
+        "target": "open_names_m1_1"
+      },
+      {
+        "source": "open_names_w2",
+        "target": "open_names_m1_1"
+      },
+      {
+        "source": "open_names_w3",
+        "target": "open_names_m1_1"
+      },
+      {
+        "source": "open_names_w4",
+        "target": "open_names_m1_1"
+      },
+      {
+        "source": "open_names_w5",
+        "target": "open_names_m1_2"
+      },
+      {
+        "source": "open_names_w6",
+        "target": "open_names_m1_2"
+      },
+      {
+        "source": "open_names_w7",
+        "target": "open_names_m1_2"
+      },
+      {
+        "source": "open_names_w8",
+        "target": "open_names_m1_2"
+      },
+      {
+        "source": "open_names_w9",
+        "target": "open_names_m1_3"
+      },
+      {
+        "source": "open_names_w10",
+        "target": "open_names_m1_3"
+      },
+      {
+        "source": "open_names_m1_1",
+        "target": "open_names"
+      },
+      {
+        "source": "open_names_m1_2",
+        "target": "open_names"
+      },
+      {
+        "source": "open_names_m1_3",
+        "target": "open_names"
+      },
+      {
+        "source": "open_pshost",
+        "target": "open_unmanaged_1"
+      },
+      {
+        "source": "open_unmanaged_1",
+        "target": "open_unmanaged_2"
+      },
+      {
+        "source": "open_unmanaged_2",
+        "target": "open_unmanaged_3"
+      },
+      {
+        "source": "open_unmanaged_3",
+        "target": "open_unmanaged_4"
+      },
+      {
+        "source": "open_unmanaged_4",
+        "target": "open_unmanaged_5"
+      },
+      {
+        "source": "open_unmanaged_5",
+        "target": "open_unmanaged_6"
+      },
+      {
+        "source": "open_unmanaged_6",
+        "target": "open_unmanaged_7"
+      },
+      {
+        "source": "open_unmanaged_7",
+        "target": "open_unmanaged_8"
+      },
+      {
+        "source": "open_unmanaged_8",
+        "target": "open_unmanaged_9"
+      },
+      {
+        "source": "open_unmanaged_9",
+        "target": "open_unmanaged_10"
+      },
+      {
+        "source": "open_unmanaged_10",
+        "target": "open_unmanaged_11"
+      },
+      {
+        "source": "open_unmanaged_11",
+        "target": "open_unmanaged_12"
+      },
+      {
+        "source": "open_unmanaged_12",
+        "target": "open_unmanaged"
+      },
+      {
+        "source": "sacrificial_now",
+        "target": "sacrificial_found_w1"
+      },
+      {
+        "source": "sacrificial_now",
+        "target": "sacrificial_found_w2"
+      },
+      {
+        "source": "sacrificial_now",
+        "target": "sacrificial_found_w3"
+      },
+      {
+        "source": "sacrificial_now",
+        "target": "sacrificial_found_w4"
+      },
+      {
+        "source": "sacrificial_found_w1",
+        "target": "sacrificial_found"
+      },
+      {
+        "source": "sacrificial_found_w2",
+        "target": "sacrificial_found"
+      },
+      {
+        "source": "sacrificial_found_w3",
+        "target": "sacrificial_found"
+      },
+      {
+        "source": "sacrificial_found_w4",
+        "target": "sacrificial_found"
+      },
+      {
+        "source": "processes",
+        "target": "staged_found_w1"
+      },
+      {
+        "source": "processes",
+        "target": "staged_found_w2"
+      },
+      {
+        "source": "processes",
+        "target": "staged_found_w3"
+      },
+      {
+        "source": "processes",
+        "target": "staged_found_w4"
+      },
+      {
+        "source": "staged_found_w1",
+        "target": "staged_found"
+      },
+      {
+        "source": "staged_found_w2",
+        "target": "staged_found"
+      },
+      {
+        "source": "staged_found_w3",
+        "target": "staged_found"
+      },
+      {
+        "source": "staged_found_w4",
+        "target": "staged_found"
+      },
+      {
+        "source": "ep_names",
+        "target": "ep_default_pipes"
+      },
+      {
+        "source": "ep_msse_server",
+        "target": "ep_default_pipes"
+      },
+      {
+        "source": "ep_pshost_targets",
+        "target": "ep_unmanaged_targets"
+      },
+      {
+        "source": "ep_unmanaged_rest",
+        "target": "ep_unmanaged"
+      },
+      {
+        "source": "ep_unmanaged_targets",
+        "target": "ep_unmanaged"
+      },
+      {
+        "source": "getsystem_found",
+        "target": "ep_log_other"
+      },
+      {
+        "source": "smb_links",
+        "target": "ep_log_other"
+      },
+      {
+        "source": "open_names",
+        "target": "open_c2_pipes"
+      },
+      {
+        "source": "open_msse_server",
+        "target": "open_c2_pipes"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "findings_text",
+        "target": "case_text"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "case_text"
+      },
+      {
+        "source": "context_text",
+        "target": "case_text"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "c2_pipes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "getsystem",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unmanaged_ps",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sacrificial",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "pipe_events",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_pipes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "smb_pipes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "getsystem_svc",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "open_handles",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sacrificial_now",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "processes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "staged_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

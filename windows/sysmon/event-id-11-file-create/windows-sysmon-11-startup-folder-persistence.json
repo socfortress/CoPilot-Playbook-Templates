@@ -1,0 +1,1884 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-11-startup-folder-persistence",
+  "name": "Sysmon 11: persistence through a Startup folder",
+  "description": "Use it on a Sysmon file creation alert (event 11) for a file in a Startup folder, or a Wazuh alert about a file copied to the Windows start-up folder. It searches the host's last 7 days in Wazuh for programs and scripts written to a Startup folder by something other than an installer or Group Policy, shortcuts written there by a script host, and the commands that put them there; reads the host's own Sysmon log for the same writes; lists what runs from a Startup folder now and what Amcache recorded there, with VirusTotal's verdict on each program; and notes every Startup write, logon launches, the change journal's creations, what is in the Startup folders now and earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "payload_writes",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:11 AND data_win_eventdata_targetFilename:(*Programs\\\\\\\\Startup\\\\\\\\* OR *Programs\\\\\\\\StartUp\\\\\\\\* OR *Programs\\\\\\\\startup\\\\\\\\* OR *programs\\\\\\\\startup\\\\\\\\* OR *programs\\\\\\\\Startup\\\\\\\\* OR *PROGRAMS\\\\\\\\STARTUP\\\\\\\\*) AND data_win_eventdata_targetFilename:(*.exe OR *.EXE OR *.dll OR *.DLL OR *.scr OR *.SCR OR *.com OR *.COM OR *.pif OR *.PIF OR *.cpl OR *.CPL OR *.bat OR *.BAT OR *.cmd OR *.CMD OR *.vbs OR *.VBS OR *.vbe OR *.VBE OR *.js OR *.JS OR *.jse OR *.JSE OR *.wsf OR *.WSF OR *.wsh OR *.WSH OR *.hta OR *.HTA OR *.ps1 OR *.PS1 OR *.jar OR *.JAR OR *.msi OR *.MSI OR *.url OR *.URL) AND NOT data_win_eventdata_image:(*\\\\msiexec.exe OR *\\\\MsiExec.exe OR *\\\\svchost.exe OR *\\\\TiWorker.exe OR *\\\\TrustedInstaller.exe OR *\\\\CcmExec.exe OR *\\\\ccmexec.exe)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "shortcut_writes",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:11 AND data_win_eventdata_targetFilename:(*Programs\\\\\\\\Startup\\\\\\\\* OR *Programs\\\\\\\\StartUp\\\\\\\\* OR *Programs\\\\\\\\startup\\\\\\\\* OR *programs\\\\\\\\startup\\\\\\\\* OR *programs\\\\\\\\Startup\\\\\\\\* OR *PROGRAMS\\\\\\\\STARTUP\\\\\\\\*) AND data_win_eventdata_targetFilename:(*.lnk OR *.LNK) AND data_win_eventdata_image:(*\\\\powershell.exe OR *\\\\Powershell.exe OR *\\\\PowerShell.exe OR *\\\\POWERSHELL.EXE OR *\\\\powershell_ise.exe OR *\\\\PowerShell_ISE.exe OR *\\\\pwsh.exe OR *\\\\wscript.exe OR *\\\\WScript.exe OR *\\\\WSCRIPT.EXE OR *\\\\cscript.exe OR *\\\\CScript.exe OR *\\\\CSCRIPT.EXE OR *\\\\mshta.exe OR *\\\\MSHTA.EXE OR *\\\\cmd.exe OR *\\\\CMD.EXE OR *\\\\rundll32.exe OR *\\\\regsvr32.exe OR *Users\\\\\\\\Public\\\\\\\\*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "planting_commands",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_commandLine:(*Programs\\\\\\\\Startup* OR *Programs\\\\\\\\StartUp* OR *Programs\\\\\\\\startup* OR *programs\\\\\\\\startup* OR *programs\\\\\\\\Startup* OR *PROGRAMS\\\\\\\\STARTUP* OR *shell?startup* OR *shell?Startup* OR *Shell?Startup* OR *shell?common?startup* OR *shell?Common?Startup* OR *Shell?Common?Startup* OR *GetFolderPath*Startup* OR *GetFolderPath*startup*) AND data_win_eventdata_commandLine:(*copy* OR *Copy* OR *COPY* OR *move* OR *Move* OR *MOVE* OR *CreateShortcut* OR *createshortcut* OR *Out?File* OR *out?file* OR *OutFile* OR *outfile* OR *Set?Content* OR *set?content* OR *Add?Content* OR *add?content* OR *New?Item* OR *new?item* OR *WriteAll* OR *DownloadFile* OR *downloadfile* OR *BitsTransfer* OR *bitsadmin* OR *certutil* OR *echo* OR *Echo* OR *ECHO* OR *mklink*) AND NOT data_win_eventdata_parentImage:(*\\\\explorer.exe OR *\\\\Explorer.EXE OR *\\\\EXPLORER.EXE)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "startup_writes",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:11 AND data_win_eventdata_targetFilename:(*Programs\\\\\\\\Startup\\\\\\\\* OR *Programs\\\\\\\\StartUp\\\\\\\\* OR *Programs\\\\\\\\startup\\\\\\\\* OR *programs\\\\\\\\startup\\\\\\\\* OR *programs\\\\\\\\Startup\\\\\\\\* OR *PROGRAMS\\\\\\\\STARTUP\\\\\\\\*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "logon_launches",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_commandLine:(*Programs\\\\\\\\Startup* OR *Programs\\\\\\\\StartUp* OR *Programs\\\\\\\\startup* OR *programs\\\\\\\\startup* OR *programs\\\\\\\\Startup* OR *PROGRAMS\\\\\\\\STARTUP* OR *shell?startup* OR *shell?Startup* OR *Shell?Startup* OR *shell?common?startup* OR *shell?Common?Startup* OR *Shell?Common?Startup* OR *GetFolderPath*Startup* OR *GetFolderPath*startup*) AND data_win_eventdata_parentImage:(*\\\\explorer.exe OR *\\\\Explorer.EXE OR *\\\\EXPLORER.EXE)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sysmon_files",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^11$\"}]}"
+        }
+      },
+      {
+        "id": "ep_startup",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_files",
+            "path": "results"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": "\\Programs\\Startup\\"
+        }
+      },
+      {
+        "id": "ep_not_lnk",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_startup",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "not_contains",
+          "compare": ".lnk"
+        }
+      },
+      {
+        "id": "ep_not_ini",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_not_lnk",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "not_contains",
+          "compare": "desktop.ini"
+        }
+      },
+      {
+        "id": "ep_not_gpo",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_not_ini",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\svchost.exe"
+        }
+      },
+      {
+        "id": "ep_not_msi",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_not_gpo",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\msiexec.exe"
+        }
+      },
+      {
+        "id": "ep_not_tiworker",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_not_msi",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\TiWorker.exe"
+        }
+      },
+      {
+        "id": "ep_not_trusted",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_not_tiworker",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\TrustedInstaller.exe"
+        }
+      },
+      {
+        "id": "ep_payload_writes",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_not_trusted",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\CcmExec.exe"
+        }
+      },
+      {
+        "id": "ep_lnk",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_startup",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": ".lnk"
+        }
+      },
+      {
+        "id": "ep_lnk_by_script_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_lnk",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\powershell"
+        }
+      },
+      {
+        "id": "ep_lnk_by_script_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_lnk",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\pwsh.exe"
+        }
+      },
+      {
+        "id": "ep_lnk_by_script_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_lnk",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "script.exe"
+        }
+      },
+      {
+        "id": "ep_lnk_by_script_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_lnk",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\mshta.exe"
+        }
+      },
+      {
+        "id": "ep_lnk_by_script_w5",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_lnk",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\cmd.exe"
+        }
+      },
+      {
+        "id": "ep_lnk_by_script_w6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_lnk",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\rundll32.exe"
+        }
+      },
+      {
+        "id": "ep_lnk_by_script_w7",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_lnk",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\regsvr32.exe"
+        }
+      },
+      {
+        "id": "ep_lnk_by_script_w8",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_lnk",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "ep_lnk_by_script_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_lnk_by_script_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_lnk_by_script_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_lnk_by_script_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_lnk_by_script_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_lnk_by_script_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_lnk_by_script_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_lnk_by_script_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_lnk_by_script_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_lnk_by_script_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_lnk_by_script",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_lnk_by_script_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_lnk_by_script_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "processes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "run_by_image",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\Programs\\Startup\\"
+        }
+      },
+      {
+        "id": "run_by_command",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "\\Programs\\Startup\\"
+        }
+      },
+      {
+        "id": "running_from_startup",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_by_image",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_by_command",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "running_from_startup",
+          "path": "items"
+        }
+      },
+      {
+        "id": "running_malicious",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "running_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "journal",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Usn",
+          "parameters": "{\"env\": [{\"key\": \"FileNameRegex\", \"value\": \"(?i)\\\\.(lnk|url|exe|scr|com|pif|cpl|bat|cmd|vbs|vbe|js|jse|wsf|wsh|hta|ps1|jar|msi)$\"}]}"
+        }
+      },
+      {
+        "id": "journal_startup",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "journal",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\Programs\\Startup\\"
+        }
+      },
+      {
+        "id": "journal_created",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "journal_startup",
+            "path": "items"
+          },
+          "field": "Reason",
+          "operator": "contains",
+          "compare": "FILE_CREATE"
+        }
+      },
+      {
+        "id": "journal_closed",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "journal_created",
+            "path": "items"
+          },
+          "field": "Reason",
+          "operator": "contains",
+          "compare": "CLOSE"
+        }
+      },
+      {
+        "id": "journal_payloads",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "journal_closed",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "not_contains",
+          "compare": ".lnk"
+        }
+      },
+      {
+        "id": "disk",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.NTFS.MFT",
+          "parameters": "{\"env\": [{\"key\": \"FileRegex\", \"value\": \"(?i)\\\\.(lnk|url|exe|scr|com|pif|cpl|bat|cmd|vbs|vbe|js|jse|wsf|wsh|hta|ps1|jar|msi)$\"}]}"
+        }
+      },
+      {
+        "id": "disk_startup",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "disk",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\Programs\\Startup\\"
+        }
+      },
+      {
+        "id": "disk_present",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "disk_startup",
+            "path": "items"
+          },
+          "field": "InUse",
+          "operator": "contains",
+          "compare": "true"
+        }
+      },
+      {
+        "id": "disk_payloads",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "disk_present",
+            "path": "items"
+          },
+          "field": "FileName",
+          "operator": "not_contains",
+          "compare": ".lnk"
+        }
+      },
+      {
+        "id": "amcache",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Detection.Amcache",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "amcache_startup",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "amcache",
+            "path": "results"
+          },
+          "field": "EntryPath",
+          "operator": "contains",
+          "compare": "\\Programs\\Startup\\"
+        }
+      },
+      {
+        "id": "amcache_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "ioc": {
+            "item": "SHA1"
+          }
+        },
+        "foreach": {
+          "node": "amcache_startup",
+          "path": "items"
+        }
+      },
+      {
+        "id": "amcache_malicious",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "amcache_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "startup_malicious",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_malicious",
+            "path": "items"
+          },
+          "source2": {
+            "node": "amcache_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Startup folder persistence review (Sysmon 11, file created) on this host, last 7 days:\n- Programs or scripts (.exe, .dll, .bat, .vbs, .js, .hta, .ps1, .url...) written to a Startup folder by a process that is neither an installer nor Group Policy, in Wazuh: {{1}}\n- Shortcuts (.lnk) written to a Startup folder by a script host (PowerShell, wscript, cscript, mshta, cmd, rundll32, regsvr32) or from C:\\Users\\Public, in Wazuh: {{2}}\n- Commands that name a Startup folder, not launched by Explorer (the command that planted it), in Wazuh: {{3}}\n- Files other than shortcuts and desktop.ini written to a Startup folder by a process that is neither an installer nor Group Policy, in the host's own Sysmon log: {{4}}\n- Shortcuts written to a Startup folder by a script host or from C:\\Users\\Public, in the host's own Sysmon log: {{5}}\n- Processes running now from a Startup folder (image or script there): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "payload_writes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "shortcut_writes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "planting_commands",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "ep_payload_writes",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "ep_lnk_by_script",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "running_from_startup",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Host context for the Startup folder review:\n- Every file written to a Startup folder in Wazuh, 7 days (installers' shortcuts included): {{1}}\n- Startup items Explorer ran at logon (a script in the folder, run with the folder on its command line), in Wazuh: {{2}}\n- Shortcuts, programs and scripts created in a Startup folder according to the NTFS change journal (including files deleted since): {{3}}\n- Of them, programs or scripts rather than shortcuts: {{4}}\n- Shortcuts, programs and scripts in a Startup folder now, on disk (however old): {{5}}\n- Programs Amcache recorded in a Startup folder: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "startup_writes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "logon_launches",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "journal_closed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "journal_payloads",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "disk_present",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "amcache_startup",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "More on this host's Startup folders:\n- Programs or scripts (not shortcuts) in a Startup folder now, on disk: {{1}}\n- Processes running from a Startup folder that VirusTotal engines flag as malicious: {{2}}\n- Programs Amcache recorded in a Startup folder that VirusTotal engines flag as malicious: {{3}}\n- Earlier cases involving this host: {{4}}\nWhat to do if the Startup folder persistence is confirmed:\n1. Before removing anything, save a copy of the file in the Startup folder (user: %APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup; all users: %ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs\\StartUp) and, for a shortcut, read its target and arguments: the shortcut points at the real payload, usually in AppData, Temp or C:\\Users\\Public.\n2. Find what wrote it (the Sysmon 11 event's Image and ProcessGuid) and walk its Sysmon 1 parents back to the way in (an Office document, a browser download, an archive, a remote session).\n3. Look for the other footholds the same actor adds: Run and RunOnce keys, scheduled tasks, services, WMI subscriptions.\n4. Remove the file and the payload it starts, then log the user off and on and check nothing comes back.\n5. A stealer or RAT run at logon has the user's credentials and browser sessions: reset that user's password, revoke their sessions and tokens, and search every host for the same file name and hash.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "disk_payloads",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "running_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "amcache_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "payload_writes",
+            "path": "events"
+          },
+          "source2": {
+            "node": "shortcut_writes",
+            "path": "events"
+          },
+          "source3": {
+            "node": "planting_commands",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_payload_writes",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_lnk_by_script",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "running_from_startup",
+            "path": "items"
+          },
+          "source2": {
+            "node": "startup_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "startup-folder-persistence-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1547.001"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Evidence of persistence through a Startup folder was found on this host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "startup-folder-reviewed-no-persistence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "payload_writes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "shortcut_writes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "planting_commands",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "startup_writes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "logon_launches",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "processes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "journal",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "disk",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "amcache",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sysmon_files",
+        "target": "ep_startup"
+      },
+      {
+        "source": "ep_startup",
+        "target": "ep_not_lnk"
+      },
+      {
+        "source": "ep_not_lnk",
+        "target": "ep_not_ini"
+      },
+      {
+        "source": "ep_not_ini",
+        "target": "ep_not_gpo"
+      },
+      {
+        "source": "ep_not_gpo",
+        "target": "ep_not_msi"
+      },
+      {
+        "source": "ep_not_msi",
+        "target": "ep_not_tiworker"
+      },
+      {
+        "source": "ep_not_tiworker",
+        "target": "ep_not_trusted"
+      },
+      {
+        "source": "ep_not_trusted",
+        "target": "ep_payload_writes"
+      },
+      {
+        "source": "ep_startup",
+        "target": "ep_lnk"
+      },
+      {
+        "source": "ep_lnk",
+        "target": "ep_lnk_by_script_w1"
+      },
+      {
+        "source": "ep_lnk",
+        "target": "ep_lnk_by_script_w2"
+      },
+      {
+        "source": "ep_lnk",
+        "target": "ep_lnk_by_script_w3"
+      },
+      {
+        "source": "ep_lnk",
+        "target": "ep_lnk_by_script_w4"
+      },
+      {
+        "source": "ep_lnk",
+        "target": "ep_lnk_by_script_w5"
+      },
+      {
+        "source": "ep_lnk",
+        "target": "ep_lnk_by_script_w6"
+      },
+      {
+        "source": "ep_lnk",
+        "target": "ep_lnk_by_script_w7"
+      },
+      {
+        "source": "ep_lnk",
+        "target": "ep_lnk_by_script_w8"
+      },
+      {
+        "source": "ep_lnk_by_script_w1",
+        "target": "ep_lnk_by_script_m1_1"
+      },
+      {
+        "source": "ep_lnk_by_script_w2",
+        "target": "ep_lnk_by_script_m1_1"
+      },
+      {
+        "source": "ep_lnk_by_script_w3",
+        "target": "ep_lnk_by_script_m1_1"
+      },
+      {
+        "source": "ep_lnk_by_script_w4",
+        "target": "ep_lnk_by_script_m1_1"
+      },
+      {
+        "source": "ep_lnk_by_script_w5",
+        "target": "ep_lnk_by_script_m1_2"
+      },
+      {
+        "source": "ep_lnk_by_script_w6",
+        "target": "ep_lnk_by_script_m1_2"
+      },
+      {
+        "source": "ep_lnk_by_script_w7",
+        "target": "ep_lnk_by_script_m1_2"
+      },
+      {
+        "source": "ep_lnk_by_script_w8",
+        "target": "ep_lnk_by_script_m1_2"
+      },
+      {
+        "source": "ep_lnk_by_script_m1_1",
+        "target": "ep_lnk_by_script"
+      },
+      {
+        "source": "ep_lnk_by_script_m1_2",
+        "target": "ep_lnk_by_script"
+      },
+      {
+        "source": "processes",
+        "target": "run_by_image"
+      },
+      {
+        "source": "processes",
+        "target": "run_by_command"
+      },
+      {
+        "source": "run_by_image",
+        "target": "running_from_startup"
+      },
+      {
+        "source": "run_by_command",
+        "target": "running_from_startup"
+      },
+      {
+        "source": "running_from_startup",
+        "target": "running_vt"
+      },
+      {
+        "source": "running_vt",
+        "target": "running_malicious"
+      },
+      {
+        "source": "journal",
+        "target": "journal_startup"
+      },
+      {
+        "source": "journal_startup",
+        "target": "journal_created"
+      },
+      {
+        "source": "journal_created",
+        "target": "journal_closed"
+      },
+      {
+        "source": "journal_closed",
+        "target": "journal_payloads"
+      },
+      {
+        "source": "disk",
+        "target": "disk_startup"
+      },
+      {
+        "source": "disk_startup",
+        "target": "disk_present"
+      },
+      {
+        "source": "disk_present",
+        "target": "disk_payloads"
+      },
+      {
+        "source": "amcache",
+        "target": "amcache_startup"
+      },
+      {
+        "source": "amcache_startup",
+        "target": "amcache_vt"
+      },
+      {
+        "source": "amcache_vt",
+        "target": "amcache_malicious"
+      },
+      {
+        "source": "running_malicious",
+        "target": "startup_malicious"
+      },
+      {
+        "source": "amcache_malicious",
+        "target": "startup_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "payload_writes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "shortcut_writes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "planting_commands",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "startup_writes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "logon_launches",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "processes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "journal",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "disk",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "amcache",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

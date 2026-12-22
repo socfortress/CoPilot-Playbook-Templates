@@ -1,0 +1,2058 @@
+{
+  "schema_version": 1,
+  "slug": "windows-security-4625-single-account-bruteforce",
+  "name": "Security 4625: brute force against one account (RDP, SMB)",
+  "description": "Use it on a failed logon alert (Security 4625) where one account fails again and again over RDP or the network. It reads the host's last 24 hours in Wazuh, its own Security log and its RDP connection manager log per account and source address: a pair failing ten times or more by wrong password, unknown account or locked account (brute force), a successful NTLM or RDP logon or RDP authentication by that same pair after eight failures or more (a guessed password), and brute-forcing internet addresses VirusTotal flags; and counts lockouts and what an intruder does next (new accounts, group changes, services, tasks, cleared logs). It posts the findings and what to do next, then: a guessed password or a known-bad source tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. A stale saved password, a mistyped password and an expired one stay quiet. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "guessing",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4625 AND data_win_eventdata_logonType:(3 OR 10) AND (data_win_eventdata_subStatus:(0xc000006a OR 0xC000006A OR 0xc0000064 OR 0xC0000064) OR data_win_eventdata_status:(0xc0000234 OR 0xC0000234)) AND NOT data_win_eventdata_ipAddress:(- OR 127.0.0.1 OR \\:\\:1)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "guessing_public",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4625 AND data_win_eventdata_logonType:(3 OR 10) AND (data_win_eventdata_subStatus:(0xc000006a OR 0xC000006A OR 0xc0000064 OR 0xC0000064) OR data_win_eventdata_status:(0xc0000234 OR 0xC0000234)) AND data_win_eventdata_ipAddress:* AND NOT data_win_eventdata_ipAddress:(- OR 127.* OR 10.* OR 192.168.* OR 169.254.* OR 172.16.* OR 172.17.* OR 172.18.* OR 172.19.* OR 172.20.* OR 172.21.* OR 172.22.* OR 172.23.* OR 172.24.* OR 172.25.* OR 172.26.* OR 172.27.* OR 172.28.* OR 172.29.* OR 172.30.* OR 172.31.* OR \\:\\:1 OR 0\\:0\\:0\\:0\\:0\\:0\\:0\\:1 OR fe80* OR FE80* OR fd* OR FD* OR fc* OR FC*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "successes",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4624 AND ((data_win_eventdata_logonType:3 AND data_win_eventdata_authenticationPackageName:NTLM) OR data_win_eventdata_logonType:10) AND NOT data_win_eventdata_targetUserName:(ANONYMOUS?LOGON OR *$) AND NOT data_win_eventdata_ipAddress:(- OR 127.0.0.1 OR \\:\\:1)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "lockouts",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4740 OR (data_win_system_eventID:4625 AND data_win_eventdata_status:(0xc0000234 OR 0xC0000234))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "after_logon",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(4720 OR 4722 OR 4724 OR 4728 OR 4732 OR 4756 OR 4697 OR 4698 OR 7045 OR 1102 OR 104)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "s_fail_all",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "guessing",
+            "path": "events"
+          },
+          "source2": {
+            "node": "guessing_public",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "s_fail_rows",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "s_fail_all",
+            "path": "items"
+          },
+          "field": "data_win_eventdata_ipAddress",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "s_pair_x",
+        "type": "format",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "[{{1}}] {{2}};",
+          "value1": {
+            "item": "data_win_eventdata_ipAddress"
+          },
+          "value2": {
+            "item": "data_win_eventdata_targetUserName"
+          },
+          "blank": "-"
+        },
+        "foreach": {
+          "node": "s_fail_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "s_pairs",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "s_pair_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "s_pair_failures",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "s_pair_x",
+            "path": "items"
+          },
+          "field": "text",
+          "operator": "contains",
+          "compare": {
+            "item": "text"
+          }
+        },
+        "foreach": {
+          "node": "s_pairs",
+          "path": "items"
+        }
+      },
+      {
+        "id": "s_bruted",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "s_pair_failures",
+            "path": "items"
+          },
+          "field": "count",
+          "operator": "greater_than",
+          "compare": "9"
+        }
+      },
+      {
+        "id": "s_bruted_ip_x",
+        "type": "extract",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "items.0.text"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "s_bruted",
+          "path": "items"
+        }
+      },
+      {
+        "id": "s_bruted_ip",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "s_bruted_ip_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "s_src_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "s_bruted_ip",
+          "path": "items"
+        }
+      },
+      {
+        "id": "s_src_malicious",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "s_src_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "2"
+        }
+      },
+      {
+        "id": "s_succ_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "successes",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_ipAddress",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "s_succ_x",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "[{{1}}] {{2}};",
+          "value1": {
+            "item": "data_win_eventdata_ipAddress"
+          },
+          "value2": {
+            "item": "data_win_eventdata_targetUserName"
+          },
+          "blank": "-"
+        },
+        "foreach": {
+          "node": "s_succ_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "s_succ_pairs",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "s_succ_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "s_succ_failures",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "s_pair_x",
+            "path": "items"
+          },
+          "field": "text",
+          "operator": "contains",
+          "compare": {
+            "item": "text"
+          }
+        },
+        "foreach": {
+          "node": "s_succ_pairs",
+          "path": "items"
+        }
+      },
+      {
+        "id": "s_guessed",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "s_succ_failures",
+            "path": "items"
+          },
+          "field": "count",
+          "operator": "greater_than",
+          "compare": "7"
+        }
+      },
+      {
+        "id": "sec_failed",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^4625$\"}]}"
+        }
+      },
+      {
+        "id": "e_fail_badpw",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_failed",
+            "path": "results"
+          },
+          "field": "EventData.SubStatus",
+          "operator": "contains",
+          "compare": "c000006a"
+        }
+      },
+      {
+        "id": "e_fail_nouser",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_failed",
+            "path": "results"
+          },
+          "field": "EventData.SubStatus",
+          "operator": "contains",
+          "compare": "c0000064"
+        }
+      },
+      {
+        "id": "e_fail_locked",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_failed",
+            "path": "results"
+          },
+          "field": "EventData.Status",
+          "operator": "contains",
+          "compare": "c0000234"
+        }
+      },
+      {
+        "id": "e_fail_guess",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_fail_badpw",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_fail_nouser",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_fail_locked",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_fail_t3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "e_fail_guess",
+            "path": "items"
+          },
+          "field": "EventData.LogonType",
+          "operator": "equals",
+          "compare": "3"
+        }
+      },
+      {
+        "id": "e_fail_t10",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "e_fail_guess",
+            "path": "items"
+          },
+          "field": "EventData.LogonType",
+          "operator": "equals",
+          "compare": "10"
+        }
+      },
+      {
+        "id": "e_fail_net",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_fail_t3",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_fail_t10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_fail_addr",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "e_fail_net",
+            "path": "items"
+          },
+          "field": "EventData.IpAddress",
+          "operator": "not_equals",
+          "compare": "-"
+        }
+      },
+      {
+        "id": "e_fail_v4",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "e_fail_addr",
+            "path": "items"
+          },
+          "field": "EventData.IpAddress",
+          "operator": "not_equals",
+          "compare": "127.0.0.1"
+        }
+      },
+      {
+        "id": "e_fail_remote",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "e_fail_v4",
+            "path": "items"
+          },
+          "field": "EventData.IpAddress",
+          "operator": "not_equals",
+          "compare": "::1"
+        }
+      },
+      {
+        "id": "e_pair_x",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "[{{1}}] {{2}};",
+          "value1": {
+            "item": "EventData.IpAddress"
+          },
+          "value2": {
+            "item": "EventData.TargetUserName"
+          },
+          "blank": "-"
+        },
+        "foreach": {
+          "node": "e_fail_remote",
+          "path": "items"
+        }
+      },
+      {
+        "id": "e_pairs",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_pair_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_pair_failures",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "e_pair_x",
+            "path": "items"
+          },
+          "field": "text",
+          "operator": "contains",
+          "compare": {
+            "item": "text"
+          }
+        },
+        "foreach": {
+          "node": "e_pairs",
+          "path": "items"
+        }
+      },
+      {
+        "id": "e_bruted",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "e_pair_failures",
+            "path": "items"
+          },
+          "field": "count",
+          "operator": "greater_than",
+          "compare": "9"
+        }
+      },
+      {
+        "id": "sec_logons",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^4624$\"}]}"
+        }
+      },
+      {
+        "id": "e_succ_ntlm",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_logons",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "\"LmPackageName\": \"NTLM V"
+        }
+      },
+      {
+        "id": "e_succ_t10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_logons",
+            "path": "results"
+          },
+          "field": "EventData.LogonType",
+          "operator": "equals",
+          "compare": "10"
+        }
+      },
+      {
+        "id": "e_succ_net",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_succ_ntlm",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_succ_t10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_succ_named",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "e_succ_net",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "not_contains",
+          "compare": "$"
+        }
+      },
+      {
+        "id": "e_succ_addr",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "e_succ_named",
+            "path": "items"
+          },
+          "field": "EventData.IpAddress",
+          "operator": "not_equals",
+          "compare": "-"
+        }
+      },
+      {
+        "id": "e_succ_v4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "e_succ_addr",
+            "path": "items"
+          },
+          "field": "EventData.IpAddress",
+          "operator": "not_equals",
+          "compare": "127.0.0.1"
+        }
+      },
+      {
+        "id": "e_succ_remote",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "e_succ_v4",
+            "path": "items"
+          },
+          "field": "EventData.IpAddress",
+          "operator": "not_equals",
+          "compare": "::1"
+        }
+      },
+      {
+        "id": "e_succ_x",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "[{{1}}] {{2}};",
+          "value1": {
+            "item": "EventData.IpAddress"
+          },
+          "value2": {
+            "item": "EventData.TargetUserName"
+          },
+          "blank": "-"
+        },
+        "foreach": {
+          "node": "e_succ_remote",
+          "path": "items"
+        }
+      },
+      {
+        "id": "e_succ_pairs",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_succ_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_succ_failures",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "e_pair_x",
+            "path": "items"
+          },
+          "field": "text",
+          "operator": "contains",
+          "compare": {
+            "item": "text"
+          }
+        },
+        "foreach": {
+          "node": "e_succ_pairs",
+          "path": "items"
+        }
+      },
+      {
+        "id": "e_guessed",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "e_succ_failures",
+            "path": "items"
+          },
+          "field": "count",
+          "operator": "greater_than",
+          "compare": "7"
+        }
+      },
+      {
+        "id": "rdp_auth",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.RDPAuth",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "r_auth",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "rdp_auth",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "1149"
+        }
+      },
+      {
+        "id": "r_auth_x",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "[{{1}}] {{2}};",
+          "value1": {
+            "item": "SourceIP"
+          },
+          "value2": {
+            "item": "UserName"
+          },
+          "blank": "-"
+        },
+        "foreach": {
+          "node": "r_auth",
+          "path": "items"
+        }
+      },
+      {
+        "id": "r_auth_pairs",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "r_auth_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "r_auth_failures",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "e_pair_x",
+            "path": "items"
+          },
+          "field": "text",
+          "operator": "contains",
+          "compare": {
+            "item": "text"
+          }
+        },
+        "foreach": {
+          "node": "r_auth_pairs",
+          "path": "items"
+        }
+      },
+      {
+        "id": "r_guessed",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "r_auth_failures",
+            "path": "items"
+          },
+          "field": "count",
+          "operator": "greater_than",
+          "compare": "7"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Brute force review (Security 4625, failed logons against one account) on this host, Wazuh, last 24 hours:\n- Password guesses over the network or RDP (wrong password, unknown account, or a locked account): {{1}}\n- Of them, from internet addresses: {{2}}\n- Account and address pairs failing 10 or more times among the newest guesses read (25, and 25 from the internet; brute force against one account): {{3}}\n- The account under attack and the address guessing (the first pair): {{4}}\n- Pairs that then logged on with NTLM or RDP after 8 or more failures (a guessed password): {{5}}\n- Brute-forcing internet addresses that 3 or more VirusTotal engines flag as malicious: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "guessing",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "guessing_public",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "s_bruted",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "s_bruted",
+            "optional": true,
+            "default": "",
+            "path": "items.0.items.0.text"
+          },
+          "value5": {
+            "node": "s_guessed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "s_src_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "The host's own logs (the first 200 password guesses over the network or RDP in its Security log):\n- Password guesses read: {{1}}\n- Account and address pairs failing 10 or more times (brute force against one account): {{2}}\n- The account under attack and the address guessing (the first pair): {{3}}\n- Pairs that then logged on with NTLM or RDP after 8 or more failures (a guessed password): {{4}}\n- The pair that logged on after its failures (the first one): {{5}}\n- RDP authentications (1149) from a pair after 8 or more failures, in the RDP connection manager's log: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "e_fail_remote",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "e_bruted",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "e_bruted",
+            "optional": true,
+            "default": "",
+            "path": "items.0.items.0.text"
+          },
+          "value4": {
+            "node": "e_guessed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "e_guessed",
+            "optional": true,
+            "default": "",
+            "path": "items.0.items.0.text"
+          },
+          "value6": {
+            "node": "r_guessed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What to do next for brute force against one account on this host:\n- Pair that logged on after its failures, in Wazuh (the first): {{1}}\n- Successful NTLM or RDP logons by named accounts from other addresses, last 24 hours: {{2}}\n- Account lockouts (4740) and logons refused on a locked account: {{3}}\n- Accounts created, enabled or reset, privileged group additions, new services or tasks, logs cleared, last 24 hours: {{4}}\n- Earlier cases involving this host: {{5}}\nIf a password was guessed: reset that account's password (if it is the built-in Administrator, which never locks out, rename it or deploy LAPS), end its sessions, and review what it did after the logon (its 4624 logon ID, new accounts, services, tasks, and the changes counted above); look for the same address on every other server it can reach. Block the address at the firewall, close RDP and SMB to the internet or put them behind a VPN with MFA, and set an account lockout policy. A pair failing hundreds of times from one internal address with no success is usually a stale saved password (a phone, a mapped drive, a service or a task): fix it at that address. If the failures come from the workstation the user logs on from, compare its name with the user's own before treating the logon as guessed.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "s_guessed",
+            "optional": true,
+            "default": "",
+            "path": "items.0.items.0.text"
+          },
+          "value2": {
+            "node": "successes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "lockouts",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "after_logon",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "s_guessed",
+            "path": "items"
+          },
+          "source2": {
+            "node": "s_src_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 5680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_guessed",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 5680,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "r_guessed",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 910
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "account-bruteforce-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1110.001"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Brute force against an account on this host was found: a guessed password or a known-bad source (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "failed-logons-reviewed-no-guessed-password"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "guessing",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "guessing_public",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "successes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "lockouts",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "after_logon",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sec_failed",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sec_logons",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "rdp_auth",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "guessing",
+        "target": "s_fail_all"
+      },
+      {
+        "source": "guessing_public",
+        "target": "s_fail_all"
+      },
+      {
+        "source": "s_fail_all",
+        "target": "s_fail_rows"
+      },
+      {
+        "source": "s_fail_rows",
+        "target": "s_pair_x"
+      },
+      {
+        "source": "s_pair_x",
+        "target": "s_pairs"
+      },
+      {
+        "source": "s_pair_x",
+        "target": "s_pair_failures"
+      },
+      {
+        "source": "s_pairs",
+        "target": "s_pair_failures"
+      },
+      {
+        "source": "s_pair_failures",
+        "target": "s_bruted"
+      },
+      {
+        "source": "s_bruted",
+        "target": "s_bruted_ip_x"
+      },
+      {
+        "source": "s_bruted_ip_x",
+        "target": "s_bruted_ip"
+      },
+      {
+        "source": "s_bruted_ip",
+        "target": "s_src_vt"
+      },
+      {
+        "source": "s_src_vt",
+        "target": "s_src_malicious"
+      },
+      {
+        "source": "successes",
+        "target": "s_succ_rows"
+      },
+      {
+        "source": "s_succ_rows",
+        "target": "s_succ_x"
+      },
+      {
+        "source": "s_succ_x",
+        "target": "s_succ_pairs"
+      },
+      {
+        "source": "s_pair_x",
+        "target": "s_succ_failures"
+      },
+      {
+        "source": "s_succ_pairs",
+        "target": "s_succ_failures"
+      },
+      {
+        "source": "s_succ_failures",
+        "target": "s_guessed"
+      },
+      {
+        "source": "sec_failed",
+        "target": "e_fail_badpw"
+      },
+      {
+        "source": "sec_failed",
+        "target": "e_fail_nouser"
+      },
+      {
+        "source": "sec_failed",
+        "target": "e_fail_locked"
+      },
+      {
+        "source": "e_fail_badpw",
+        "target": "e_fail_guess"
+      },
+      {
+        "source": "e_fail_nouser",
+        "target": "e_fail_guess"
+      },
+      {
+        "source": "e_fail_locked",
+        "target": "e_fail_guess"
+      },
+      {
+        "source": "e_fail_guess",
+        "target": "e_fail_t3"
+      },
+      {
+        "source": "e_fail_guess",
+        "target": "e_fail_t10"
+      },
+      {
+        "source": "e_fail_t3",
+        "target": "e_fail_net"
+      },
+      {
+        "source": "e_fail_t10",
+        "target": "e_fail_net"
+      },
+      {
+        "source": "e_fail_net",
+        "target": "e_fail_addr"
+      },
+      {
+        "source": "e_fail_addr",
+        "target": "e_fail_v4"
+      },
+      {
+        "source": "e_fail_v4",
+        "target": "e_fail_remote"
+      },
+      {
+        "source": "e_fail_remote",
+        "target": "e_pair_x"
+      },
+      {
+        "source": "e_pair_x",
+        "target": "e_pairs"
+      },
+      {
+        "source": "e_pair_x",
+        "target": "e_pair_failures"
+      },
+      {
+        "source": "e_pairs",
+        "target": "e_pair_failures"
+      },
+      {
+        "source": "e_pair_failures",
+        "target": "e_bruted"
+      },
+      {
+        "source": "sec_logons",
+        "target": "e_succ_ntlm"
+      },
+      {
+        "source": "sec_logons",
+        "target": "e_succ_t10"
+      },
+      {
+        "source": "e_succ_ntlm",
+        "target": "e_succ_net"
+      },
+      {
+        "source": "e_succ_t10",
+        "target": "e_succ_net"
+      },
+      {
+        "source": "e_succ_net",
+        "target": "e_succ_named"
+      },
+      {
+        "source": "e_succ_named",
+        "target": "e_succ_addr"
+      },
+      {
+        "source": "e_succ_addr",
+        "target": "e_succ_v4"
+      },
+      {
+        "source": "e_succ_v4",
+        "target": "e_succ_remote"
+      },
+      {
+        "source": "e_succ_remote",
+        "target": "e_succ_x"
+      },
+      {
+        "source": "e_succ_x",
+        "target": "e_succ_pairs"
+      },
+      {
+        "source": "e_pair_x",
+        "target": "e_succ_failures"
+      },
+      {
+        "source": "e_succ_pairs",
+        "target": "e_succ_failures"
+      },
+      {
+        "source": "e_succ_failures",
+        "target": "e_guessed"
+      },
+      {
+        "source": "rdp_auth",
+        "target": "r_auth"
+      },
+      {
+        "source": "r_auth",
+        "target": "r_auth_x"
+      },
+      {
+        "source": "r_auth_x",
+        "target": "r_auth_pairs"
+      },
+      {
+        "source": "e_pair_x",
+        "target": "r_auth_failures"
+      },
+      {
+        "source": "r_auth_pairs",
+        "target": "r_auth_failures"
+      },
+      {
+        "source": "r_auth_failures",
+        "target": "r_guessed"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "guessing",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "guessing_public",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "successes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "lockouts",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "after_logon",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sec_failed",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sec_logons",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "rdp_auth",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

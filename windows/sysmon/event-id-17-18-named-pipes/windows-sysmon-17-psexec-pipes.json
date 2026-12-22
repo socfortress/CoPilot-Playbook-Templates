@@ -1,0 +1,2353 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-17-psexec-pipes",
+  "name": "Sysmon 17/18: PsExec-style remote execution pipes (PSEXESVC, RemCom, PAExec)",
+  "description": "Use it on a Sysmon named pipe alert (event 17 or 18) naming PSEXESVC, RemCom, PAExec, CSExec or winexe pipes, or on any PsExec lateral movement alert on the target host. It searches the host's last 24 hours in Wazuh for those tools' pipes (and a renamed PsExec's <name>-<source>-<pid>-stdin pipes), the services behind them (7045, 4697: named, a random binary in %systemroot% as Impacket installs, or one run from ADMIN$), their binaries written over ADMIN$ (Sysmon 11) or opened over IPC$ (5145), and the commands the services started; reads the same pipes, child processes, services and share accesses in the host's own Sysmon, System and Security logs; looks for the service binaries and PsExec .key files in the change journal, the tools' services still registered, and the services running now (with VirusTotal); and notes earlier cases and PsExec-style tools this host ran against other machines. Backup and deployment agents (Veeam, PDQ, SCCM) and everyday remote pipes (svcctl, srvsvc, winreg) don't count. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "exec_pipes",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(17 OR 18) AND data_win_eventdata_pipeName:(*PSEXESVC* OR *psexesvc* OR *RemCom_* OR *remcom_* OR *REMCOM_* OR *PAExec* OR *paexec* OR *PAEXEC* OR *csexecsvc* OR *CSExecSvc* OR *CSEXECSVC* OR *ahexec* OR *AHEXEC* OR *winexesvc* OR *WINEXESVC*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "renamed_pipes",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:17 AND data_win_eventdata_pipeName:(*-*-*-stdin OR *-*-*-stdout OR *-*-*-stderr) AND data_win_eventdata_image:(*\\\\Windows\\\\* OR *\\\\WINDOWS\\\\* OR *\\\\windows\\\\*) AND NOT data_win_eventdata_image:(*\\\\System32\\\\* OR *\\\\system32\\\\* OR *\\\\SYSTEM32\\\\* OR *\\\\SysWOW64\\\\* OR *\\\\syswow64\\\\* OR *\\\\SYSWOW64\\\\*) AND NOT data_win_eventdata_pipeName:(*PSEXESVC* OR *psexesvc* OR *RemCom_* OR *remcom_* OR *REMCOM_* OR *PAExec* OR *paexec* OR *PAEXEC* OR *csexecsvc* OR *CSExecSvc* OR *CSEXECSVC* OR *ahexec* OR *AHEXEC* OR *winexesvc* OR *WINEXESVC*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "exec_services",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:7045 AND (data_win_eventdata_serviceName:(PSEXESVC OR psexesvc OR PAExec* OR paexec* OR PAEXEC* OR RemComSvc OR remcomsvc OR REMCOMSVC OR csexecsvc OR CSExecSvc OR CSEXECSVC OR winexesvc OR WINEXESVC) OR data_win_eventdata_imagePath:(*PSEXESVC* OR *psexesvc* OR *PAExec* OR *paexec* OR *PAEXEC* OR *RemComSvc* OR *remcomsvc* OR *csexecsvc* OR *CSExecSvc* OR *winexesvc* OR *ADMIN$* OR *admin$* OR %systemroot%\\\\????????.exe OR %systemroot%\\\\\\\\????????.exe OR %SystemRoot%\\\\????????.exe OR %SystemRoot%\\\\\\\\????????.exe OR %SYSTEMROOT%\\\\????????.exe OR %SYSTEMROOT%\\\\\\\\????????.exe))) OR (data_win_system_eventID:4697 AND (data_win_eventdata_serviceName:(PSEXESVC OR psexesvc OR PAExec* OR paexec* OR PAEXEC* OR RemComSvc OR remcomsvc OR REMCOMSVC OR csexecsvc OR CSExecSvc OR CSEXECSVC OR winexesvc OR WINEXESVC) OR data_win_eventdata_serviceFileName:(*PSEXESVC* OR *psexesvc* OR *PAExec* OR *paexec* OR *PAEXEC* OR *RemComSvc* OR *remcomsvc* OR *csexecsvc* OR *CSExecSvc* OR *winexesvc* OR *ADMIN$* OR *admin$* OR %systemroot%\\\\????????.exe OR %systemroot%\\\\\\\\????????.exe OR %SystemRoot%\\\\????????.exe OR %SystemRoot%\\\\\\\\????????.exe OR %SYSTEMROOT%\\\\????????.exe OR %SYSTEMROOT%\\\\\\\\????????.exe)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "exec_drops",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:11 AND (data_win_eventdata_targetFilename:(*PSEXESVC* OR *psexesvc* OR *PSEXEC-*.key OR *psexec-*.key OR *RemComSvc* OR *remcomsvc* OR *PAExec-* OR *paexec-* OR *PAEXEC-* OR *csexecsvc* OR *CSExecSvc* OR *winexesvc*) OR (data_win_eventdata_image:System AND data_win_eventdata_targetFilename:(*Windows\\\\????????.exe OR *Windows\\\\\\\\????????.exe OR *WINDOWS\\\\????????.exe OR *WINDOWS\\\\\\\\????????.exe OR *windows\\\\????????.exe OR *windows\\\\\\\\????????.exe)))) OR (data_win_system_eventID:5145 AND data_win_eventdata_shareName:(*IPC$ OR *ipc$ OR *ADMIN$ OR *admin$ OR *Admin$) AND data_win_eventdata_relativeTargetName:(*PSEXESVC* OR *psexesvc* OR *PSEXEC-*.key OR *psexec-*.key OR *RemCom_* OR *RemComSvc* OR *remcomsvc* OR *PAExec* OR *paexec* OR *PAEXEC* OR *csexecsvc* OR *CSExecSvc* OR *ahexec* OR *winexesvc*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "exec_children",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND (data_win_eventdata_parentImage:(*PSEXESVC.exe OR *psexesvc.exe OR *PSEXESVC.EXE OR *PAExec-* OR *paexec-* OR *PAEXEC-* OR *RemComSvc.exe OR *remcomsvc.exe OR *REMCOMSVC.EXE OR *csexecsvc.exe OR *CSExecSvc.exe OR *CSEXECSVC.EXE OR *winexesvc.exe OR *WINEXESVC.EXE) OR (data_win_eventdata_parentImage:(*Windows\\\\????????.exe OR *Windows\\\\\\\\????????.exe OR *WINDOWS\\\\????????.exe OR *WINDOWS\\\\\\\\????????.exe OR *windows\\\\????????.exe OR *windows\\\\\\\\????????.exe) AND data_win_eventdata_user:(*SYSTEM OR *system OR *System) AND NOT data_win_eventdata_parentImage:(*explorer.exe OR *Explorer.exe OR *EXPLORER.EXE OR *splwow64.exe OR *HelpPane.exe OR *winhlp32.exe)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "wazuh_tool_hits",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "exec_pipes",
+            "path": "events"
+          },
+          "source2": {
+            "node": "exec_drops",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sysmon_exec",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(1|17|18)$\"}]}"
+        }
+      },
+      {
+        "id": "psexesvc_pipes",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_exec",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "PSEXESVC"
+        }
+      },
+      {
+        "id": "remcom_pipes",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_exec",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "RemCom_"
+        }
+      },
+      {
+        "id": "paexec_pipes",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_exec",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "PAExec"
+        }
+      },
+      {
+        "id": "csexec_pipes",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_exec",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "csexecsvc"
+        }
+      },
+      {
+        "id": "tool_pipes",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "psexesvc_pipes",
+            "path": "items"
+          },
+          "source2": {
+            "node": "remcom_pipes",
+            "path": "items"
+          },
+          "source3": {
+            "node": "paexec_pipes",
+            "path": "items"
+          },
+          "source4": {
+            "node": "csexec_pipes",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "winexe_pipes",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_exec",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "ahexec"
+        }
+      },
+      {
+        "id": "stdin_pipes",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_exec",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "-stdin"
+        }
+      },
+      {
+        "id": "stdin_renamed",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "stdin_pipes",
+            "path": "items"
+          },
+          "field": "EventData.PipeName",
+          "operator": "not_contains",
+          "compare": "PSEXESVC"
+        }
+      },
+      {
+        "id": "stdin_windows",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "stdin_renamed",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\Windows\\"
+        }
+      },
+      {
+        "id": "stdin_not_system32",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "stdin_windows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\System32\\"
+        }
+      },
+      {
+        "id": "renamed_rows",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "stdin_not_system32",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\SysWOW64\\"
+        }
+      },
+      {
+        "id": "endpoint_pipes",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "tool_pipes",
+            "path": "items"
+          },
+          "source2": {
+            "node": "winexe_pipes",
+            "path": "items"
+          },
+          "source3": {
+            "node": "renamed_rows",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "psexesvc_children",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_exec",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "psexesvc"
+        }
+      },
+      {
+        "id": "remcom_children",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_exec",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "remcomsvc"
+        }
+      },
+      {
+        "id": "paexec_children",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_exec",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "paexec-"
+        }
+      },
+      {
+        "id": "other_children",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_exec",
+            "path": "results"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "contains",
+          "compare": "execsvc"
+        }
+      },
+      {
+        "id": "host_children",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "psexesvc_children",
+            "path": "items"
+          },
+          "source2": {
+            "node": "remcom_children",
+            "path": "items"
+          },
+          "source3": {
+            "node": "paexec_children",
+            "path": "items"
+          },
+          "source4": {
+            "node": "other_children",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "outbound_tools_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_exec",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "psexec"
+        }
+      },
+      {
+        "id": "outbound_tools_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_exec",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "paexec"
+        }
+      },
+      {
+        "id": "outbound_tools_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_exec",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "csexec"
+        }
+      },
+      {
+        "id": "outbound_tools",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "outbound_tools_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "outbound_tools_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "outbound_tools_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "outbound_exec",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "outbound_tools",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "\\\\"
+        }
+      },
+      {
+        "id": "service_installs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.ServiceCreationComspec",
+          "parameters": "{\"env\": [{\"key\": \"ComspecRegex\", \"value\": \"(?i)(psexesvc|paexec|remcomsvc|csexecsvc|winexesvc|\\\\\\\\admin\\\\$\\\\\\\\|^%systemroot%\\\\\\\\[^\\\\\\\\]+\\\\.exe$)\"}]}"
+        }
+      },
+      {
+        "id": "svc_psexesvc",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "service_installs",
+            "path": "results"
+          },
+          "field": "ImagePath",
+          "operator": "contains",
+          "compare": "psexesvc"
+        }
+      },
+      {
+        "id": "svc_remcom",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "service_installs",
+            "path": "results"
+          },
+          "field": "ImagePath",
+          "operator": "contains",
+          "compare": "remcomsvc"
+        }
+      },
+      {
+        "id": "svc_paexec",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "service_installs",
+            "path": "results"
+          },
+          "field": "ImagePath",
+          "operator": "contains",
+          "compare": "paexec"
+        }
+      },
+      {
+        "id": "svc_other",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "service_installs",
+            "path": "results"
+          },
+          "field": "ImagePath",
+          "operator": "contains",
+          "compare": "execsvc"
+        }
+      },
+      {
+        "id": "svc_named",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_psexesvc",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_remcom",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_paexec",
+            "path": "items"
+          },
+          "source4": {
+            "node": "svc_other",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_admin_share",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "service_installs",
+            "path": "results"
+          },
+          "field": "ImagePath",
+          "operator": "contains",
+          "compare": "\\ADMIN$\\"
+        }
+      },
+      {
+        "id": "svc_root",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "service_installs",
+            "path": "results"
+          },
+          "field": "ImagePath",
+          "operator": "contains",
+          "compare": "%systemroot%\\"
+        }
+      },
+      {
+        "id": "svc_root_not_system32",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_root",
+            "path": "items"
+          },
+          "field": "ImagePath",
+          "operator": "not_contains",
+          "compare": "\\system32\\"
+        }
+      },
+      {
+        "id": "svc_root_binary",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_root_not_system32",
+            "path": "items"
+          },
+          "field": "ImagePath",
+          "operator": "not_contains",
+          "compare": "\\syswow64\\"
+        }
+      },
+      {
+        "id": "service_found",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_named",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_admin_share",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_root_binary",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "share_access",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^5145$\"}]}"
+        }
+      },
+      {
+        "id": "share_named_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "share_access",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "psexesvc"
+        }
+      },
+      {
+        "id": "share_named_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "share_access",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "psexec-"
+        }
+      },
+      {
+        "id": "share_named_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "share_access",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "RemCom"
+        }
+      },
+      {
+        "id": "share_named_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "share_access",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "PAExec"
+        }
+      },
+      {
+        "id": "share_named_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "share_access",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "execsvc"
+        }
+      },
+      {
+        "id": "share_named_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "share_access",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "ahexec"
+        }
+      },
+      {
+        "id": "share_named_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "share_named_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "share_named_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "share_named_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "share_named_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "share_named_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "share_named_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "share_named_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "share_named",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "share_named_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "share_named_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "share_ipc",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "share_named",
+            "path": "items"
+          },
+          "field": "EventData.ShareName",
+          "operator": "contains",
+          "compare": "IPC$"
+        }
+      },
+      {
+        "id": "share_admin",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "share_named",
+            "path": "items"
+          },
+          "field": "EventData.ShareName",
+          "operator": "contains",
+          "compare": "ADMIN$"
+        }
+      },
+      {
+        "id": "share_pipe",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "share_ipc",
+            "path": "items"
+          },
+          "source2": {
+            "node": "share_admin",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "exec_files",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Usn",
+          "parameters": "{\"env\": [{\"key\": \"FileNameRegex\", \"value\": \"(?i)^(psexesvc\\\\.exe|psexec-.{1,80}\\\\.key|paexec-.{1,80}\\\\.exe|remcomsvc\\\\.exe|csexecsvc\\\\.exe|winexesvc\\\\.exe)$\"}]}"
+        }
+      },
+      {
+        "id": "exec_files_found",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "exec_files",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "key_files",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "exec_files_found",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": ".key"
+        }
+      },
+      {
+        "id": "leftover_services",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Services",
+          "parameters": "{\"env\": [{\"key\": \"NameRegex\", \"value\": \"(?i)^(psexesvc|paexec-.{1,80}|remcomsvc|csexecsvc|winexesvc)$\"}]}"
+        }
+      },
+      {
+        "id": "leftover_found",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "leftover_services",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "exec_running",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"ProcessRegex\", \"value\": \"(?i)^(psexesvc|paexec-.{1,80}|remcomsvc|csexecsvc|winexesvc)\\\\.exe$\"}]}"
+        }
+      },
+      {
+        "id": "exec_running_found",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "exec_running",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "exec_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "exec_running_found",
+          "path": "items"
+        }
+      },
+      {
+        "id": "exec_malicious",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "exec_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Remote execution pipes review (Sysmon 17/18, named pipes) of this host in Wazuh, last 24 hours:\n- PsExec, RemCom (Impacket psexec.py), PAExec, CSExec or winexe pipes created or connected: {{1}}\n- PsExec pipes under a renamed service (psexec -r: <name>-<source>-<pid>-stdin/stdout/stderr, from a binary pushed into C:\\Windows): {{2}}\n- Their services installed (System 7045, Security 4697: PSEXESVC, PAExec, RemComSvc, CSExecSvc, winexesvc, a random eight-letter binary in %systemroot% (Impacket, Metasploit) or a service run from ADMIN$ (Cobalt Strike)): {{3}}\n- The tools' service binaries or PsExec .key files written into C:\\Windows over ADMIN$ (Sysmon 11), or their pipes and files opened over IPC$/ADMIN$ from another machine (Security 5145, which names its address): {{4}}\n- Commands those services started on this host (Sysmon 1: children of the tools' services, or of a random eight-letter binary in C:\\Windows run as SYSTEM as Impacket's is; what was run remotely): {{5}}\nAny of these means another machine ran commands here with admin credentials through a PsExec-style service.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "exec_pipes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "renamed_pipes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "exec_services",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "exec_drops",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "exec_children",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Remote execution pipes on the host itself (its own logs, which keep what the SIEM may have missed):\n- PsExec, RemCom, PAExec, CSExec or winexe pipes, renamed PsExec pipes included, in the host's Sysmon log: {{1}}\n- Of them, renamed PsExec pipes (a -stdin pipe created by a binary under C:\\Windows outside System32): {{2}}\n- Processes those services started, in the host's Sysmon log (the remote commands: read them in the psexesvc_children, remcom_children, paexec_children and other_children blocks): {{3}}\n- Their services installed, in the host's System log (7045: a tool's binary, a binary straight in %systemroot% as Impacket and a renamed PsExec install it, or one run from ADMIN$): {{4}}\n- Their pipes and files opened over IPC$/ADMIN$, in the host's Security log (5145: the source address and account are in the share_pipe block): {{5}}\n- Change journal records of PSEXESVC, PAExec, RemComSvc, CSExecSvc or winexesvc binaries and PsExec .key files: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "endpoint_pipes",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "renamed_rows",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "host_children",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "service_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "share_pipe",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "exec_files_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Host state and next steps for the remote execution pipes review:\n- Remote-execution services still registered (PSEXESVC, PAExec, RemComSvc, CSExecSvc, winexesvc; they delete themselves when a session ends cleanly, so one left means a session is open or was cut off): {{1}}\n- Remote-execution services running now: {{2}}\n- Of them, binaries VirusTotal engines flag as malicious (RemCom or PAExec builds of attack frameworks): {{3}}\n- PsExec .key files in the change journal (PSEXEC-<SOURCE>-<id>.key: the name is the machine the commands came from): {{4}}\n- Earlier cases involving this host: {{5}}\n- PsExec, PAExec or CSExec run from this host against another machine (a \\\\host target in its Sysmon log; the targets are in the outbound_exec block): {{6}}\nIf this was not an administrator's known PsExec use: find the source machine (the pipe name PSEXESVC-<SOURCE>-<pid>-stdin, the .key file, PAExec-<pid>-<SOURCE>, the 5145 source address) and run this review there too; the account used has admin rights on this host: reset its password and review where else it logged on (4624 type 3 from that address); read what the remote commands did (new accounts, services, tasks, dumped credentials); delete the leftover service and its binary in C:\\Windows (PSEXESVC.exe, a random eight-letter .exe, PAExec-*.exe); then hunt the same pipe and service names on every other host, starting with the targets this host reached.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "leftover_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "exec_running_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "exec_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "key_files",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "outbound_exec",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "wazuh_tool_hits",
+            "path": "items"
+          },
+          "source2": {
+            "node": "renamed_pipes",
+            "path": "events"
+          },
+          "source3": {
+            "node": "exec_services",
+            "path": "events"
+          },
+          "source4": {
+            "node": "exec_children",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "endpoint_pipes",
+            "path": "items"
+          },
+          "source2": {
+            "node": "host_children",
+            "path": "items"
+          },
+          "source3": {
+            "node": "service_found",
+            "path": "items"
+          },
+          "source4": {
+            "node": "share_pipe",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "exec_files_found",
+            "path": "items"
+          },
+          "source2": {
+            "node": "leftover_found",
+            "path": "items"
+          },
+          "source3": {
+            "node": "exec_running_found",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "psexec-remote-execution-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1021.002"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1569.002"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Remote execution into this host through PsExec-style named pipes and services (PSEXESVC, RemCom, PAExec, CSExec, winexe) was found (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "remote-execution-pipe-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "exec_pipes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "renamed_pipes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "exec_services",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "exec_drops",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "exec_children",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_exec",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "service_installs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "share_access",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "exec_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "leftover_services",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "exec_running",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "exec_pipes",
+        "target": "wazuh_tool_hits"
+      },
+      {
+        "source": "exec_drops",
+        "target": "wazuh_tool_hits"
+      },
+      {
+        "source": "sysmon_exec",
+        "target": "psexesvc_pipes"
+      },
+      {
+        "source": "sysmon_exec",
+        "target": "remcom_pipes"
+      },
+      {
+        "source": "sysmon_exec",
+        "target": "paexec_pipes"
+      },
+      {
+        "source": "sysmon_exec",
+        "target": "csexec_pipes"
+      },
+      {
+        "source": "psexesvc_pipes",
+        "target": "tool_pipes"
+      },
+      {
+        "source": "remcom_pipes",
+        "target": "tool_pipes"
+      },
+      {
+        "source": "paexec_pipes",
+        "target": "tool_pipes"
+      },
+      {
+        "source": "csexec_pipes",
+        "target": "tool_pipes"
+      },
+      {
+        "source": "sysmon_exec",
+        "target": "winexe_pipes"
+      },
+      {
+        "source": "sysmon_exec",
+        "target": "stdin_pipes"
+      },
+      {
+        "source": "stdin_pipes",
+        "target": "stdin_renamed"
+      },
+      {
+        "source": "stdin_renamed",
+        "target": "stdin_windows"
+      },
+      {
+        "source": "stdin_windows",
+        "target": "stdin_not_system32"
+      },
+      {
+        "source": "stdin_not_system32",
+        "target": "renamed_rows"
+      },
+      {
+        "source": "tool_pipes",
+        "target": "endpoint_pipes"
+      },
+      {
+        "source": "winexe_pipes",
+        "target": "endpoint_pipes"
+      },
+      {
+        "source": "renamed_rows",
+        "target": "endpoint_pipes"
+      },
+      {
+        "source": "sysmon_exec",
+        "target": "psexesvc_children"
+      },
+      {
+        "source": "sysmon_exec",
+        "target": "remcom_children"
+      },
+      {
+        "source": "sysmon_exec",
+        "target": "paexec_children"
+      },
+      {
+        "source": "sysmon_exec",
+        "target": "other_children"
+      },
+      {
+        "source": "psexesvc_children",
+        "target": "host_children"
+      },
+      {
+        "source": "remcom_children",
+        "target": "host_children"
+      },
+      {
+        "source": "paexec_children",
+        "target": "host_children"
+      },
+      {
+        "source": "other_children",
+        "target": "host_children"
+      },
+      {
+        "source": "sysmon_exec",
+        "target": "outbound_tools_w1"
+      },
+      {
+        "source": "sysmon_exec",
+        "target": "outbound_tools_w2"
+      },
+      {
+        "source": "sysmon_exec",
+        "target": "outbound_tools_w3"
+      },
+      {
+        "source": "outbound_tools_w1",
+        "target": "outbound_tools"
+      },
+      {
+        "source": "outbound_tools_w2",
+        "target": "outbound_tools"
+      },
+      {
+        "source": "outbound_tools_w3",
+        "target": "outbound_tools"
+      },
+      {
+        "source": "outbound_tools",
+        "target": "outbound_exec"
+      },
+      {
+        "source": "service_installs",
+        "target": "svc_psexesvc"
+      },
+      {
+        "source": "service_installs",
+        "target": "svc_remcom"
+      },
+      {
+        "source": "service_installs",
+        "target": "svc_paexec"
+      },
+      {
+        "source": "service_installs",
+        "target": "svc_other"
+      },
+      {
+        "source": "svc_psexesvc",
+        "target": "svc_named"
+      },
+      {
+        "source": "svc_remcom",
+        "target": "svc_named"
+      },
+      {
+        "source": "svc_paexec",
+        "target": "svc_named"
+      },
+      {
+        "source": "svc_other",
+        "target": "svc_named"
+      },
+      {
+        "source": "service_installs",
+        "target": "svc_admin_share"
+      },
+      {
+        "source": "service_installs",
+        "target": "svc_root"
+      },
+      {
+        "source": "svc_root",
+        "target": "svc_root_not_system32"
+      },
+      {
+        "source": "svc_root_not_system32",
+        "target": "svc_root_binary"
+      },
+      {
+        "source": "svc_named",
+        "target": "service_found"
+      },
+      {
+        "source": "svc_admin_share",
+        "target": "service_found"
+      },
+      {
+        "source": "svc_root_binary",
+        "target": "service_found"
+      },
+      {
+        "source": "share_access",
+        "target": "share_named_w1"
+      },
+      {
+        "source": "share_access",
+        "target": "share_named_w2"
+      },
+      {
+        "source": "share_access",
+        "target": "share_named_w3"
+      },
+      {
+        "source": "share_access",
+        "target": "share_named_w4"
+      },
+      {
+        "source": "share_access",
+        "target": "share_named_w5"
+      },
+      {
+        "source": "share_access",
+        "target": "share_named_w6"
+      },
+      {
+        "source": "share_named_w1",
+        "target": "share_named_m1_1"
+      },
+      {
+        "source": "share_named_w2",
+        "target": "share_named_m1_1"
+      },
+      {
+        "source": "share_named_w3",
+        "target": "share_named_m1_1"
+      },
+      {
+        "source": "share_named_w4",
+        "target": "share_named_m1_1"
+      },
+      {
+        "source": "share_named_w5",
+        "target": "share_named_m1_2"
+      },
+      {
+        "source": "share_named_w6",
+        "target": "share_named_m1_2"
+      },
+      {
+        "source": "share_named_m1_1",
+        "target": "share_named"
+      },
+      {
+        "source": "share_named_m1_2",
+        "target": "share_named"
+      },
+      {
+        "source": "share_named",
+        "target": "share_ipc"
+      },
+      {
+        "source": "share_named",
+        "target": "share_admin"
+      },
+      {
+        "source": "share_ipc",
+        "target": "share_pipe"
+      },
+      {
+        "source": "share_admin",
+        "target": "share_pipe"
+      },
+      {
+        "source": "exec_files",
+        "target": "exec_files_found"
+      },
+      {
+        "source": "exec_files_found",
+        "target": "key_files"
+      },
+      {
+        "source": "leftover_services",
+        "target": "leftover_found"
+      },
+      {
+        "source": "exec_running",
+        "target": "exec_running_found"
+      },
+      {
+        "source": "exec_running_found",
+        "target": "exec_vt"
+      },
+      {
+        "source": "exec_vt",
+        "target": "exec_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "exec_pipes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "renamed_pipes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "exec_services",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "exec_drops",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "exec_children",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_exec",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "service_installs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "share_access",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "exec_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "leftover_services",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "exec_running",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

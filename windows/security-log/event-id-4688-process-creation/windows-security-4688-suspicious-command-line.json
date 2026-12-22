@@ -1,0 +1,4084 @@
+{
+  "schema_version": 1,
+  "slug": "windows-security-4688-suspicious-command-line",
+  "name": "Security 4688: suspicious process command lines",
+  "description": "Use it on a Windows process creation alert from Security auditing (event 4688), above all on a host without Sysmon: an encoded PowerShell, a Windows binary run with a URL or script (mshta, rundll32, regsvr32, certutil, bitsadmin), a credential tool, or discovery. It searches the host's last 24 hours in Wazuh for credential theft (Mimikatz, Kerberoasting, LSASS dumps, saved SAM/SECURITY/SYSTEM hives, NTDS.dit copies), PowerShell with an encoded command (Ansible's wrapper left out), PowerShell download cradles and decoding (package manager installers left out), abused Windows binaries and discovery commands; reads the same markers from the host's own Security and PowerShell logs, and says how many process creations carry no command line; lists encoded PowerShell running now and unsigned programs running from user folders, looked up in VirusTotal with the domains the download command lines name; and reads Prefetch for credential and recon tools and the NTFS change journal for LSASS dumps and hive copies. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "enrichment",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "cred_tools",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4688 AND (data_win_eventdata_commandLine:(*sekurlsa* OR *SEKURLSA* OR *lsadump* OR *LSADUMP* OR *privilege\\:\\:debug* OR *PRIVILEGE\\:\\:DEBUG* OR *mimikatz* OR *MIMIKATZ* OR *Mimikatz* OR *kerberoast* OR *KERBEROAST* OR *Kerberoast* OR *asreproast* OR *ASREPROAST* OR *nanodump* OR *NANODUMP* OR *pypykatz* OR *PYPYKATZ* OR *lsassy* OR *LSASSY* OR *Out\\-Minidump* OR *out\\-minidump* OR *OUT\\-MINIDUMP* OR *ntds.dit* OR *NTDS.DIT* OR *NTDS.dit*) OR (data_win_eventdata_commandLine:(*comsvcs* OR *COMSVCS*) AND data_win_eventdata_commandLine:(*MiniDump* OR *minidump* OR *MINIDUMP* OR *#24* OR *#\\+24* OR *#\\-*)) OR (data_win_eventdata_commandLine:(*lsass* OR *LSASS*) AND data_win_eventdata_commandLine:(*dump* OR *DUMP* OR *Dump* OR *.dmp* OR *.DMP* OR *?\\-ma?* OR *?\\-MA?*)) OR (data_win_eventdata_newProcessName:(*\\\\reg.exe OR *\\\\REG.EXE) AND data_win_eventdata_commandLine:(*save* OR *SAVE* OR *Save*) AND data_win_eventdata_commandLine:/.*([Hh][Kk][Ll][Mm]|[Hh][Kk][Ee][Yy]_[Ll][Oo][Cc][Aa][Ll]_[Mm][Aa][Cc][Hh][Ii][Nn][Ee])..?([Ss][Aa][Mm]|[Ss][Ee][Cc][Uu][Rr][Ii][Tt][Yy]|[Ss][Yy][Ss][Tt][Ee][Mm])(([^\\\\A-Za-z]|\\\\[^\\\\A-Za-z]).*)?/) OR (data_win_eventdata_newProcessName:(*\\\\ntdsutil.exe OR *\\\\NTDSUTIL.EXE) AND data_win_eventdata_commandLine:(*ifm* OR *IFM* OR *Ifm*)) OR data_win_eventdata_newProcessName:(*\\\\mimikatz.exe OR *\\\\MIMIKATZ.EXE OR *\\\\Rubeus.exe OR *\\\\rubeus.exe OR *\\\\RUBEUS.EXE OR *\\\\SharpHound.exe OR *\\\\sharphound.exe OR *\\\\SHARPHOUND.EXE OR *\\\\nanodump.exe OR *\\\\NANODUMP.EXE OR *\\\\pypykatz.exe OR *\\\\PYPYKATZ.EXE OR *\\\\LaZagne.exe OR *\\\\lazagne.exe OR *\\\\LAZAGNE.EXE OR *\\\\Seatbelt.exe OR *\\\\seatbelt.exe OR *\\\\SEATBELT.EXE))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "encoded_ps",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4688 AND data_win_eventdata_newProcessName:(*\\\\powershell.exe OR *\\\\POWERSHELL.EXE OR *\\\\PowerShell.exe OR *\\\\pwsh.exe OR *\\\\PWSH.EXE OR *\\\\powershell_ise.exe OR *\\\\POWERSHELL_ISE.EXE OR *\\\\PowerShell_ISE.exe) AND data_win_eventdata_commandLine:/.*[ ][\\-\\/–—―][Ee]([Nn]([Cc]([Oo]([Dd]([Ee]([Dd]([Cc]([Oo]([Mm]([Mm]([Aa]([Nn]([Dd])?)?)?)?)?)?)?)?)?)?)?)?|[Cc])?[ ]+.?.?[A-Za-z0-9+\\/=][A-Za-z0-9+\\/=][A-Za-z0-9+\\/=][A-Za-z0-9+\\/=][A-Za-z0-9+\\/=][A-Za-z0-9+\\/=][A-Za-z0-9+\\/=][A-Za-z0-9+\\/=]+.*/ AND NOT data_win_eventdata_commandLine:*JgBjAGgAYwBwAC4AYwBvAG0AIAA2ADUAMAAwADEA*",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ps_cradle",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4688 AND data_win_eventdata_newProcessName:(*\\\\powershell.exe OR *\\\\POWERSHELL.EXE OR *\\\\PowerShell.exe OR *\\\\pwsh.exe OR *\\\\PWSH.EXE OR *\\\\powershell_ise.exe OR *\\\\POWERSHELL_ISE.EXE OR *\\\\PowerShell_ISE.exe) AND (data_win_eventdata_commandLine:(*FromBase64String* OR *frombase64string* OR *FROMBASE64STRING* OR *GzipStream* OR *gzipstream* OR *GZIPSTREAM* OR *GZipStream* OR *DeflateStream* OR *deflatestream* OR *DEFLATESTREAM* OR *\\-bxor* OR *\\-BXOR* OR *DownloadString* OR *downloadstring* OR *DOWNLOADSTRING* OR *Downloadstring* OR *DownloadData* OR *downloaddata* OR *DOWNLOADDATA*) OR data_win_eventdata_commandLine:(*\\[char\\]*\\[char\\]*\\[char\\]* OR *\\[Char\\]*\\[Char\\]*\\[Char\\]* OR *\\[CHAR\\]*\\[CHAR\\]*\\[CHAR\\]*) OR (data_win_eventdata_commandLine:(*iex?\\(* OR *iex\\(* OR *IEX?\\(* OR *IEX\\(* OR *Iex\\(* OR *\\|?iex* OR *\\|iex* OR *\\|?IEX* OR *\\|IEX* OR *Invoke\\-Expression* OR *invoke\\-expression*) AND data_win_eventdata_commandLine:(*http\\:* OR *https\\:* OR *HTTP\\:* OR *Net.WebClient* OR *net.webclient* OR *WebRequest* OR *webrequest* OR *RestMethod* OR *restmethod*))) AND NOT data_win_eventdata_commandLine:(*chocolatey.org\\/install.ps1* OR *community.chocolatey.org* OR *get.scoop.sh* OR *JgBjAGgAYwBwAC4AYwBvAG0AIAA2ADUAMAAwADEA*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "lolbin",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4688 AND ((data_win_eventdata_newProcessName:(*\\\\mshta.exe OR *\\\\MSHTA.EXE) AND data_win_eventdata_commandLine:(*http* OR *HTTP* OR *javascript* OR *JAVASCRIPT* OR *vbscript* OR *VBSCRIPT*)) OR (data_win_eventdata_newProcessName:(*\\\\rundll32.exe OR *\\\\RUNDLL32.EXE) AND data_win_eventdata_commandLine:(*javascript* OR *JAVASCRIPT* OR *RunHTMLApplication* OR *runhtmlapplication* OR *RUNHTMLAPPLICATION* OR *vbscript* OR *VBSCRIPT*)) OR (data_win_eventdata_newProcessName:(*\\\\regsvr32.exe OR *\\\\REGSVR32.EXE) AND data_win_eventdata_commandLine:(*scrobj* OR *SCROBJ* OR *\\/i\\:http* OR *\\/I\\:HTTP*)) OR (data_win_eventdata_newProcessName:(*\\\\certutil.exe OR *\\\\CERTUTIL.EXE OR *\\\\CertUtil.exe) AND ((data_win_eventdata_commandLine:(*urlcache* OR *URLCACHE* OR *URLCache* OR *UrlCache* OR *verifyctl* OR *VERIFYCTL*) AND data_win_eventdata_commandLine:(*http* OR *HTTP*)) OR data_win_eventdata_commandLine:(*decode* OR *DECODE* OR *Decode*))) OR (data_win_eventdata_newProcessName:(*\\\\bitsadmin.exe OR *\\\\BITSADMIN.EXE) AND data_win_eventdata_commandLine:(*transfer* OR *TRANSFER* OR *Transfer* OR *addfile* OR *ADDFILE* OR *AddFile*)) OR (data_win_eventdata_newProcessName:(*\\\\cmstp.exe OR *\\\\CMSTP.EXE OR *\\\\CMSTP.exe) AND data_win_eventdata_commandLine:(*.inf* OR *.INF*) AND NOT data_win_eventdata_commandLine:(*Program?Files* OR *program?files* OR *PROGRAM?FILES*)) OR (data_win_eventdata_newProcessName:(*\\\\InstallUtil.exe OR *\\\\installutil.exe OR *\\\\INSTALLUTIL.EXE) AND data_win_eventdata_commandLine:(*LogToConsole* OR *logtoconsole* OR *LOGTOCONSOLE*)) OR (data_win_eventdata_newProcessName:(*\\\\odbcconf.exe OR *\\\\ODBCCONF.EXE) AND data_win_eventdata_commandLine:(*regsvr* OR *REGSVR* OR *Regsvr*)) OR (data_win_eventdata_newProcessName:(*\\\\wmic.exe OR *\\\\WMIC.EXE OR *\\\\WMIC.exe) AND data_win_eventdata_commandLine:(*format\\:http* OR *FORMAT\\:HTTP* OR *format\\:\\\\\\\\* OR *FORMAT\\:\\\\\\\\* OR *process?call?create* OR *PROCESS?CALL?CREATE* OR *Process?Call?Create*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "discovery",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4688 AND (data_win_eventdata_newProcessName:(*\\\\whoami.exe OR *\\\\WHOAMI.EXE OR *\\\\nltest.exe OR *\\\\NLTEST.EXE OR *\\\\systeminfo.exe OR *\\\\SYSTEMINFO.EXE OR *\\\\quser.exe OR *\\\\QUSER.EXE OR *\\\\qwinsta.exe OR *\\\\QWINSTA.EXE OR *\\\\dsquery.exe OR *\\\\DSQUERY.EXE OR *\\\\AdFind.exe OR *\\\\adfind.exe OR *\\\\ADFIND.EXE OR *\\\\setspn.exe OR *\\\\SETSPN.EXE OR *\\\\nbtstat.exe OR *\\\\NBTSTAT.EXE OR *\\\\arp.exe OR *\\\\ARP.EXE) OR (data_win_eventdata_newProcessName:(*\\\\net.exe OR *\\\\NET.EXE OR *\\\\net1.exe OR *\\\\NET1.EXE) AND data_win_eventdata_commandLine:(*\\/domain* OR *\\/DOMAIN* OR *localgroup* OR *LOCALGROUP* OR *?group?* OR *?GROUP?* OR *?view* OR *?VIEW* OR *accounts* OR *ACCOUNTS*)) OR (data_win_eventdata_newProcessName:(*\\\\ipconfig.exe OR *\\\\IPCONFIG.EXE) AND data_win_eventdata_commandLine:(*\\/all* OR *\\/ALL*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "host_4688",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^4688$\"}]}"
+        }
+      },
+      {
+        "id": "h_all",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "h_no_cmdline",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "is_empty",
+          "compare": ""
+        }
+      },
+      {
+        "id": "h_enc",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-enc"
+        }
+      },
+      {
+        "id": "h_enc_flag",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "h_enc",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "-encoding"
+        }
+      },
+      {
+        "id": "h_enc_crypt",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "h_enc_flag",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "-encrypt"
+        }
+      },
+      {
+        "id": "h_enc_real",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "h_enc_crypt",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "JgBjAGgAYwBwAC4AYwBvAG0AIAA2ADUAMAAwADEA"
+        }
+      },
+      {
+        "id": "h_ec",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-ec "
+        }
+      },
+      {
+        "id": "h_encoded",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_enc_real",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_ec",
+            "path": "items"
+          },
+          "source3": {
+            "node": "h_enc_pay",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_dls",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "downloadstring"
+        }
+      },
+      {
+        "id": "h_b64",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "frombase64string"
+        }
+      },
+      {
+        "id": "h_cradle_any",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_dls",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_b64",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_cradle",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "h_cradle_any",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "chocolatey.org"
+        }
+      },
+      {
+        "id": "h_powershell",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_encoded",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_cradle",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_js",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "javascript:"
+        }
+      },
+      {
+        "id": "h_scrobj",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "scrobj"
+        }
+      },
+      {
+        "id": "h_urlcache_any",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "urlcache"
+        }
+      },
+      {
+        "id": "h_urlcache",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "h_urlcache_any",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "http"
+        }
+      },
+      {
+        "id": "h_decode",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "decode"
+        }
+      },
+      {
+        "id": "h_cert_decode",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "h_decode",
+            "path": "items"
+          },
+          "field": "EventData.NewProcessName",
+          "operator": "contains",
+          "compare": "certutil"
+        }
+      },
+      {
+        "id": "h_lol_a",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_js",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_scrobj",
+            "path": "items"
+          },
+          "source3": {
+            "node": "h_urlcache",
+            "path": "items"
+          },
+          "source4": {
+            "node": "h_cert_decode",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_transfer",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "/transfer"
+        }
+      },
+      {
+        "id": "h_bits_xfer",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "h_transfer",
+            "path": "items"
+          },
+          "field": "EventData.NewProcessName",
+          "operator": "contains",
+          "compare": "bitsadmin"
+        }
+      },
+      {
+        "id": "h_mshta",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.NewProcessName",
+          "operator": "contains",
+          "compare": "mshta"
+        }
+      },
+      {
+        "id": "h_mshta_http",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "h_mshta",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "http"
+        }
+      },
+      {
+        "id": "h_lolbin",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_lol_a",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_bits_xfer",
+            "path": "items"
+          },
+          "source3": {
+            "node": "h_mshta_http",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_sek",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "sekurlsa"
+        }
+      },
+      {
+        "id": "h_lsadump",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "lsadump"
+        }
+      },
+      {
+        "id": "h_mimi",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "mimikatz"
+        }
+      },
+      {
+        "id": "h_kerb",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "kerberoast"
+        }
+      },
+      {
+        "id": "h_cred_a",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_sek",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_lsadump",
+            "path": "items"
+          },
+          "source3": {
+            "node": "h_mimi",
+            "path": "items"
+          },
+          "source4": {
+            "node": "h_kerb",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_comsvcs",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "comsvcs"
+        }
+      },
+      {
+        "id": "h_comsvcs_dll",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "h_comsvcs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "rundll32"
+        }
+      },
+      {
+        "id": "h_lsass",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "lsass"
+        }
+      },
+      {
+        "id": "h_lsass_dump",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "h_lsass",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "dump"
+        }
+      },
+      {
+        "id": "h_ntds",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "ntds.dit"
+        }
+      },
+      {
+        "id": "h_ntdsutil",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.NewProcessName",
+          "operator": "contains",
+          "compare": "ntdsutil"
+        }
+      },
+      {
+        "id": "h_ifm",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "h_ntdsutil",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "ifm"
+        }
+      },
+      {
+        "id": "h_ntds_any",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_ntds",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_ifm",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_cred_b",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_comsvcs_dll",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_lsass_dump",
+            "path": "items"
+          },
+          "source3": {
+            "node": "h_ntds_any",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_sys_hive",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "h_hive_sys",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "\\system\\"
+        }
+      },
+      {
+        "id": "h_cred_c",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_hive_sam",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_hive_secu",
+            "path": "items"
+          },
+          "source3": {
+            "node": "h_sys_hive",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_cred",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_cred_a",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_cred_b",
+            "path": "items"
+          },
+          "source3": {
+            "node": "h_cred_c",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_enc_pay_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-enc JAB"
+        }
+      },
+      {
+        "id": "h_enc_pay_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-enc SQB"
+        }
+      },
+      {
+        "id": "h_enc_pay_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-enc KAB"
+        }
+      },
+      {
+        "id": "h_enc_pay_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-encodedcommand JAB"
+        }
+      },
+      {
+        "id": "h_enc_pay_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-encodedcommand SQB"
+        }
+      },
+      {
+        "id": "h_enc_pay_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-encodedcommand KAB"
+        }
+      },
+      {
+        "id": "h_enc_pay_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-e JAB"
+        }
+      },
+      {
+        "id": "h_enc_pay_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-e SQB"
+        }
+      },
+      {
+        "id": "h_enc_pay_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-e KAB"
+        }
+      },
+      {
+        "id": "h_enc_pay_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_enc_pay_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_enc_pay_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "h_enc_pay_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "h_enc_pay_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_enc_pay_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_enc_pay_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_enc_pay_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "h_enc_pay_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "h_enc_pay_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_enc_pay_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_enc_pay_w9",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_enc_pay",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_enc_pay_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_enc_pay_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "h_enc_pay_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_regsave_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "reg save"
+        }
+      },
+      {
+        "id": "h_regsave_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "reg.exe save"
+        }
+      },
+      {
+        "id": "h_regsave_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "host_4688",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "reg.exe\" save"
+        }
+      },
+      {
+        "id": "h_regsave",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_regsave_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_regsave_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "h_regsave_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_hive_sam_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "h_regsave",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "hklm\\sam"
+        }
+      },
+      {
+        "id": "h_hive_sam_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "h_regsave",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "hkey_local_machine\\sam"
+        }
+      },
+      {
+        "id": "h_hive_sam",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_hive_sam_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_hive_sam_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_hive_secu_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "h_regsave",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "hklm\\security"
+        }
+      },
+      {
+        "id": "h_hive_secu_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "h_regsave",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "hkey_local_machine\\security"
+        }
+      },
+      {
+        "id": "h_hive_secu",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_hive_secu_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_hive_secu_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "h_hive_sys_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "h_regsave",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "hklm\\system"
+        }
+      },
+      {
+        "id": "h_hive_sys_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "h_regsave",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "hkey_local_machine\\system"
+        }
+      },
+      {
+        "id": "h_hive_sys",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_hive_sys_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_hive_sys_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_running",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"ProcessRegex\", \"value\": \"(?i)^(powershell|pwsh|powershell_ise)\\\\.exe$\"}]}"
+        }
+      },
+      {
+        "id": "p_enc",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-enc"
+        }
+      },
+      {
+        "id": "p_enc_flag",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "p_enc",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "-encoding"
+        }
+      },
+      {
+        "id": "p_enc_crypt",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "p_enc_flag",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "-encrypt"
+        }
+      },
+      {
+        "id": "p_enc_real",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "p_enc_crypt",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "JgBjAGgAYwBwAC4AYwBvAG0AIAA2ADUAMAAwADEA"
+        }
+      },
+      {
+        "id": "p_dls",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "downloadstring"
+        }
+      },
+      {
+        "id": "p_cradle",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "p_dls",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "chocolatey.org"
+        }
+      },
+      {
+        "id": "ps_running_bad",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "p_enc_real",
+            "path": "items"
+          },
+          "source2": {
+            "node": "p_cradle",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "unsigned",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"UntrustedAuthenticode\", \"value\": \"Y\"}]}"
+        }
+      },
+      {
+        "id": "u_untrusted",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "unsigned",
+            "path": "results"
+          },
+          "field": "Authenticode.Trusted",
+          "operator": "not_equals",
+          "compare": "trusted"
+        }
+      },
+      {
+        "id": "u_users",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "u_untrusted",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\Users\\"
+        }
+      },
+      {
+        "id": "u_wintemp",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "u_untrusted",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\Windows\\Temp\\"
+        }
+      },
+      {
+        "id": "u_perflogs",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "u_untrusted",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "u_writable",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "u_users",
+            "path": "items"
+          },
+          "source2": {
+            "node": "u_wintemp",
+            "path": "items"
+          },
+          "source3": {
+            "node": "u_perflogs",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "u_hashed",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "u_writable",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "u_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "u_hashed",
+          "path": "items"
+        }
+      },
+      {
+        "id": "u_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "u_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prefetch",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Prefetch",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "pf_mimikatz",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "MIMIKATZ"
+        }
+      },
+      {
+        "id": "pf_rubeus",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "RUBEUS"
+        }
+      },
+      {
+        "id": "pf_sharphound",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "SHARPHOUND"
+        }
+      },
+      {
+        "id": "pf_nanodump",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "NANODUMP"
+        }
+      },
+      {
+        "id": "pf_a",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source1": {
+            "node": "pf_mimikatz",
+            "path": "items"
+          },
+          "source2": {
+            "node": "pf_rubeus",
+            "path": "items"
+          },
+          "source3": {
+            "node": "pf_sharphound",
+            "path": "items"
+          },
+          "source4": {
+            "node": "pf_nanodump",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "pf_lazagne",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6690
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "LAZAGNE"
+        }
+      },
+      {
+        "id": "pf_pypykatz",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6860
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "PYPYKATZ"
+        }
+      },
+      {
+        "id": "pf_seatbelt",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7030
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "SEATBELT"
+        }
+      },
+      {
+        "id": "tool_prefetch",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "pf_a",
+            "path": "items"
+          },
+          "source2": {
+            "node": "pf_lazagne",
+            "path": "items"
+          },
+          "source3": {
+            "node": "pf_pypykatz",
+            "path": "items"
+          },
+          "source4": {
+            "node": "pf_seatbelt",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cred_files",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Usn",
+          "parameters": "{\"env\": [{\"key\": \"FileNameRegex\", \"value\": \"(?i)(lsass.{0,40}\\\\.(dmp|dump|mdmp|bin|zip|7z)$|^ntds\\\\.dit$|^(sam|security|system)(\\\\.(sav|save|hiv|hive|bak|dmp))?$)\"}]}"
+        }
+      },
+      {
+        "id": "f_created",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7200
+        },
+        "inputs": {
+          "source": {
+            "node": "cred_files",
+            "path": "results"
+          },
+          "field": "Reason",
+          "operator": "contains",
+          "compare": "FILE_CREATE"
+        }
+      },
+      {
+        "id": "f_closed",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "f_created",
+            "path": "items"
+          },
+          "field": "Reason",
+          "operator": "contains",
+          "compare": "CLOSE"
+        }
+      },
+      {
+        "id": "f_lsass",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "f_closed",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": "lsass"
+        }
+      },
+      {
+        "id": "f_ntds",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "f_closed",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": "ntds.dit"
+        }
+      },
+      {
+        "id": "f_ntds_copy",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "f_ntds",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "not_contains",
+          "compare": "\\Windows\\NTDS\\"
+        }
+      },
+      {
+        "id": "f_not_config",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "f_closed",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "not_contains",
+          "compare": "\\config\\"
+        }
+      },
+      {
+        "id": "f_files",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "f_not_config",
+            "path": "items"
+          },
+          "field": "FileAttributes",
+          "operator": "not_contains",
+          "compare": "DIRECTORY"
+        }
+      },
+      {
+        "id": "f_not_lsass",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "f_files",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "not_contains",
+          "compare": "lsass"
+        }
+      },
+      {
+        "id": "f_hive_copy",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "f_not_lsass",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "not_contains",
+          "compare": "ntds"
+        }
+      },
+      {
+        "id": "cred_files_found",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "f_lsass",
+            "path": "items"
+          },
+          "source2": {
+            "node": "f_ntds_copy",
+            "path": "items"
+          },
+          "source3": {
+            "node": "f_hive_copy",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_blocks",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.PowershellScriptblock",
+          "parameters": "{\"env\": [{\"key\": \"LogLevel\", \"value\": \"All\"}, {\"key\": \"SearchStrings\", \"value\": \"(?i)(amsiutils|amsiscanbuffer|invoke-mimikatz|sekurlsa::|getdelegateforfunctionpointer|downloadstring)\"}]}"
+        }
+      },
+      {
+        "id": "b_amsi_utils",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7370
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "AmsiUtils"
+        }
+      },
+      {
+        "id": "b_amsi_scan",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7540
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "AmsiScanBuffer"
+        }
+      },
+      {
+        "id": "b_mimikatz",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7710
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Invoke-Mimikatz"
+        }
+      },
+      {
+        "id": "b_sekurlsa",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7880
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "sekurlsa::"
+        }
+      },
+      {
+        "id": "b_bad_a",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source1": {
+            "node": "b_amsi_utils",
+            "path": "items"
+          },
+          "source2": {
+            "node": "b_amsi_scan",
+            "path": "items"
+          },
+          "source3": {
+            "node": "b_mimikatz",
+            "path": "items"
+          },
+          "source4": {
+            "node": "b_sekurlsa",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "b_delegate",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8050
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "GetDelegateForFunctionPointer"
+        }
+      },
+      {
+        "id": "b_loader",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "b_delegate",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "VirtualAlloc"
+        }
+      },
+      {
+        "id": "b_download",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8220
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "DownloadString"
+        }
+      },
+      {
+        "id": "b_download_ext",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "b_download",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "chocolatey.org"
+        }
+      },
+      {
+        "id": "b_cradle_iex",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "b_download_ext",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "iex"
+        }
+      },
+      {
+        "id": "b_cradle_invoke",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "b_download_ext",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Invoke-Expression"
+        }
+      },
+      {
+        "id": "blocks_bad",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "b_bad_a",
+            "path": "items"
+          },
+          "source2": {
+            "node": "b_loader",
+            "path": "items"
+          },
+          "source3": {
+            "node": "b_cradle_iex",
+            "path": "items"
+          },
+          "source4": {
+            "node": "b_cradle_invoke",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dl_lolbin",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8390
+        },
+        "inputs": {
+          "source": {
+            "node": "lolbin",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_commandLine",
+          "operator": "contains",
+          "compare": "http"
+        }
+      },
+      {
+        "id": "dl_cradle",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8560
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_cradle",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_commandLine",
+          "operator": "contains",
+          "compare": "http"
+        }
+      },
+      {
+        "id": "dl_both",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source1": {
+            "node": "dl_lolbin",
+            "path": "items"
+          },
+          "source2": {
+            "node": "dl_cradle",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dl_cmds",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "dl_both",
+            "path": "items"
+          },
+          "field": "data_win_eventdata_commandLine",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "dl_names",
+        "type": "extract",
+        "position": {
+          "x": 2880,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "item": "data_win_eventdata_commandLine"
+          },
+          "kind": "url_domain"
+        },
+        "foreach": {
+          "node": "dl_cmds",
+          "path": "items"
+        }
+      },
+      {
+        "id": "dl_unique",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "dl_names",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "dl_domains",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "dl_unique",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "dl_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "dl_domains",
+          "path": "items"
+        }
+      },
+      {
+        "id": "dl_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "dl_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Suspicious command line review (Security 4688, process creation) on this host, last 24 hours in Wazuh:\n- Credential theft: Mimikatz, Kerberoasting, LSASS dumps (comsvcs MiniDump, ProcDump), saved SAM/SECURITY/SYSTEM hives, NTDS.dit copies, or credential tools by name: {{1}}\n- PowerShell started with an encoded command (-enc and base64), Ansible's wrapper left out: {{2}}\n- PowerShell that downloads, decodes or deobfuscates code (DownloadString, FromBase64String, IEX with a URL), package manager installers left out: {{3}}\n- Windows binaries abused to fetch or run code (mshta, rundll32 javascript, regsvr32 scrobj, certutil -urlcache/-decode, bitsadmin /transfer, cmstp, InstallUtil, odbcconf, wmic /format or process call create): {{4}}\n- Discovery commands (whoami, net ... /domain, nltest, systeminfo, quser, AdFind, dsquery, setspn): {{5}} (an administrator's daily work alone; next to the findings above, an attacker mapping the host and domain)\n- Domains named in those download command lines that VirusTotal engines flag as malicious: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "cred_tools",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "encoded_ps",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "ps_cradle",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "lolbin",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "discovery",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "dl_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "host_findings_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "The same review on the host itself (its own Security log, 4688, and PowerShell log):\n- Encoded or download-cradle PowerShell command lines: {{1}}\n- Windows binaries abused to fetch or run code (javascript:, scrobj, certutil -urlcache/-decode, bitsadmin /transfer, mshta with a URL): {{2}}\n- Credential theft command lines (sekurlsa, lsadump, Kerberoasting, comsvcs or LSASS dumps, NTDS.dit, reg save of a hive): {{3}}\n- Decoded PowerShell script blocks with an AMSI bypass, Invoke-Mimikatz, a shellcode loader or a download-and-run cradle: {{4}}\n- Process creations logged without a command line: {{5}} of the {{6}} in the host's Security log (if this is most of them, command-line auditing is off and the command-line findings can't see anything: turn on \"Include command line in process creation events\")\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "h_powershell",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "h_lolbin",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "h_cred",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "blocks_bad",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "h_no_cmdline",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "h_all",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "host_findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "host_findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What is running and what ran on this host, what it left, and what to do next:\n- Encoded or download-cradle PowerShell running now: {{1}}\n- Unsigned programs running from a user folder, Windows\\Temp or PerfLogs: {{2}}; of them, flagged malicious by VirusTotal engines: {{3}}\n- Credential or recon tools that ran here, by Prefetch (Mimikatz, Rubeus, SharpHound, nanodump, LaZagne, pypykatz, Seatbelt; Windows Server keeps no Prefetch by default): {{4}}\n- LSASS dumps, NTDS.dit copies and SAM/SECURITY/SYSTEM hive copies created outside Windows' own folders (NTFS change journal): {{5}}\n- Earlier cases involving this host: {{6}}\nIf confirmed: read each flagged command line in full with its account (SubjectUserName) and parent process, and decode any -enc base64 (UTF-16LE) to learn the payload and its URLs; block those domains and IPs and search every host for the same command lines; delete what was downloaded (certutil keeps a copy under AppData\\LocalLow\\Microsoft\\CryptnetUrlCache) and check the persistence it may have set (Run keys, scheduled tasks, services). If credentials were touched, treat every account that logged on to this host as compromised and reset them (krbtgt twice if NTDS.dit was copied), and delete the dump and hive copies once preserved. If command-line auditing is off, turn it on (or deploy Sysmon) so the next alert can be read.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "ps_running_bad",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "u_writable",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "u_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "tool_prefetch",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "cred_files_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 8730
+        },
+        "inputs": {
+          "source1": {
+            "node": "cred_tools",
+            "path": "events"
+          },
+          "source2": {
+            "node": "encoded_ps",
+            "path": "events"
+          },
+          "source3": {
+            "node": "ps_cradle",
+            "path": "events"
+          },
+          "source4": {
+            "node": "lolbin",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "h_powershell",
+            "path": "items"
+          },
+          "source2": {
+            "node": "h_lolbin",
+            "path": "items"
+          },
+          "source3": {
+            "node": "h_cred",
+            "path": "items"
+          },
+          "source4": {
+            "node": "blocks_bad",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_running_bad",
+            "path": "items"
+          },
+          "source2": {
+            "node": "u_malicious",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tool_prefetch",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cred_files_found",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 910
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "malicious-command-line-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1059"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1218"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1003"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5680,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Suspicious process command lines (Security 4688: encoded PowerShell, abused Windows binaries or credential theft) were found on this host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 910
+        },
+        "inputs": {
+          "tag": "command-line-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 8900
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "cred_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "encoded_ps",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ps_cradle",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "lolbin",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "discovery",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "host_4688",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ps_running",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "unsigned",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prefetch",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "cred_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ps_blocks",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_all"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_no_cmdline"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_enc"
+      },
+      {
+        "source": "h_enc",
+        "target": "h_enc_flag"
+      },
+      {
+        "source": "h_enc_flag",
+        "target": "h_enc_crypt"
+      },
+      {
+        "source": "h_enc_crypt",
+        "target": "h_enc_real"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_ec"
+      },
+      {
+        "source": "h_enc_real",
+        "target": "h_encoded"
+      },
+      {
+        "source": "h_ec",
+        "target": "h_encoded"
+      },
+      {
+        "source": "h_enc_pay",
+        "target": "h_encoded"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_dls"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_b64"
+      },
+      {
+        "source": "h_dls",
+        "target": "h_cradle_any"
+      },
+      {
+        "source": "h_b64",
+        "target": "h_cradle_any"
+      },
+      {
+        "source": "h_cradle_any",
+        "target": "h_cradle"
+      },
+      {
+        "source": "h_encoded",
+        "target": "h_powershell"
+      },
+      {
+        "source": "h_cradle",
+        "target": "h_powershell"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_js"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_scrobj"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_urlcache_any"
+      },
+      {
+        "source": "h_urlcache_any",
+        "target": "h_urlcache"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_decode"
+      },
+      {
+        "source": "h_decode",
+        "target": "h_cert_decode"
+      },
+      {
+        "source": "h_js",
+        "target": "h_lol_a"
+      },
+      {
+        "source": "h_scrobj",
+        "target": "h_lol_a"
+      },
+      {
+        "source": "h_urlcache",
+        "target": "h_lol_a"
+      },
+      {
+        "source": "h_cert_decode",
+        "target": "h_lol_a"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_transfer"
+      },
+      {
+        "source": "h_transfer",
+        "target": "h_bits_xfer"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_mshta"
+      },
+      {
+        "source": "h_mshta",
+        "target": "h_mshta_http"
+      },
+      {
+        "source": "h_lol_a",
+        "target": "h_lolbin"
+      },
+      {
+        "source": "h_bits_xfer",
+        "target": "h_lolbin"
+      },
+      {
+        "source": "h_mshta_http",
+        "target": "h_lolbin"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_sek"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_lsadump"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_mimi"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_kerb"
+      },
+      {
+        "source": "h_sek",
+        "target": "h_cred_a"
+      },
+      {
+        "source": "h_lsadump",
+        "target": "h_cred_a"
+      },
+      {
+        "source": "h_mimi",
+        "target": "h_cred_a"
+      },
+      {
+        "source": "h_kerb",
+        "target": "h_cred_a"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_comsvcs"
+      },
+      {
+        "source": "h_comsvcs",
+        "target": "h_comsvcs_dll"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_lsass"
+      },
+      {
+        "source": "h_lsass",
+        "target": "h_lsass_dump"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_ntds"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_ntdsutil"
+      },
+      {
+        "source": "h_ntdsutil",
+        "target": "h_ifm"
+      },
+      {
+        "source": "h_ntds",
+        "target": "h_ntds_any"
+      },
+      {
+        "source": "h_ifm",
+        "target": "h_ntds_any"
+      },
+      {
+        "source": "h_comsvcs_dll",
+        "target": "h_cred_b"
+      },
+      {
+        "source": "h_lsass_dump",
+        "target": "h_cred_b"
+      },
+      {
+        "source": "h_ntds_any",
+        "target": "h_cred_b"
+      },
+      {
+        "source": "h_hive_sys",
+        "target": "h_sys_hive"
+      },
+      {
+        "source": "h_hive_sam",
+        "target": "h_cred_c"
+      },
+      {
+        "source": "h_hive_secu",
+        "target": "h_cred_c"
+      },
+      {
+        "source": "h_sys_hive",
+        "target": "h_cred_c"
+      },
+      {
+        "source": "h_cred_a",
+        "target": "h_cred"
+      },
+      {
+        "source": "h_cred_b",
+        "target": "h_cred"
+      },
+      {
+        "source": "h_cred_c",
+        "target": "h_cred"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_enc_pay_w1"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_enc_pay_w2"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_enc_pay_w3"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_enc_pay_w4"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_enc_pay_w5"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_enc_pay_w6"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_enc_pay_w7"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_enc_pay_w8"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_enc_pay_w9"
+      },
+      {
+        "source": "h_enc_pay_w1",
+        "target": "h_enc_pay_m1_1"
+      },
+      {
+        "source": "h_enc_pay_w2",
+        "target": "h_enc_pay_m1_1"
+      },
+      {
+        "source": "h_enc_pay_w3",
+        "target": "h_enc_pay_m1_1"
+      },
+      {
+        "source": "h_enc_pay_w4",
+        "target": "h_enc_pay_m1_1"
+      },
+      {
+        "source": "h_enc_pay_w5",
+        "target": "h_enc_pay_m1_2"
+      },
+      {
+        "source": "h_enc_pay_w6",
+        "target": "h_enc_pay_m1_2"
+      },
+      {
+        "source": "h_enc_pay_w7",
+        "target": "h_enc_pay_m1_2"
+      },
+      {
+        "source": "h_enc_pay_w8",
+        "target": "h_enc_pay_m1_2"
+      },
+      {
+        "source": "h_enc_pay_w9",
+        "target": "h_enc_pay_m1_3"
+      },
+      {
+        "source": "h_enc_pay_m1_1",
+        "target": "h_enc_pay"
+      },
+      {
+        "source": "h_enc_pay_m1_2",
+        "target": "h_enc_pay"
+      },
+      {
+        "source": "h_enc_pay_m1_3",
+        "target": "h_enc_pay"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_regsave_w1"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_regsave_w2"
+      },
+      {
+        "source": "host_4688",
+        "target": "h_regsave_w3"
+      },
+      {
+        "source": "h_regsave_w1",
+        "target": "h_regsave"
+      },
+      {
+        "source": "h_regsave_w2",
+        "target": "h_regsave"
+      },
+      {
+        "source": "h_regsave_w3",
+        "target": "h_regsave"
+      },
+      {
+        "source": "h_regsave",
+        "target": "h_hive_sam_w1"
+      },
+      {
+        "source": "h_regsave",
+        "target": "h_hive_sam_w2"
+      },
+      {
+        "source": "h_hive_sam_w1",
+        "target": "h_hive_sam"
+      },
+      {
+        "source": "h_hive_sam_w2",
+        "target": "h_hive_sam"
+      },
+      {
+        "source": "h_regsave",
+        "target": "h_hive_secu_w1"
+      },
+      {
+        "source": "h_regsave",
+        "target": "h_hive_secu_w2"
+      },
+      {
+        "source": "h_hive_secu_w1",
+        "target": "h_hive_secu"
+      },
+      {
+        "source": "h_hive_secu_w2",
+        "target": "h_hive_secu"
+      },
+      {
+        "source": "h_regsave",
+        "target": "h_hive_sys_w1"
+      },
+      {
+        "source": "h_regsave",
+        "target": "h_hive_sys_w2"
+      },
+      {
+        "source": "h_hive_sys_w1",
+        "target": "h_hive_sys"
+      },
+      {
+        "source": "h_hive_sys_w2",
+        "target": "h_hive_sys"
+      },
+      {
+        "source": "ps_running",
+        "target": "p_enc"
+      },
+      {
+        "source": "p_enc",
+        "target": "p_enc_flag"
+      },
+      {
+        "source": "p_enc_flag",
+        "target": "p_enc_crypt"
+      },
+      {
+        "source": "p_enc_crypt",
+        "target": "p_enc_real"
+      },
+      {
+        "source": "ps_running",
+        "target": "p_dls"
+      },
+      {
+        "source": "p_dls",
+        "target": "p_cradle"
+      },
+      {
+        "source": "p_enc_real",
+        "target": "ps_running_bad"
+      },
+      {
+        "source": "p_cradle",
+        "target": "ps_running_bad"
+      },
+      {
+        "source": "unsigned",
+        "target": "u_untrusted"
+      },
+      {
+        "source": "u_untrusted",
+        "target": "u_users"
+      },
+      {
+        "source": "u_untrusted",
+        "target": "u_wintemp"
+      },
+      {
+        "source": "u_untrusted",
+        "target": "u_perflogs"
+      },
+      {
+        "source": "u_users",
+        "target": "u_writable"
+      },
+      {
+        "source": "u_wintemp",
+        "target": "u_writable"
+      },
+      {
+        "source": "u_perflogs",
+        "target": "u_writable"
+      },
+      {
+        "source": "u_writable",
+        "target": "u_hashed"
+      },
+      {
+        "source": "u_hashed",
+        "target": "u_vt"
+      },
+      {
+        "source": "u_vt",
+        "target": "u_malicious"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_mimikatz"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_rubeus"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_sharphound"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_nanodump"
+      },
+      {
+        "source": "pf_mimikatz",
+        "target": "pf_a"
+      },
+      {
+        "source": "pf_rubeus",
+        "target": "pf_a"
+      },
+      {
+        "source": "pf_sharphound",
+        "target": "pf_a"
+      },
+      {
+        "source": "pf_nanodump",
+        "target": "pf_a"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_lazagne"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_pypykatz"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_seatbelt"
+      },
+      {
+        "source": "pf_a",
+        "target": "tool_prefetch"
+      },
+      {
+        "source": "pf_lazagne",
+        "target": "tool_prefetch"
+      },
+      {
+        "source": "pf_pypykatz",
+        "target": "tool_prefetch"
+      },
+      {
+        "source": "pf_seatbelt",
+        "target": "tool_prefetch"
+      },
+      {
+        "source": "cred_files",
+        "target": "f_created"
+      },
+      {
+        "source": "f_created",
+        "target": "f_closed"
+      },
+      {
+        "source": "f_closed",
+        "target": "f_lsass"
+      },
+      {
+        "source": "f_closed",
+        "target": "f_ntds"
+      },
+      {
+        "source": "f_ntds",
+        "target": "f_ntds_copy"
+      },
+      {
+        "source": "f_closed",
+        "target": "f_not_config"
+      },
+      {
+        "source": "f_not_config",
+        "target": "f_files"
+      },
+      {
+        "source": "f_files",
+        "target": "f_not_lsass"
+      },
+      {
+        "source": "f_not_lsass",
+        "target": "f_hive_copy"
+      },
+      {
+        "source": "f_lsass",
+        "target": "cred_files_found"
+      },
+      {
+        "source": "f_ntds_copy",
+        "target": "cred_files_found"
+      },
+      {
+        "source": "f_hive_copy",
+        "target": "cred_files_found"
+      },
+      {
+        "source": "ps_blocks",
+        "target": "b_amsi_utils"
+      },
+      {
+        "source": "ps_blocks",
+        "target": "b_amsi_scan"
+      },
+      {
+        "source": "ps_blocks",
+        "target": "b_mimikatz"
+      },
+      {
+        "source": "ps_blocks",
+        "target": "b_sekurlsa"
+      },
+      {
+        "source": "b_amsi_utils",
+        "target": "b_bad_a"
+      },
+      {
+        "source": "b_amsi_scan",
+        "target": "b_bad_a"
+      },
+      {
+        "source": "b_mimikatz",
+        "target": "b_bad_a"
+      },
+      {
+        "source": "b_sekurlsa",
+        "target": "b_bad_a"
+      },
+      {
+        "source": "ps_blocks",
+        "target": "b_delegate"
+      },
+      {
+        "source": "b_delegate",
+        "target": "b_loader"
+      },
+      {
+        "source": "ps_blocks",
+        "target": "b_download"
+      },
+      {
+        "source": "b_download",
+        "target": "b_download_ext"
+      },
+      {
+        "source": "b_download_ext",
+        "target": "b_cradle_iex"
+      },
+      {
+        "source": "b_download_ext",
+        "target": "b_cradle_invoke"
+      },
+      {
+        "source": "b_bad_a",
+        "target": "blocks_bad"
+      },
+      {
+        "source": "b_loader",
+        "target": "blocks_bad"
+      },
+      {
+        "source": "b_cradle_iex",
+        "target": "blocks_bad"
+      },
+      {
+        "source": "b_cradle_invoke",
+        "target": "blocks_bad"
+      },
+      {
+        "source": "lolbin",
+        "target": "dl_lolbin"
+      },
+      {
+        "source": "ps_cradle",
+        "target": "dl_cradle"
+      },
+      {
+        "source": "dl_lolbin",
+        "target": "dl_both"
+      },
+      {
+        "source": "dl_cradle",
+        "target": "dl_both"
+      },
+      {
+        "source": "dl_both",
+        "target": "dl_cmds"
+      },
+      {
+        "source": "dl_cmds",
+        "target": "dl_names"
+      },
+      {
+        "source": "dl_names",
+        "target": "dl_unique"
+      },
+      {
+        "source": "dl_unique",
+        "target": "dl_domains"
+      },
+      {
+        "source": "dl_domains",
+        "target": "dl_vt"
+      },
+      {
+        "source": "dl_vt",
+        "target": "dl_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "host_findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "host_findings_text",
+        "target": "host_findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "cred_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "encoded_ps",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ps_cradle",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "lolbin",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "discovery",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "host_4688",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ps_running",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unsigned",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "prefetch",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "cred_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ps_blocks",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

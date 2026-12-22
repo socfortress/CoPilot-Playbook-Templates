@@ -2,4 +2,10 @@
 
 Sysmon event ID 8 (CreateRemoteThread): code injection into another process.
 
-No template here yet. Export one from CoPilot (see the repo's README) and add it to this folder.
+<!-- windows-attack-playbooks:start -->
+## Attack playbooks
+
+One playbook per attack this event reveals. Each one reads the host's Wazuh events and Velociraptor artifacts, posts what it found, and asks before containing the host.
+
+- **Sysmon 8: process injection by CreateRemoteThread** (`windows-sysmon-8-remote-thread-injection.json`): Use it on a Sysmon CreateRemoteThread alert (event 8).
+<!-- windows-attack-playbooks:end -->

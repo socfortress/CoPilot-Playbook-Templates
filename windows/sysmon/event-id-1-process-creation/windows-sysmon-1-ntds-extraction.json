@@ -1,0 +1,2016 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-1-ntds-extraction",
+  "name": "Sysmon 1: NTDS.dit theft (Active Directory database copied)",
+  "description": "Use it on a Sysmon process creation alert (event 1) for ntdsutil, esentutl, vssadmin or diskshadow on a domain controller: the Active Directory database copied to crack every domain password offline. It searches the host's last 24 hours in Wazuh for ntdsutil IFM and commands copying ntds.dit, files read out of a shadow copy by path, and copies of ntds.dit written outside the NTDS folder (Sysmon 11, ESENT); reads the same commands from the host's own Sysmon and Security logs, copies of ntds.dit in the NTFS change journal and dumping tools running now (looked up in VirusTotal); and notes whether the host is a domain controller, shadow copies created and hives saved by hand, the dump archived or read over a share, and earlier cases. Integrity checks, offline defragmentation in place, system state backups and a file restored from a shadow copy are not counted. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "ntds_commands",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(1 OR 4688) AND (data_win_eventdata_commandLine:((*ntdsutil* OR *NTDSUTIL* OR *Ntdsutil* OR *NTDSutil* OR *NtdsUtil*) AND (*ifm* OR *IFM* OR *Ifm*)) OR data_win_eventdata_commandLine:((*ntds.dit* OR *NTDS.dit* OR *NTDS.DIT* OR *Ntds.dit* OR *ntds.DIT*) AND (*copy* OR *Copy* OR *COPY* OR *\\/y* OR *\\/Y* OR *\\/vss* OR *\\/VSS* OR *DBPath* OR *dbpath* OR *DbPath* OR *ecretsdump* OR *ECRETSDUMP*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "shadow_reads",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:((*HarddiskVolumeShadowCopy* OR *harddiskvolumeshadowcopy* OR *HARDDISKVOLUMESHADOWCOPY* OR *HarddiskvolumeShadowCopy*) AND (*ntds* OR *NTDS* OR *Ntds* OR *ystem32*config* OR *YSTEM32*CONFIG* OR *ystem32*Config* OR *mklink* OR *MKLINK* OR *Mklink*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ntds_written",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:11 AND data_win_eventdata_targetFilename:(*ntds.dit OR *NTDS.dit OR *NTDS.DIT OR *Ntds.dit OR *ntds.DIT) AND NOT data_win_eventdata_targetFilename:(*indows?NTDS?* OR *INDOWS?NTDS?* OR *indows?ntds?* OR *indows?Ntds?* OR *indows??NTDS??* OR *INDOWS??NTDS??* OR *indows??ntds??* OR *indows??Ntds??*)) OR (data_win_system_providerName:ESENT AND data_win_system_eventID:(216 OR 325 OR 326 OR 327) AND NOT data_win_eventdata_data:(lsass* OR LSASS* OR Lsass*) AND data_win_eventdata_data:(*ntds.dit* OR *NTDS.dit* OR *NTDS.DIT* OR *Ntds.dit* OR *ntds.DIT*) AND data_win_eventdata_data:(*HarddiskVolumeShadowCopy* OR *harddiskvolumeshadowcopy* OR *HARDDISKVOLUMESHADOWCOPY* OR *HarddiskvolumeShadowCopy*)) OR (data_win_system_providerName:ESENT AND data_win_system_eventID:(216 OR 325 OR 326 OR 327) AND NOT data_win_eventdata_data:(lsass* OR LSASS* OR Lsass*) AND data_win_eventdata_data:(*ntds.dit* OR *NTDS.dit* OR *NTDS.DIT* OR *Ntds.dit* OR *ntds.DIT*) AND NOT data_win_eventdata_data:(*indows?NTDS?* OR *INDOWS?NTDS?* OR *indows?ntds?* OR *indows?Ntds?* OR *indows??NTDS??* OR *INDOWS??NTDS??* OR *indows??ntds??* OR *indows??Ntds??*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "staging",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(1 OR 4688) AND (data_win_eventdata_commandLine:(*reate?shadow* OR *REATE?SHADOW* OR *reate?Shadow* OR *hadowcopy?call?create* OR *hadowcopy?call?Create* OR *HADOWCOPY?CALL?CREATE* OR *hadowCopy?call?create* OR *in32_ShadowCopy*reate* OR *in32_shadowcopy*reate* OR *in32_Shadowcopy*reate* OR *IN32_SHADOWCOPY*REATE* OR *diskshadow* OR *DISKSHADOW* OR *DiskShadow* OR *Diskshadow* OR *ntdsutil*snapshot* OR *NTDSUTIL*SNAPSHOT* OR *ntdsutil*Snapshot* OR *Ntdsutil*snapshot*) OR data_win_eventdata_commandLine:((*eg?save?* OR *eg.exe?save?* OR *eg.exe???save?* OR *EG?SAVE?* OR *EG.EXE?SAVE?* OR *EG.EXE???SAVE?* OR *eg?Save?* OR *eg.exe???Save?*) AND (*hklm?system* OR *hklm??system* OR *HKLM?SYSTEM* OR *HKLM??SYSTEM* OR *HKLM?System* OR *HKLM??System* OR *hklm?security* OR *hklm??security* OR *HKLM?SECURITY* OR *HKLM??SECURITY* OR *HKLM?Security* OR *HKLM??Security* OR *HKEY_LOCAL_MACHINE??SYSTEM* OR *HKEY_LOCAL_MACHINE??SECURITY*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "carried_off",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:((*ntds* OR *NTDS* OR *Ntds* OR *ctive?Directory*) AND (*7z* OR *7Z* OR *rar?a* OR *Compress\\-Archive* OR *compress\\-archive* OR *makecab* OR *MAKECAB* OR *curl* OR *bitsadmin* OR *Invoke\\-WebRequest* OR *pscp* OR *rclone*))) OR (data_win_system_eventID:5145 AND data_win_eventdata_relativeTargetName:(*ntds.dit* OR *NTDS.dit* OR *NTDS.DIT* OR *Ntds.dit* OR *ntds.DIT*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "domain_role",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.DomainRole",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "is_dc",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "domain_role",
+            "path": "results"
+          },
+          "field": "DomainRole",
+          "operator": "contains",
+          "compare": "Domain Controller"
+        }
+      },
+      {
+        "id": "process_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/{Security,Microsoft-Windows-Sysmon%4Operational}.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(1|4688)$\"}]}"
+        }
+      },
+      {
+        "id": "log_processes",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "process_log",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "log_ntdsutil",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "process_log",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "ntdsutil"
+        }
+      },
+      {
+        "id": "log_ifm",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "log_ntdsutil",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "ifm"
+        }
+      },
+      {
+        "id": "log_dit",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "process_log",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "ntds.dit"
+        }
+      },
+      {
+        "id": "log_dit_copy_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "log_dit",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "copy"
+        }
+      },
+      {
+        "id": "log_dit_copy_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "log_dit",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "/y"
+        }
+      },
+      {
+        "id": "log_dit_copy_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "log_dit",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "/vss"
+        }
+      },
+      {
+        "id": "log_dit_copy_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "log_dit",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "dbpath"
+        }
+      },
+      {
+        "id": "log_dit_copy_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "log_dit",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "secretsdump"
+        }
+      },
+      {
+        "id": "log_dit_copy_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_dit_copy_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_dit_copy_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_dit_copy_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_dit_copy_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_dit_copy_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_dit_copy_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_dit_copy",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_dit_copy_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_dit_copy_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_vss",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "process_log",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "harddiskvolumeshadowcopy"
+        }
+      },
+      {
+        "id": "log_vss_read_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "log_vss",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "ntds"
+        }
+      },
+      {
+        "id": "log_vss_read_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "log_vss",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "\\config\\"
+        }
+      },
+      {
+        "id": "log_vss_read_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "log_vss",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "mklink"
+        }
+      },
+      {
+        "id": "log_vss_read",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_vss_read_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_vss_read_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_vss_read_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_hits",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_ifm",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_dit_copy",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_vss_read",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "journal",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Usn",
+          "parameters": "{\"env\": [{\"key\": \"FileNameRegex\", \"value\": \"(?i)(\\\\.dit|^(system|security)(\\\\.(hiv|hive|save|sav|bak))?)$\"}, {\"key\": \"AllDrives\", \"value\": \"Y\"}]}"
+        }
+      },
+      {
+        "id": "journal_created",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "journal",
+            "path": "results"
+          },
+          "field": "Reason",
+          "operator": "contains",
+          "compare": "FILE_CREATE"
+        }
+      },
+      {
+        "id": "journal_closed",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "journal_created",
+            "path": "items"
+          },
+          "field": "Reason",
+          "operator": "contains",
+          "compare": "CLOSE"
+        }
+      },
+      {
+        "id": "journal_files",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "journal_closed",
+            "path": "items"
+          },
+          "field": "FileAttributes",
+          "operator": "not_contains",
+          "compare": "DIRECTORY"
+        }
+      },
+      {
+        "id": "journal_outside",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "journal_files",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "not_contains",
+          "compare": "\\Windows\\NTDS\\"
+        }
+      },
+      {
+        "id": "journal_not_hives",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "journal_outside",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "not_contains",
+          "compare": "\\System32\\config\\"
+        }
+      },
+      {
+        "id": "journal_not_servicing",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "journal_not_hives",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "not_contains",
+          "compare": "\\WinSxS\\"
+        }
+      },
+      {
+        "id": "journal_copies",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "journal_not_servicing",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "not_contains",
+          "compare": "\\System32\\ntds.dit"
+        }
+      },
+      {
+        "id": "dit_copies",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "journal_copies",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": ".dit"
+        }
+      },
+      {
+        "id": "hive_copies",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "journal_copies",
+            "path": "items"
+          },
+          "field": "Filename",
+          "operator": "not_contains",
+          "compare": ".dit"
+        }
+      },
+      {
+        "id": "tools_running",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "tools_words_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "/vss"
+        }
+      },
+      {
+        "id": "tools_words_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "ninjacopy"
+        }
+      },
+      {
+        "id": "tools_words_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "secretsdump"
+        }
+      },
+      {
+        "id": "tools_words_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-ntds"
+        }
+      },
+      {
+        "id": "tools_words_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "bootkey"
+        }
+      },
+      {
+        "id": "tools_words_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_words_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_words_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_words_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_words_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_words_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_words_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_words",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_words_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_words_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_ntdsutil",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "ntdsutil"
+        }
+      },
+      {
+        "id": "tools_ifm",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_ntdsutil",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "ifm"
+        }
+      },
+      {
+        "id": "tools_shadow",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_running",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "harddiskvolumeshadowcopy"
+        }
+      },
+      {
+        "id": "tools_shadow_ntds",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_shadow",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "ntds"
+        }
+      },
+      {
+        "id": "tools_found",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_words",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_ifm",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_shadow_ntds",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "tools_found",
+          "path": "items"
+        }
+      },
+      {
+        "id": "tools_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "NTDS.dit theft review (Sysmon 1: the Active Directory database copied) on this host: Wazuh's last 24 hours, and as far back as the host's own logs and change journal go (a command logged by Sysmon and by Security counts twice):\n- Process creations dumping the database (ntdsutil IFM, ntds.dit copied with copy, robocopy, NinjaCopy, esentutl /y /vss, DSInternals or secretsdump), in Wazuh: {{1}}\n- Files read out of a shadow copy by path (NTDS, the registry hives, or the shadow exposed with mklink), in Wazuh: {{2}}\n- Copies of ntds.dit written outside the NTDS folder (Sysmon 11, or the ESENT database engine opening one), in Wazuh: {{3}}\n- The same dumping commands in the host's own Sysmon and Security logs: {{4}}\n- Copies of the database (ntds.dit, or any .dit file) created outside the NTDS folder (NTFS change journal, every drive): {{5}}\n- Dumping tools running now (ntdsutil IFM, esentutl /vss, NTDS read from a shadow copy, NinjaCopy, DSInternals' boot key, secretsdump or its -ntds flag): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "ntds_commands",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "shadow_reads",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "ntds_written",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "log_hits",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "dit_copies",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "tools_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Host context for the NTDS.dit theft review:\n- This host is a domain controller (1 yes, 0 no; an ntds.dit on any other host was carried there from one): {{1}}\n- Shadow copies created by hand (vssadmin, wmic, diskshadow, ntdsutil snapshot) or the SYSTEM or SECURITY hive saved (reg save: the boot key that decrypts the database), in Wazuh: {{2}}\n- Copies of the SYSTEM or SECURITY hive (also as .hiv, .save, .bak) created outside System32\\config (NTFS change journal): {{3}}\n- The dump archived or carried off (7-Zip, Compress-Archive, curl, or ntds.dit read over a share, Security 5145), in Wazuh: {{4}}\n- Dumping tools running now that VirusTotal engines flag as malicious: {{5}}\n- Earlier cases involving this host: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "is_dc",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "staging",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "hive_copies",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "carried_off",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "tools_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What to do next for NTDS.dit theft:\n- Process creations the host's Sysmon and Security logs still hold (0: the logs were cleared, or neither logs process creation): {{1}}\nIf a copy is confirmed, treat the whole domain as compromised: every account's password hash is in it. Find the account in the events' User field (it held Domain Admin or Backup Operators rights) and disable it. Reset the krbtgt password twice, waiting for replication in between (this voids golden tickets), then every privileged account, service account and the domain controllers' own accounts. Find the copy's folder in the events (the IFM target, the esentutl or copy destination) and delete it with the SYSTEM and SECURITY hive copies beside it, and delete any shadow copy left behind (vssadmin list shadows). The Security 5145 events' source address, and any 7-Zip or curl command, show where the copy went: search Wazuh on that host too. Check every other domain controller for the same commands, and watch for DCSync (Security 4662 with replication rights) and logons with the reset accounts' old hashes.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "log_processes",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "ntds_commands",
+            "path": "events"
+          },
+          "source2": {
+            "node": "shadow_reads",
+            "path": "events"
+          },
+          "source3": {
+            "node": "ntds_written",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_hits",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "dit_copies",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_found",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "ntds-dit-theft-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1003.003"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "question": "NTDS.dit theft evidence (the Active Directory database copied: IFM, a shadow copy or esentutl) was found on this host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "ntds-extraction-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ntds_commands",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "shadow_reads",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ntds_written",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "staging",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "carried_off",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "domain_role",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "process_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "journal",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tools_running",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "domain_role",
+        "target": "is_dc"
+      },
+      {
+        "source": "process_log",
+        "target": "log_processes"
+      },
+      {
+        "source": "process_log",
+        "target": "log_ntdsutil"
+      },
+      {
+        "source": "log_ntdsutil",
+        "target": "log_ifm"
+      },
+      {
+        "source": "process_log",
+        "target": "log_dit"
+      },
+      {
+        "source": "log_dit",
+        "target": "log_dit_copy_w1"
+      },
+      {
+        "source": "log_dit",
+        "target": "log_dit_copy_w2"
+      },
+      {
+        "source": "log_dit",
+        "target": "log_dit_copy_w3"
+      },
+      {
+        "source": "log_dit",
+        "target": "log_dit_copy_w4"
+      },
+      {
+        "source": "log_dit",
+        "target": "log_dit_copy_w5"
+      },
+      {
+        "source": "log_dit_copy_w1",
+        "target": "log_dit_copy_m1_1"
+      },
+      {
+        "source": "log_dit_copy_w2",
+        "target": "log_dit_copy_m1_1"
+      },
+      {
+        "source": "log_dit_copy_w3",
+        "target": "log_dit_copy_m1_1"
+      },
+      {
+        "source": "log_dit_copy_w4",
+        "target": "log_dit_copy_m1_1"
+      },
+      {
+        "source": "log_dit_copy_w5",
+        "target": "log_dit_copy_m1_2"
+      },
+      {
+        "source": "log_dit_copy_m1_1",
+        "target": "log_dit_copy"
+      },
+      {
+        "source": "log_dit_copy_m1_2",
+        "target": "log_dit_copy"
+      },
+      {
+        "source": "process_log",
+        "target": "log_vss"
+      },
+      {
+        "source": "log_vss",
+        "target": "log_vss_read_w1"
+      },
+      {
+        "source": "log_vss",
+        "target": "log_vss_read_w2"
+      },
+      {
+        "source": "log_vss",
+        "target": "log_vss_read_w3"
+      },
+      {
+        "source": "log_vss_read_w1",
+        "target": "log_vss_read"
+      },
+      {
+        "source": "log_vss_read_w2",
+        "target": "log_vss_read"
+      },
+      {
+        "source": "log_vss_read_w3",
+        "target": "log_vss_read"
+      },
+      {
+        "source": "log_ifm",
+        "target": "log_hits"
+      },
+      {
+        "source": "log_dit_copy",
+        "target": "log_hits"
+      },
+      {
+        "source": "log_vss_read",
+        "target": "log_hits"
+      },
+      {
+        "source": "journal",
+        "target": "journal_created"
+      },
+      {
+        "source": "journal_created",
+        "target": "journal_closed"
+      },
+      {
+        "source": "journal_closed",
+        "target": "journal_files"
+      },
+      {
+        "source": "journal_files",
+        "target": "journal_outside"
+      },
+      {
+        "source": "journal_outside",
+        "target": "journal_not_hives"
+      },
+      {
+        "source": "journal_not_hives",
+        "target": "journal_not_servicing"
+      },
+      {
+        "source": "journal_not_servicing",
+        "target": "journal_copies"
+      },
+      {
+        "source": "journal_copies",
+        "target": "dit_copies"
+      },
+      {
+        "source": "journal_copies",
+        "target": "hive_copies"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_words_w1"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_words_w2"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_words_w3"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_words_w4"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_words_w5"
+      },
+      {
+        "source": "tools_words_w1",
+        "target": "tools_words_m1_1"
+      },
+      {
+        "source": "tools_words_w2",
+        "target": "tools_words_m1_1"
+      },
+      {
+        "source": "tools_words_w3",
+        "target": "tools_words_m1_1"
+      },
+      {
+        "source": "tools_words_w4",
+        "target": "tools_words_m1_1"
+      },
+      {
+        "source": "tools_words_w5",
+        "target": "tools_words_m1_2"
+      },
+      {
+        "source": "tools_words_m1_1",
+        "target": "tools_words"
+      },
+      {
+        "source": "tools_words_m1_2",
+        "target": "tools_words"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_ntdsutil"
+      },
+      {
+        "source": "tools_ntdsutil",
+        "target": "tools_ifm"
+      },
+      {
+        "source": "tools_running",
+        "target": "tools_shadow"
+      },
+      {
+        "source": "tools_shadow",
+        "target": "tools_shadow_ntds"
+      },
+      {
+        "source": "tools_words",
+        "target": "tools_found"
+      },
+      {
+        "source": "tools_ifm",
+        "target": "tools_found"
+      },
+      {
+        "source": "tools_shadow_ntds",
+        "target": "tools_found"
+      },
+      {
+        "source": "tools_found",
+        "target": "tools_vt"
+      },
+      {
+        "source": "tools_vt",
+        "target": "tools_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "ntds_commands",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "shadow_reads",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ntds_written",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "staging",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "carried_off",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "domain_role",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "process_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "journal",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tools_running",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}
