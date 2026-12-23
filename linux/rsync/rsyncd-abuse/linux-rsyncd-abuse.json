@@ -1,0 +1,3449 @@
+{
+  "schema_version": 1,
+  "slug": "linux-rsyncd-abuse",
+  "name": "Rsync daemon abuse: open modules read or written, exfiltration over rsync",
+  "description": "Use it on an rsync daemon alert on a Linux host (failed module logins, module lists from unknown addresses, rsyncd.conf or its secrets file changed, large transfers). It searches the host's last 7 days in Wazuh for persistence files written by an rsync receiver (file integrity who-data), rsync daemons started through sudo from temporary folders, the secrets file left readable by anyone and changes to the daemon's configuration; reads the daemon's own log (module lists, failed logins, sensitive files sent and persistence files received at a module's root, large sessions), rsyncd.conf (writable modules, modules exporting system folders, auth users), the rsync sockets open now and rsync commands in shell history; looks up public rsync peers in VirusTotal; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "rsync_wrote",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:(550 OR 554) AND syscheck_audit_process_name:(*\\/rsync OR rsync) AND syscheck_audit_process_parent_name:(*\\/rsync OR rsync) AND syscheck_path:(*\\/.ssh\\/authorized_keys* OR \\/etc\\/cron* OR \\/var\\/spool\\/cron\\/* OR \\/etc\\/sudoers* OR \\/etc\\/systemd\\/system\\/* OR \\/lib\\/systemd\\/system\\/* OR \\/etc\\/ld.so.preload OR \\/etc\\/rc.local OR \\/etc\\/profile.d\\/* OR *\\/.bashrc OR *\\/.profile OR \\/etc\\/passwd OR \\/etc\\/shadow OR \\/usr\\/bin\\/* OR \\/usr\\/sbin\\/* OR \\/usr\\/local\\/bin\\/* OR \\/bin\\/* OR \\/sbin\\/*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "rogue_daemon",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "decoder_name:sudo AND data_command:*rsync* AND data_command:*\\-\\-daemon* AND data_command:(*\\/tmp\\/* OR *\\/dev\\/shm\\/* OR *\\/var\\/tmp\\/*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "secrets_perm",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:(550 OR 554) AND syscheck_path:(*rsyncd.secrets OR *rsync.secrets OR *rsyncd.scrt OR *rsyncd.passwd OR \\/etc\\/rsyncd\\/*) AND syscheck_perm_after:(??????r?? OR ???????w?)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "conf_changes",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:(550 OR 553 OR 554) AND syscheck_path:(\\/etc\\/rsyncd.conf OR \\/etc\\/rsyncd\\/* OR \\/etc\\/rsyncd.d\\/* OR *rsyncd.secrets OR *rsync.secrets OR \\/etc\\/default\\/rsync OR *\\/rsync.service OR *\\/rsyncd.service)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "rsync_logs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogHunter",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)(module-list request from|auth failed on module|rsync denied on module|unknown module '.{0,64}' tried from|secrets file must not be other-accessible|(rsyncd\\\\[[0-9]+\\\\]:|\\\\[[0-9]+\\\\]) (send|recv) \\\\S+ \\\\[|\\\\bsent ([0-9]{9,}|[0-9]{3}[,.][0-9]{3}[,.][0-9]{3}|[0-9]{1,3}([,.][0-9]{3}){3,}) bytes +received)\"}, {\"key\": \"ExcludeDirectoryRegex\", \"value\": \"^/(shared|proc|snap)|^/var/log/(journal|nginx|apache2|httpd|installer|wazuh|velociraptor)\"}]}"
+        }
+      },
+      {
+        "id": "list_requests",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "module-list request from"
+        }
+      },
+      {
+        "id": "list_x",
+        "type": "extract",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "Line"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "list_requests",
+          "path": "items"
+        }
+      },
+      {
+        "id": "list_public",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "list_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "refused_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "auth failed on module"
+        }
+      },
+      {
+        "id": "refused_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "rsync denied on module"
+        }
+      },
+      {
+        "id": "refused_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "' tried from"
+        }
+      },
+      {
+        "id": "refused",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "refused_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "refused_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "refused_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sensitive_lines_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") etc/shadow"
+        }
+      },
+      {
+        "id": "sensitive_lines_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") etc/gshadow"
+        }
+      },
+      {
+        "id": "sensitive_lines_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") etc/sudoers"
+        }
+      },
+      {
+        "id": "sensitive_lines_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") etc/ssh/ssh_host_"
+        }
+      },
+      {
+        "id": "sensitive_lines_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") root/.ssh/id_"
+        }
+      },
+      {
+        "id": "sensitive_lines_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") .ssh/id_"
+        }
+      },
+      {
+        "id": "sensitive_lines_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") etc/rsyncd.secrets"
+        }
+      },
+      {
+        "id": "sensitive_lines_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") rsyncd.secrets"
+        }
+      },
+      {
+        "id": "sensitive_lines_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") etc/ssl/private/"
+        }
+      },
+      {
+        "id": "sensitive_lines_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") root/.aws/credentials"
+        }
+      },
+      {
+        "id": "sensitive_lines_w11",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") .aws/credentials"
+        }
+      },
+      {
+        "id": "sensitive_lines_w12",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") root/.bash_history"
+        }
+      },
+      {
+        "id": "sensitive_lines_w13",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") etc/kubernetes/admin.conf"
+        }
+      },
+      {
+        "id": "sensitive_lines_w14",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") root/.kube/config"
+        }
+      },
+      {
+        "id": "sensitive_lines_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "sensitive_lines_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sensitive_lines_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sensitive_lines_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sensitive_lines_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sensitive_lines_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "sensitive_lines_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sensitive_lines_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sensitive_lines_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sensitive_lines_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sensitive_lines_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "sensitive_lines_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sensitive_lines_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sensitive_lines_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sensitive_lines_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sensitive_lines_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "sensitive_lines_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sensitive_lines_w14",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sensitive_lines",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "sensitive_lines_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sensitive_lines_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sensitive_lines_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sensitive_lines_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sensitive_reads",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sensitive_lines",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": " send "
+        }
+      },
+      {
+        "id": "planted_lines_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") .ssh/authorized_keys"
+        }
+      },
+      {
+        "id": "planted_lines_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") root/.ssh/authorized_keys"
+        }
+      },
+      {
+        "id": "planted_lines_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") etc/cron.d/"
+        }
+      },
+      {
+        "id": "planted_lines_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") etc/crontab"
+        }
+      },
+      {
+        "id": "planted_lines_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") var/spool/cron/"
+        }
+      },
+      {
+        "id": "planted_lines_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") etc/sudoers"
+        }
+      },
+      {
+        "id": "planted_lines_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") etc/systemd/system/"
+        }
+      },
+      {
+        "id": "planted_lines_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") etc/ld.so.preload"
+        }
+      },
+      {
+        "id": "planted_lines_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") etc/rc.local"
+        }
+      },
+      {
+        "id": "planted_lines_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") etc/profile.d/"
+        }
+      },
+      {
+        "id": "planted_lines_w11",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") root/.bashrc"
+        }
+      },
+      {
+        "id": "planted_lines_w12",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") .bashrc"
+        }
+      },
+      {
+        "id": "planted_lines_w13",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") etc/passwd"
+        }
+      },
+      {
+        "id": "planted_lines_w14",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") etc/shadow"
+        }
+      },
+      {
+        "id": "planted_lines_w15",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") usr/bin/"
+        }
+      },
+      {
+        "id": "planted_lines_w16",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ") usr/local/bin/"
+        }
+      },
+      {
+        "id": "planted_lines_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "planted_lines_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "planted_lines_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "planted_lines_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "planted_lines_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "planted_lines_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "planted_lines_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "planted_lines_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "planted_lines_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "planted_lines_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "planted_lines_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "planted_lines_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "planted_lines_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "planted_lines_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "planted_lines_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "planted_lines_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "planted_lines_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "planted_lines_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "planted_lines_w15",
+            "path": "items"
+          },
+          "source4": {
+            "node": "planted_lines_w16",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "planted_lines",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "planted_lines_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "planted_lines_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "planted_lines_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "planted_lines_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "planted_writes",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "planted_lines",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": " recv "
+        }
+      },
+      {
+        "id": "large_sends",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "total size"
+        }
+      },
+      {
+        "id": "secrets_open",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "must not be other-accessible"
+        }
+      },
+      {
+        "id": "rsync_conf",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/etc/{rsyncd.conf,rsyncd/*.conf,rsyncd.d/*.conf}\"}, {\"key\": \"GrepRegex\", \"value\": \"(?i)^\\\\s*(\\\\[[^\\\\]]+\\\\]|(read only|auth users)\\\\s*=.*)$\"}]}"
+        }
+      },
+      {
+        "id": "module_headers",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "["
+        }
+      },
+      {
+        "id": "modules",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "module_headers",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "[global]"
+        }
+      },
+      {
+        "id": "writable_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "read only = false"
+        }
+      },
+      {
+        "id": "writable_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6690
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "read only = no"
+        }
+      },
+      {
+        "id": "writable_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6860
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "read only=false"
+        }
+      },
+      {
+        "id": "writable_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 7030
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "read only=no"
+        }
+      },
+      {
+        "id": "writable_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 7200
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "read only = 0"
+        }
+      },
+      {
+        "id": "writable_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 7370
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "read only=0"
+        }
+      },
+      {
+        "id": "writable_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "writable_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "writable_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "writable_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "writable_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "writable_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "writable_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "writable_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "writable",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "writable_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "writable_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "auth_lines",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 7540
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "auth users"
+        }
+      },
+      {
+        "id": "exposed_paths",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/etc/{rsyncd.conf,rsyncd/*.conf,rsyncd.d/*.conf}\"}, {\"key\": \"GrepRegex\", \"value\": \"(?i)^\\\\s*path\\\\s*=\\\\s*/(etc|root|home|usr|boot|opt|var|var/www)?/?\\\\s*$\"}]}"
+        }
+      },
+      {
+        "id": "exposed",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 7710
+        },
+        "inputs": {
+          "source": {
+            "node": "exposed_paths",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "path"
+        }
+      },
+      {
+        "id": "rsync_net",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"ProcessNameRegex\", \"value\": \"^rsync$\"}, {\"key\": \"ConnectionStatusRegex\", \"value\": \"LISTEN|ESTAB\"}]}"
+        }
+      },
+      {
+        "id": "listeners",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 7880
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_net",
+            "path": "results"
+          },
+          "field": "Status",
+          "operator": "contains",
+          "compare": "LISTEN"
+        }
+      },
+      {
+        "id": "rogue_listeners_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "listeners",
+            "path": "items"
+          },
+          "field": "ProcInfo.CommandLine",
+          "operator": "contains",
+          "compare": "/tmp/"
+        }
+      },
+      {
+        "id": "rogue_listeners_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "listeners",
+            "path": "items"
+          },
+          "field": "ProcInfo.CommandLine",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "rogue_listeners_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "listeners",
+            "path": "items"
+          },
+          "field": "ProcInfo.CommandLine",
+          "operator": "contains",
+          "compare": "/var/tmp/"
+        }
+      },
+      {
+        "id": "rogue_listeners",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "rogue_listeners_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "rogue_listeners_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "rogue_listeners_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sessions",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 8050
+        },
+        "inputs": {
+          "source": {
+            "node": "rsync_net",
+            "path": "results"
+          },
+          "field": "Status",
+          "operator": "contains",
+          "compare": "ESTAB"
+        }
+      },
+      {
+        "id": "inbound",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "sessions",
+            "path": "items"
+          },
+          "field": "Lport",
+          "operator": "equals",
+          "compare": "873"
+        }
+      },
+      {
+        "id": "outbound",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "sessions",
+            "path": "items"
+          },
+          "field": "Rport",
+          "operator": "equals",
+          "compare": "873"
+        }
+      },
+      {
+        "id": "peers",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "inbound",
+            "path": "items"
+          },
+          "source2": {
+            "node": "outbound",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "peer_x",
+        "type": "extract",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "item": "Raddr"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "peers",
+          "path": "items"
+        }
+      },
+      {
+        "id": "public_peers",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "peer_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "peer_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "public_peers",
+          "path": "items"
+        }
+      },
+      {
+        "id": "peers_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "peer_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "shell_history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)\\\\brsync\\\\b.{0,300}(rsync://|::)\"}]}"
+        }
+      },
+      {
+        "id": "history_exfil_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 8220
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "shadow"
+        }
+      },
+      {
+        "id": "history_exfil_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 8390
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "id_rsa"
+        }
+      },
+      {
+        "id": "history_exfil_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 8560
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "id_ed25519"
+        }
+      },
+      {
+        "id": "history_exfil_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 8730
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "id_ecdsa"
+        }
+      },
+      {
+        "id": "history_exfil_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 8900
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ".ssh/"
+        }
+      },
+      {
+        "id": "history_exfil_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 9070
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ".aws/credentials"
+        }
+      },
+      {
+        "id": "history_exfil_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 9240
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ".gnupg"
+        }
+      },
+      {
+        "id": "history_exfil_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 9410
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/etc/ssl/private"
+        }
+      },
+      {
+        "id": "history_exfil_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 9580
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ".kube/config"
+        }
+      },
+      {
+        "id": "history_exfil_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 9750
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "rsyncd.secrets"
+        }
+      },
+      {
+        "id": "history_exfil_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 3120
+        },
+        "inputs": {
+          "source1": {
+            "node": "history_exfil_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "history_exfil_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "history_exfil_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "history_exfil_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "history_exfil_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 3290
+        },
+        "inputs": {
+          "source1": {
+            "node": "history_exfil_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "history_exfil_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "history_exfil_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "history_exfil_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "history_exfil_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 3460
+        },
+        "inputs": {
+          "source1": {
+            "node": "history_exfil_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "history_exfil_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "history_exfil",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "history_exfil_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "history_exfil_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "history_exfil_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Rsync daemon abuse review (modules read or written without authorization, exfiltration over rsync) on this host, in Wazuh, last 7 days (Wazuh ships no rsyncd decoder: the daemon's own lines are read from the host below):\n- Files in persistence locations (`authorized_keys`, cron, sudoers, systemd units, shell profiles, system binaries) changed or added by an rsync receiver, from file integrity monitoring's who-data (a daemon's module write and an admin's push over SSH look the same here: read the paths, the daemon's transfer lines below decide): {{1}}\n- rsync daemons started through sudo with a configuration or a binary in `/tmp`, `/dev/shm` or `/var/tmp`: {{2}}\n- Times the secrets file was left readable or writable by any user (file integrity monitoring): {{3}}\n- Changes to `rsyncd.conf`, the secrets file or the rsync service: {{4}}\n- rsync commands to a daemon module in the shell history of root and the users that name secrets (shadow, SSH keys, cloud credentials): {{5}}\n- Earlier cases involving this host: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "rsync_wrote",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "rogue_daemon",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "secrets_perm",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "conf_changes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "history_exfil",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Rsync daemon abuse review, what the daemon's own log shows (the syslog or `/var/log/rsyncd.log`):\n- Module list requests from a public address (anyone asking which modules exist; internet scanners do it to every open port 873): {{1}}\n- Failed module logins (password mismatch, unauthorized user) and refused or unknown module requests: {{2}}\n- Sensitive files sent to a client from a module rooted at `/` or a home (`/etc/shadow`, SSH private keys, the secrets file and others; needs `transfer logging = yes`): {{3}}\n- Persistence files written into a module rooted at `/` or a home (`authorized_keys`, cron, sudoers, systemd units, shell profiles; needs `transfer logging = yes`): {{4}}\n- Sessions in which the daemon sent a client 100 MB or more: {{5}}\n- Times rsyncd refused its secrets file because other users can read it: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "list_public",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "refused",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "sensitive_reads",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "planted_writes",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "large_sends",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "secrets_open",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Rsync daemon abuse review, the daemon's setup, its connections and next steps:\n- Modules in `rsyncd.conf`: {{1}}\n- Writable modules (`read only = false`): {{2}}\n- Modules exporting `/` or a system folder (`/etc`, `/root`, `/home`, `/usr`, `/boot`, `/opt`, `/var`): {{3}}\n- `auth users` lines (fewer than the modules: some modules take anyone, with no password): {{4}}\n- rsync daemons listening with a configuration or a binary in a temporary folder: {{5}}\n- rsync connections on port 873 to or from a public address that VirusTotal engines flag as malicious: {{6}}\nIf a module was read or written by someone who shouldn't: (1) stop the exposure now: set `read only = true`, add `auth users` with a secrets file of mode 600 and `hosts allow` for the known clients, or stop the daemon, and block port 873 from outside the network. (2) Treat every secret a module could serve as stolen: rotate the passwords in `/etc/shadow`, the SSH host and user keys, the rsync secrets and any cloud or Kubernetes credentials under the exported folders. (3) If files were written, remove what the client planted (`authorized_keys` entries, cron files, sudoers drop-ins, systemd units, shell profiles) and check the users and the processes started since. (4) Keep the daemon's log and search the other hosts for the same client address and for daemons started from temporary folders.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "modules",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "writable",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "exposed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "auth_lines",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "rogue_listeners",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "peers_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 9920
+        },
+        "inputs": {
+          "source1": {
+            "node": "rogue_daemon",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 3630
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 3800
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "sensitive_reads",
+            "path": "items"
+          },
+          "source2": {
+            "node": "planted_writes",
+            "path": "items"
+          },
+          "source3": {
+            "node": "history_exfil",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "rogue_listeners",
+            "path": "items"
+          },
+          "source2": {
+            "node": "peers_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "rsyncd-abuse-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1039"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1021"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1048"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6080,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Evidence of rsync daemon abuse (secrets read from an open module, persistence files written into one, or a rogue rsync daemon or malicious rsync peer) was found on this Linux host (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "rsyncd-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      },
+      {
+        "id": "peer_vt_none_failed",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "peer_vt",
+            "path": "failed"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "peer_vt_none_left",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "peer_vt",
+            "path": "truncated"
+          },
+          "operator": "is_empty",
+          "compare": ""
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "rsync_wrote",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "rogue_daemon",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "secrets_perm",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "conf_changes",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "rsync_logs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "rsync_conf",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "exposed_paths",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "rsync_net",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "shell_history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "refused_w1"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "refused_w2"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "refused_w3"
+      },
+      {
+        "source": "refused_w1",
+        "target": "refused"
+      },
+      {
+        "source": "refused_w2",
+        "target": "refused"
+      },
+      {
+        "source": "refused_w3",
+        "target": "refused"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "sensitive_lines_w1"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "sensitive_lines_w2"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "sensitive_lines_w3"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "sensitive_lines_w4"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "sensitive_lines_w5"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "sensitive_lines_w6"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "sensitive_lines_w7"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "sensitive_lines_w8"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "sensitive_lines_w9"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "sensitive_lines_w10"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "sensitive_lines_w11"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "sensitive_lines_w12"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "sensitive_lines_w13"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "sensitive_lines_w14"
+      },
+      {
+        "source": "sensitive_lines_w1",
+        "target": "sensitive_lines_m1_1"
+      },
+      {
+        "source": "sensitive_lines_w2",
+        "target": "sensitive_lines_m1_1"
+      },
+      {
+        "source": "sensitive_lines_w3",
+        "target": "sensitive_lines_m1_1"
+      },
+      {
+        "source": "sensitive_lines_w4",
+        "target": "sensitive_lines_m1_1"
+      },
+      {
+        "source": "sensitive_lines_w5",
+        "target": "sensitive_lines_m1_2"
+      },
+      {
+        "source": "sensitive_lines_w6",
+        "target": "sensitive_lines_m1_2"
+      },
+      {
+        "source": "sensitive_lines_w7",
+        "target": "sensitive_lines_m1_2"
+      },
+      {
+        "source": "sensitive_lines_w8",
+        "target": "sensitive_lines_m1_2"
+      },
+      {
+        "source": "sensitive_lines_w9",
+        "target": "sensitive_lines_m1_3"
+      },
+      {
+        "source": "sensitive_lines_w10",
+        "target": "sensitive_lines_m1_3"
+      },
+      {
+        "source": "sensitive_lines_w11",
+        "target": "sensitive_lines_m1_3"
+      },
+      {
+        "source": "sensitive_lines_w12",
+        "target": "sensitive_lines_m1_3"
+      },
+      {
+        "source": "sensitive_lines_w13",
+        "target": "sensitive_lines_m1_4"
+      },
+      {
+        "source": "sensitive_lines_w14",
+        "target": "sensitive_lines_m1_4"
+      },
+      {
+        "source": "sensitive_lines_m1_1",
+        "target": "sensitive_lines"
+      },
+      {
+        "source": "sensitive_lines_m1_2",
+        "target": "sensitive_lines"
+      },
+      {
+        "source": "sensitive_lines_m1_3",
+        "target": "sensitive_lines"
+      },
+      {
+        "source": "sensitive_lines_m1_4",
+        "target": "sensitive_lines"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "planted_lines_w1"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "planted_lines_w2"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "planted_lines_w3"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "planted_lines_w4"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "planted_lines_w5"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "planted_lines_w6"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "planted_lines_w7"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "planted_lines_w8"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "planted_lines_w9"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "planted_lines_w10"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "planted_lines_w11"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "planted_lines_w12"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "planted_lines_w13"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "planted_lines_w14"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "planted_lines_w15"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "planted_lines_w16"
+      },
+      {
+        "source": "planted_lines_w1",
+        "target": "planted_lines_m1_1"
+      },
+      {
+        "source": "planted_lines_w2",
+        "target": "planted_lines_m1_1"
+      },
+      {
+        "source": "planted_lines_w3",
+        "target": "planted_lines_m1_1"
+      },
+      {
+        "source": "planted_lines_w4",
+        "target": "planted_lines_m1_1"
+      },
+      {
+        "source": "planted_lines_w5",
+        "target": "planted_lines_m1_2"
+      },
+      {
+        "source": "planted_lines_w6",
+        "target": "planted_lines_m1_2"
+      },
+      {
+        "source": "planted_lines_w7",
+        "target": "planted_lines_m1_2"
+      },
+      {
+        "source": "planted_lines_w8",
+        "target": "planted_lines_m1_2"
+      },
+      {
+        "source": "planted_lines_w9",
+        "target": "planted_lines_m1_3"
+      },
+      {
+        "source": "planted_lines_w10",
+        "target": "planted_lines_m1_3"
+      },
+      {
+        "source": "planted_lines_w11",
+        "target": "planted_lines_m1_3"
+      },
+      {
+        "source": "planted_lines_w12",
+        "target": "planted_lines_m1_3"
+      },
+      {
+        "source": "planted_lines_w13",
+        "target": "planted_lines_m1_4"
+      },
+      {
+        "source": "planted_lines_w14",
+        "target": "planted_lines_m1_4"
+      },
+      {
+        "source": "planted_lines_w15",
+        "target": "planted_lines_m1_4"
+      },
+      {
+        "source": "planted_lines_w16",
+        "target": "planted_lines_m1_4"
+      },
+      {
+        "source": "planted_lines_m1_1",
+        "target": "planted_lines"
+      },
+      {
+        "source": "planted_lines_m1_2",
+        "target": "planted_lines"
+      },
+      {
+        "source": "planted_lines_m1_3",
+        "target": "planted_lines"
+      },
+      {
+        "source": "planted_lines_m1_4",
+        "target": "planted_lines"
+      },
+      {
+        "source": "rsync_conf",
+        "target": "writable_w1"
+      },
+      {
+        "source": "rsync_conf",
+        "target": "writable_w2"
+      },
+      {
+        "source": "rsync_conf",
+        "target": "writable_w3"
+      },
+      {
+        "source": "rsync_conf",
+        "target": "writable_w4"
+      },
+      {
+        "source": "rsync_conf",
+        "target": "writable_w5"
+      },
+      {
+        "source": "rsync_conf",
+        "target": "writable_w6"
+      },
+      {
+        "source": "writable_w1",
+        "target": "writable_m1_1"
+      },
+      {
+        "source": "writable_w2",
+        "target": "writable_m1_1"
+      },
+      {
+        "source": "writable_w3",
+        "target": "writable_m1_1"
+      },
+      {
+        "source": "writable_w4",
+        "target": "writable_m1_1"
+      },
+      {
+        "source": "writable_w5",
+        "target": "writable_m1_2"
+      },
+      {
+        "source": "writable_w6",
+        "target": "writable_m1_2"
+      },
+      {
+        "source": "writable_m1_1",
+        "target": "writable"
+      },
+      {
+        "source": "writable_m1_2",
+        "target": "writable"
+      },
+      {
+        "source": "listeners",
+        "target": "rogue_listeners_w1"
+      },
+      {
+        "source": "listeners",
+        "target": "rogue_listeners_w2"
+      },
+      {
+        "source": "listeners",
+        "target": "rogue_listeners_w3"
+      },
+      {
+        "source": "rogue_listeners_w1",
+        "target": "rogue_listeners"
+      },
+      {
+        "source": "rogue_listeners_w2",
+        "target": "rogue_listeners"
+      },
+      {
+        "source": "rogue_listeners_w3",
+        "target": "rogue_listeners"
+      },
+      {
+        "source": "shell_history",
+        "target": "history_exfil_w1"
+      },
+      {
+        "source": "shell_history",
+        "target": "history_exfil_w2"
+      },
+      {
+        "source": "shell_history",
+        "target": "history_exfil_w3"
+      },
+      {
+        "source": "shell_history",
+        "target": "history_exfil_w4"
+      },
+      {
+        "source": "shell_history",
+        "target": "history_exfil_w5"
+      },
+      {
+        "source": "shell_history",
+        "target": "history_exfil_w6"
+      },
+      {
+        "source": "shell_history",
+        "target": "history_exfil_w7"
+      },
+      {
+        "source": "shell_history",
+        "target": "history_exfil_w8"
+      },
+      {
+        "source": "shell_history",
+        "target": "history_exfil_w9"
+      },
+      {
+        "source": "shell_history",
+        "target": "history_exfil_w10"
+      },
+      {
+        "source": "history_exfil_w1",
+        "target": "history_exfil_m1_1"
+      },
+      {
+        "source": "history_exfil_w2",
+        "target": "history_exfil_m1_1"
+      },
+      {
+        "source": "history_exfil_w3",
+        "target": "history_exfil_m1_1"
+      },
+      {
+        "source": "history_exfil_w4",
+        "target": "history_exfil_m1_1"
+      },
+      {
+        "source": "history_exfil_w5",
+        "target": "history_exfil_m1_2"
+      },
+      {
+        "source": "history_exfil_w6",
+        "target": "history_exfil_m1_2"
+      },
+      {
+        "source": "history_exfil_w7",
+        "target": "history_exfil_m1_2"
+      },
+      {
+        "source": "history_exfil_w8",
+        "target": "history_exfil_m1_2"
+      },
+      {
+        "source": "history_exfil_w9",
+        "target": "history_exfil_m1_3"
+      },
+      {
+        "source": "history_exfil_w10",
+        "target": "history_exfil_m1_3"
+      },
+      {
+        "source": "history_exfil_m1_1",
+        "target": "history_exfil"
+      },
+      {
+        "source": "history_exfil_m1_2",
+        "target": "history_exfil"
+      },
+      {
+        "source": "history_exfil_m1_3",
+        "target": "history_exfil"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "list_requests"
+      },
+      {
+        "source": "list_requests",
+        "target": "list_x"
+      },
+      {
+        "source": "list_x",
+        "target": "list_public"
+      },
+      {
+        "source": "sensitive_lines",
+        "target": "sensitive_reads"
+      },
+      {
+        "source": "planted_lines",
+        "target": "planted_writes"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "large_sends"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "secrets_open"
+      },
+      {
+        "source": "rsync_conf",
+        "target": "module_headers"
+      },
+      {
+        "source": "module_headers",
+        "target": "modules"
+      },
+      {
+        "source": "rsync_conf",
+        "target": "auth_lines"
+      },
+      {
+        "source": "exposed_paths",
+        "target": "exposed"
+      },
+      {
+        "source": "rsync_net",
+        "target": "listeners"
+      },
+      {
+        "source": "rsync_net",
+        "target": "sessions"
+      },
+      {
+        "source": "sessions",
+        "target": "inbound"
+      },
+      {
+        "source": "sessions",
+        "target": "outbound"
+      },
+      {
+        "source": "inbound",
+        "target": "peers"
+      },
+      {
+        "source": "outbound",
+        "target": "peers"
+      },
+      {
+        "source": "peers",
+        "target": "peer_x"
+      },
+      {
+        "source": "peer_x",
+        "target": "public_peers"
+      },
+      {
+        "source": "public_peers",
+        "target": "peer_vt"
+      },
+      {
+        "source": "peer_vt",
+        "target": "peers_malicious"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "rsync_wrote",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "rogue_daemon",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "secrets_perm",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "conf_changes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "rsync_logs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "rsync_conf",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "exposed_paths",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "rsync_net",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "peer_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "shell_history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      },
+      {
+        "source": "peer_vt",
+        "target": "peer_vt_none_failed"
+      },
+      {
+        "source": "peer_vt_none_failed",
+        "target": "peer_vt_none_left",
+        "branch": "true"
+      },
+      {
+        "source": "peer_vt_none_failed",
+        "target": "unread",
+        "branch": "false"
+      },
+      {
+        "source": "peer_vt_none_left",
+        "target": "unread",
+        "branch": "false"
+      },
+      {
+        "source": "peer_vt_none_left",
+        "target": "v_clean_tag",
+        "branch": "true"
+      }
+    ]
+  }
+}

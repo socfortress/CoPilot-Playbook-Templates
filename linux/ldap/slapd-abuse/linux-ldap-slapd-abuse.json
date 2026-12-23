@@ -1,0 +1,1883 @@
+{
+  "schema_version": 1,
+  "slug": "linux-ldap-slapd-abuse",
+  "name": "OpenLDAP slapd abuse: anonymous binds, password spray, hash dump, admin changes",
+  "description": "Use it on an OpenLDAP (slapd) alert on a Linux host: anonymous binds, many failed binds (a password spray), a search of the whole directory or of the password hashes, or a change to an admin group or the rootDN's password. It searches the host's slapd lines in Wazuh for failed binds, anonymous binds and whole-tree searches, searches naming userPassword (SSSD's and nslcd's shadow lookups left out) and changes to admin, wheel or sudo groups and olcRootPW, plus file integrity changes to slapd's configuration and slapd's tools run through sudo; reads the same lines in the host's logs, slapd's configuration (is anonymous bind off), its connections from public addresses, and the shell histories for LDAP dumping and guessing tools; and looks up the alert's public source address in VirusTotal. It posts the findings and what to do next, then: any evidence (or 50 failed binds in a day) tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed, but never when the host's logs hold no slapd line. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "failed_binds",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(predecoder_program_name:slapd OR decoder_name:*ldap* OR rule_groups:*ldap*) AND full_log:*RESULT?tag\\=97?err\\=49*",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "recon",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(predecoder_program_name:slapd OR decoder_name:*ldap* OR rule_groups:*ldap*) AND full_log:(*BIND?dn\\=???method\\=128* OR *scope\\=2*filter\\=?\\(objectClass\\=\\*\\)* OR *scope\\=2*filter\\=?\\(objectclass\\=\\*\\)*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "secret_reads",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(predecoder_program_name:slapd OR decoder_name:*ldap* OR rule_groups:*ldap*) AND full_log:(*SRCH?attr\\=*userPassword* OR *SRCH?attr\\=*userpassword* OR *SRCH?attr\\=*authPassword*) AND NOT full_log:(*shadowLastChange* OR *shadowlastchange*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "privilege_mods",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(predecoder_program_name:slapd OR decoder_name:*ldap* OR rule_groups:*ldap*) AND ((full_log:*MOD?dn\\=* AND full_log:(*cn\\=admin* OR *cn\\=Admin* OR *cn\\=ADMIN* OR *admins,* OR *Admins,* OR *ADMINS,* OR *cn\\=wheel,* OR *cn\\=sudo* OR *cn\\=SUDO*)) OR full_log:(*MOD?attr\\=*olcRootPW* OR *MOD?attr\\=*olcrootpw* OR *MOD?attr\\=*rootpw*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "config_admin",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "((rule_groups:*syscheck* AND syscheck_path:(\\/etc\\/ldap\\/* OR \\/etc\\/openldap\\/*)) OR (decoder_name:sudo AND data_command:(*slapcat* OR *slapadd* OR *slapmodify* OR *slappasswd* OR *ldapadd* OR *ldapmodify*)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "spray_siem",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "failed_binds",
+            "path": "total"
+          },
+          "operator": "greater_than",
+          "compare": "49"
+        }
+      },
+      {
+        "id": "spray_siem_clear",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "failed_binds",
+            "path": "total"
+          },
+          "operator": "less_than",
+          "compare": "50"
+        }
+      },
+      {
+        "id": "ldap_logs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogHunter",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"slapd\\\\[[0-9]+\\\\]: conn=[0-9]+ op=[0-9]+ (BIND dn=|RESULT tag=97 err=49|SRCH attr=.{0,500}(?i:userpassword|authpassword)|SRCH base=.{0,300} scope=2 deref=[0-9] filter=\\\"\\\\((?i:objectclass)=\\\\*\\\\)\\\"|MOD (dn=|attr=))\"}, {\"key\": \"ExcludeDirectoryRegex\", \"value\": \"^/(shared|proc|snap)|^/var/log/(journal|wazuh|velociraptor)\"}]}"
+        }
+      },
+      {
+        "id": "log_slapd",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ldap_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "slapd["
+        }
+      },
+      {
+        "id": "slapd_visible",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "log_slapd",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "log_failed",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ldap_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "RESULT tag=97 err=49"
+        }
+      },
+      {
+        "id": "spray_host",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "log_failed",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "49"
+        }
+      },
+      {
+        "id": "spray_host_clear",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "log_failed",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "50"
+        }
+      },
+      {
+        "id": "log_anon",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ldap_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "BIND dn=\"\" method=128"
+        }
+      },
+      {
+        "id": "log_tree_any",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "ldap_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "scope=2"
+        }
+      },
+      {
+        "id": "log_tree",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "log_tree_any",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "(objectclass=*)"
+        }
+      },
+      {
+        "id": "log_attrs",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "ldap_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "SRCH attr="
+        }
+      },
+      {
+        "id": "log_secret_any_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "log_attrs",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "userPassword"
+        }
+      },
+      {
+        "id": "log_secret_any_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "log_attrs",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "authPassword"
+        }
+      },
+      {
+        "id": "log_secret_any",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_secret_any_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_secret_any_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_secret",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "log_secret_any",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "shadowLastChange"
+        }
+      },
+      {
+        "id": "log_mod_dn",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "ldap_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "MOD dn="
+        }
+      },
+      {
+        "id": "log_admin_group_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "log_mod_dn",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "cn=admin"
+        }
+      },
+      {
+        "id": "log_admin_group_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "log_mod_dn",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "admins,"
+        }
+      },
+      {
+        "id": "log_admin_group_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "log_mod_dn",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "cn=wheel,"
+        }
+      },
+      {
+        "id": "log_admin_group_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "log_mod_dn",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "cn=sudo"
+        }
+      },
+      {
+        "id": "log_admin_group",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_admin_group_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_admin_group_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_admin_group_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_admin_group_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_mod_attr",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "ldap_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "MOD attr="
+        }
+      },
+      {
+        "id": "log_rootpw",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "log_mod_attr",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "rootpw"
+        }
+      },
+      {
+        "id": "log_takeover",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_admin_group",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_rootpw",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ldap_config",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/etc/{ldap,openldap}/{slapd.conf,slapd.d/**}\"}, {\"key\": \"GrepRegex\", \"value\": \"(?i)(olcDisallows|^\\\\s*disallow\\\\s|bind_anon)\"}]}"
+        }
+      },
+      {
+        "id": "anon_off",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "ldap_config",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "bind_anon"
+        }
+      },
+      {
+        "id": "ldap_net",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"ProcessNameRegex\", \"value\": \"^slapd$\"}, {\"key\": \"ConnectionStatusRegex\", \"value\": \"ESTAB|LISTEN\"}]}"
+        }
+      },
+      {
+        "id": "net_estab",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "ldap_net",
+            "path": "results"
+          },
+          "field": "Status",
+          "operator": "equals",
+          "compare": "ESTAB"
+        }
+      },
+      {
+        "id": "peer_x",
+        "type": "extract",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "item": "Raddr"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "net_estab",
+          "path": "items"
+        }
+      },
+      {
+        "id": "public_peers",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "peer_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "net_listen",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "ldap_net",
+            "path": "results"
+          },
+          "field": "Status",
+          "operator": "equals",
+          "compare": "LISTEN"
+        }
+      },
+      {
+        "id": "listen_v4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "net_listen",
+            "path": "items"
+          },
+          "field": "Laddr",
+          "operator": "equals",
+          "compare": "0.0.0.0"
+        }
+      },
+      {
+        "id": "listen_v6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "net_listen",
+            "path": "items"
+          },
+          "field": "Laddr",
+          "operator": "equals",
+          "compare": "::"
+        }
+      },
+      {
+        "id": "listen_all",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "listen_v4",
+            "path": "items"
+          },
+          "source2": {
+            "node": "listen_v6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{root,home/*}/.*_history\"}, {\"key\": \"SearchRegex\", \"value\": \"(?i)(ldapsearch.{0,300}(userpassword|authpassword|sshpublickey)|olcrootpw|slappasswd|slapcat|(hydra|medusa|ncrack|patator).{0,200}ldap|nxc ldap|crackmapexec ldap|ldapdomaindump)\"}]}"
+        }
+      },
+      {
+        "id": "history_tools",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "has_source",
+        "type": "decision",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "src_public",
+        "type": "extract",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "kind": "external_ipv4"
+        }
+      },
+      {
+        "id": "src_is_public",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "value": {
+            "node": "src_public",
+            "path": "match"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "src_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "ioc": {
+            "node": "src_public",
+            "path": "match"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "OpenLDAP (slapd) abuse review on this host, slapd's lines in Wazuh (last 24 hours unless said):\n- Failed binds (`RESULT tag=97 err=49`, invalid credentials; 50 or more in a day is a password spray, a few are users mistyping): {{1}}\n- Anonymous binds and searches of the whole tree (`filter=(objectClass=*)` over the subtree; replicas, backups and monitoring do this too): {{2}}\n- Searches naming the password hashes (`userPassword`, `authPassword`), SSSD's and nslcd's shadow lookups left out: {{3}}\n- Changes to an admin, wheel or sudo group or the admin entry, or to the rootDN's password (`olcRootPW`), last 7 days: {{4}}\n- Changes to slapd's configuration files (Wazuh file integrity) or slapcat, slapadd, slappasswd, ldapadd or ldapmodify run through sudo, last 7 days: {{5}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "failed_binds",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "recon",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "secret_reads",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "privilege_mods",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "config_admin",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 2610
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "OpenLDAP (slapd) abuse review, slapd's lines in the host's logs under /var/log:\n- slapd lines read (0: slapd logs nothing at `olcLogLevel: none` or only to the journal, so the host's logs were not read): {{1}}\n- Failed binds in the logs still on the host (often more than a day; 50 or more is a password spray, or a service retrying an old password: one account's `BIND dn=` again and again): {{2}}\n- Anonymous binds: {{3}}\n- Searches of the whole tree: {{4}}\n- Searches naming the password hashes (`userPassword`, `authPassword`), shadow lookups left out: {{5}}\n- Changes to an admin, wheel or sudo group or the admin entry, or the rootDN's password changed: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "log_slapd",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "log_failed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "log_anon",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "log_tree",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "log_secret",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "log_takeover",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "OpenLDAP (slapd) abuse review, exposure and next steps:\n- Lines in slapd's configuration that turn anonymous binds off (`olcDisallows: bind_anon`; 0 means anonymous binds are allowed, slapd's default): {{1}}\n- slapd's connections from a public address now: {{2}}\n- slapd listening on every address (reachable from other networks): {{3}}\n- LDAP dumping, guessing or rootDN tools in the shell histories (ldapsearch for `userPassword` or `sshPublicKey`, olcRootPW, slappasswd, slapcat, hydra or nxc against LDAP): {{4}}\n- VirusTotal engines that flag the alert's source address as malicious: {{5}}\nWhat to do: (1) For each line above, find its connection (`conn=N`) in slapd's log: its `ACCEPT from IP=` line names the client and its `BIND dn=` line the account. (2) Hashes read: treat every password in the directory as stolen, starting with admins, service accounts and the rootDN; reset them and look for logins with them on every host. (3) An admin group or sudo rule changed: remove the member nobody asked for, reset the password of the account that bound, and search the other hosts for logins and sudo by the new member. (4) The rootDN's password changed: set it again as root over `ldapi:///` (`-Y EXTERNAL`) and read `olcAccess` for rules added with it. (5) A spray: block the source, turn on the ppolicy overlay with a lockout (`pwdMaxFailure`) and check which accounts it bound as after the failures. (6) Turn anonymous binds off (`olcDisallows: bind_anon`, `olcRequires: authc`), keep `userPassword` readable by `self` only, close 389 and 636 to the internet, and set `olcLogLevel: stats` with a Wazuh decoder for slapd so this is seen next time. A replica, a backup, a service retrying an old password or an admin adding a colleague to a group that matched here is closed as benign.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "anon_off",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "public_peers",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "listen_all",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "history_tools",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "src_vt",
+            "optional": true,
+            "default": "not looked up (no public source address on the alert)",
+            "path": "last_analysis_stats.malicious"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source1": {
+            "node": "secret_reads",
+            "path": "events"
+          },
+          "source2": {
+            "node": "privilege_mods",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2780
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2950
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_secret",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_takeover",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "ldap-directory-abuse-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1087.002"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1110.003"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1098"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 4880,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "question": "OpenLDAP abuse (password hashes read, an admin group or the rootDN's password changed, or a password spray) was found on this Linux host (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "ldap-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "failed_binds",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "recon",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "secret_reads",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "privilege_mods",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "config_admin",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "ldap_logs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "ldap_config",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "ldap_net",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "log_attrs",
+        "target": "log_secret_any_w1"
+      },
+      {
+        "source": "log_attrs",
+        "target": "log_secret_any_w2"
+      },
+      {
+        "source": "log_secret_any_w1",
+        "target": "log_secret_any"
+      },
+      {
+        "source": "log_secret_any_w2",
+        "target": "log_secret_any"
+      },
+      {
+        "source": "log_mod_dn",
+        "target": "log_admin_group_w1"
+      },
+      {
+        "source": "log_mod_dn",
+        "target": "log_admin_group_w2"
+      },
+      {
+        "source": "log_mod_dn",
+        "target": "log_admin_group_w3"
+      },
+      {
+        "source": "log_mod_dn",
+        "target": "log_admin_group_w4"
+      },
+      {
+        "source": "log_admin_group_w1",
+        "target": "log_admin_group"
+      },
+      {
+        "source": "log_admin_group_w2",
+        "target": "log_admin_group"
+      },
+      {
+        "source": "log_admin_group_w3",
+        "target": "log_admin_group"
+      },
+      {
+        "source": "log_admin_group_w4",
+        "target": "log_admin_group"
+      },
+      {
+        "source": "failed_binds",
+        "target": "spray_siem"
+      },
+      {
+        "source": "failed_binds",
+        "target": "spray_siem_clear"
+      },
+      {
+        "source": "ldap_logs",
+        "target": "log_slapd"
+      },
+      {
+        "source": "log_slapd",
+        "target": "slapd_visible"
+      },
+      {
+        "source": "ldap_logs",
+        "target": "log_failed"
+      },
+      {
+        "source": "log_failed",
+        "target": "spray_host"
+      },
+      {
+        "source": "log_failed",
+        "target": "spray_host_clear"
+      },
+      {
+        "source": "ldap_logs",
+        "target": "log_anon"
+      },
+      {
+        "source": "ldap_logs",
+        "target": "log_tree_any"
+      },
+      {
+        "source": "log_tree_any",
+        "target": "log_tree"
+      },
+      {
+        "source": "ldap_logs",
+        "target": "log_attrs"
+      },
+      {
+        "source": "log_secret_any",
+        "target": "log_secret"
+      },
+      {
+        "source": "ldap_logs",
+        "target": "log_mod_dn"
+      },
+      {
+        "source": "ldap_logs",
+        "target": "log_mod_attr"
+      },
+      {
+        "source": "log_mod_attr",
+        "target": "log_rootpw"
+      },
+      {
+        "source": "log_admin_group",
+        "target": "log_takeover"
+      },
+      {
+        "source": "log_rootpw",
+        "target": "log_takeover"
+      },
+      {
+        "source": "ldap_config",
+        "target": "anon_off"
+      },
+      {
+        "source": "ldap_net",
+        "target": "net_estab"
+      },
+      {
+        "source": "net_estab",
+        "target": "peer_x"
+      },
+      {
+        "source": "peer_x",
+        "target": "public_peers"
+      },
+      {
+        "source": "ldap_net",
+        "target": "net_listen"
+      },
+      {
+        "source": "net_listen",
+        "target": "listen_v4"
+      },
+      {
+        "source": "net_listen",
+        "target": "listen_v6"
+      },
+      {
+        "source": "listen_v4",
+        "target": "listen_all"
+      },
+      {
+        "source": "listen_v6",
+        "target": "listen_all"
+      },
+      {
+        "source": "history",
+        "target": "history_tools"
+      },
+      {
+        "source": "is_linux",
+        "target": "has_source",
+        "branch": "true"
+      },
+      {
+        "source": "has_source",
+        "target": "src_public",
+        "branch": "true"
+      },
+      {
+        "source": "src_public",
+        "target": "src_is_public"
+      },
+      {
+        "source": "src_is_public",
+        "target": "src_vt",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "spray_siem",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "spray_host",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "spray_siem_clear",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "spray_host_clear",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "slapd_visible",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "failed_binds",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "recon",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "secret_reads",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "privilege_mods",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "config_admin",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ldap_logs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ldap_config",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ldap_net",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "src_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      },
+      {
+        "source": "slapd_visible",
+        "target": "unread",
+        "branch": "false"
+      }
+    ]
+  }
+}

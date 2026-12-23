@@ -1,0 +1,1565 @@
+{
+  "schema_version": 1,
+  "slug": "windows-security-5145-auth-coercion",
+  "name": "Security 5145: authentication coercion (PetitPotam, PrinterBug, DFSCoerce)",
+  "description": "Use it on an authentication coercion alert: Security 5145 naming the efsrpc, lsarpc, spoolss, netdfs or FssagentRpc pipe on a domain controller or server, or a PetitPotam, PrinterBug, DFSCoerce or ShadowCoerce detection. It searches this host's last 24 hours in Wazuh for the EFS pipe opened from another host and for coercion pipes opened over a null session, and for its computer account sending NTLM to a file share or WebDAV server (NTLM 8001); searches the whole customer for coercion and relay tools and for machine account certificates requested through AD CS web enrollment (ESC8); reads the same in the host's own Security and NTLM logs, the coercible services running and the host's domain role; and looks up any internet source address in VirusTotal. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "pipes_all",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:5145 AND data_win_eventdata_shareName:(*IPC$ OR *ipc$) AND data_win_eventdata_relativeTargetName:(*efsrpc OR *EFSRPC OR *Efsrpc OR *lsarpc OR *LSARPC OR *lsass OR *LSASS OR *samr OR *SAMR OR *netlogon OR *NETLOGON OR *spoolss OR *SPOOLSS OR *netdfs OR *NETDFS OR *Fssagentrpc OR *FssagentRpc OR *fssagentrpc OR *FSSAGENTRPC) AND NOT data_win_eventdata_ipAddress:(\\:\\:1 OR 127.0.0.1)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "pipes_strong",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:5145 AND data_win_eventdata_shareName:(*IPC$ OR *ipc$) AND NOT data_win_eventdata_ipAddress:(\\:\\:1 OR 127.0.0.1) AND (data_win_eventdata_relativeTargetName:(*efsrpc OR *EFSRPC OR *Efsrpc OR *lsass OR *LSASS) OR (data_win_eventdata_subjectUserName:(ANONYMOUS?LOGON OR anonymous?logon) AND data_win_eventdata_relativeTargetName:(*spoolss OR *SPOOLSS OR *netdfs OR *NETDFS OR *Fssagentrpc OR *FssagentRpc OR *fssagentrpc OR *FSSAGENTRPC)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "machine_ntlm",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_channel:Microsoft-Windows-NTLM\\/Operational AND data_win_system_eventID:8001 AND data_win_eventdata_clientUserName:*$ AND (data_win_eventdata_targetName:(cifs* OR CIFS* OR Cifs*) OR (data_win_eventdata_targetName:(HTTP* OR http* OR Http*) AND NOT data_win_eventdata_targetName:*.*)) AND NOT data_win_eventdata_targetName:(*localhost* OR *LOCALHOST* OR *127.0.0.1*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "coercion_tools",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:(*PetitPotam* OR *petitpotam* OR *PETITPOTAM* OR *SpoolSample* OR *spoolsample* OR *SPOOLSAMPLE* OR *printerbug* OR *PrinterBug* OR *DFSCoerce* OR *dfscoerce* OR *DfsCoerce* OR *ShadowCoerce* OR *shadowcoerce* OR *Coercer* OR *coercer.py* OR *coercer?coerce* OR *ntlmrelayx* OR *NtlmRelayx* OR *krbrelayx* OR *KrbRelayx*)",
+          "timerange": "24h"
+        }
+      },
+      {
+        "id": "adcs_relay",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(4886 OR 4887) AND data_win_eventdata_requester:*$ AND data_win_eventdata_attributes:(*CertificateTemplate\\:* OR *certificatetemplate\\:* OR *CERTIFICATETEMPLATE\\:*)",
+          "timerange": "24h"
+        }
+      },
+      {
+        "id": "sec_5145",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^5145$\"}]}"
+        }
+      },
+      {
+        "id": "ntlm_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-NTLM%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^8001$\"}]}"
+        }
+      },
+      {
+        "id": "services",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Services",
+          "parameters": "{\"env\": [{\"key\": \"NameRegex\", \"value\": \"(?i)^(Spooler|WebClient|EFS|Dfs|fssagent)$\"}]}"
+        }
+      },
+      {
+        "id": "domain_role",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.DomainRole",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "e_efsrpc",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_5145",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "efsrpc"
+        }
+      },
+      {
+        "id": "e_lsass",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_5145",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "lsass"
+        }
+      },
+      {
+        "id": "e_rare",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_efsrpc",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_lsass",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_rare_ipc",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "e_rare",
+            "path": "items"
+          },
+          "field": "EventData.ShareName",
+          "operator": "contains",
+          "compare": "IPC$"
+        }
+      },
+      {
+        "id": "e_rare_no_v4_loop",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "e_rare_ipc",
+            "path": "items"
+          },
+          "field": "EventData.IpAddress",
+          "operator": "not_contains",
+          "compare": "127.0.0.1"
+        }
+      },
+      {
+        "id": "e_rare_remote",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "e_rare_no_v4_loop",
+            "path": "items"
+          },
+          "field": "EventData.IpAddress",
+          "operator": "not_equals",
+          "compare": "::1"
+        }
+      },
+      {
+        "id": "e_service_pipes_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_5145",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "spoolss"
+        }
+      },
+      {
+        "id": "e_service_pipes_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_5145",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "netdfs"
+        }
+      },
+      {
+        "id": "e_service_pipes_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_5145",
+            "path": "results"
+          },
+          "field": "EventData.RelativeTargetName",
+          "operator": "contains",
+          "compare": "fssagentrpc"
+        }
+      },
+      {
+        "id": "e_service_pipes",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_service_pipes_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_service_pipes_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_service_pipes_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_anon",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "e_service_pipes",
+            "path": "items"
+          },
+          "field": "EventData.SubjectUserName",
+          "operator": "contains",
+          "compare": "ANONYMOUS"
+        }
+      },
+      {
+        "id": "n_machine",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ntlm_log",
+            "path": "results"
+          },
+          "field": "EventData.ClientUserName",
+          "operator": "contains",
+          "compare": "$"
+        }
+      },
+      {
+        "id": "n_cifs",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "n_machine",
+            "path": "items"
+          },
+          "field": "EventData.TargetName",
+          "operator": "contains",
+          "compare": "cifs/"
+        }
+      },
+      {
+        "id": "n_http",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "n_machine",
+            "path": "items"
+          },
+          "field": "EventData.TargetName",
+          "operator": "contains",
+          "compare": "http/"
+        }
+      },
+      {
+        "id": "n_http_short",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "n_http",
+            "path": "items"
+          },
+          "field": "EventData.TargetName",
+          "operator": "not_contains",
+          "compare": "."
+        }
+      },
+      {
+        "id": "n_out",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "n_cifs",
+            "path": "items"
+          },
+          "source2": {
+            "node": "n_http_short",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "n_out_remote",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "n_out",
+            "path": "items"
+          },
+          "field": "EventData.TargetName",
+          "operator": "not_contains",
+          "compare": "localhost"
+        }
+      },
+      {
+        "id": "n_coerced",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "n_out_remote",
+            "path": "items"
+          },
+          "field": "EventData.TargetName",
+          "operator": "not_contains",
+          "compare": "127.0.0.1"
+        }
+      },
+      {
+        "id": "src_rows",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_rare_remote",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_anon",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "src_with_ip",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "src_rows",
+            "path": "items"
+          },
+          "field": "EventData.IpAddress",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "src_ext",
+        "type": "extract",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "EventData.IpAddress"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "src_with_ip",
+          "path": "items"
+        }
+      },
+      {
+        "id": "src_public",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "src_ext",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "src_public_ips",
+        "type": "merge",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "src_public",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "src_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "src_public_ips",
+          "path": "items"
+        }
+      },
+      {
+        "id": "src_malicious",
+        "type": "filter",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "src_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "services_running",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "services",
+            "path": "results"
+          },
+          "field": "State",
+          "operator": "equals",
+          "compare": "Running"
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Authentication coercion review (Security 5145 on IPC$, NTLM 8001) of this host in Wazuh, last 24 hours:\n- Opens of a pipe coercion tools call through (`efsrpc`, `lsarpc`, `lsass`, `samr`, `netlogon`, `spoolss`, `netdfs`, `FssagentRpc`) from another host, most of them ordinary: {{1}}\n- Of them, the EFS pipe or the `lsass` pipe name from another host, or the Spooler, DFS or VSS Agent pipe over a null session (what PetitPotam, Coercer and unauthenticated coercion look like): {{2}}; the latest from address {{3}} as account {{4}}, the host to investigate as the attacker's\n- This host's computer account sending NTLM to a file share or a WebDAV server by short name (8001, the coerced authentication itself): {{5}}; the latest to {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "pipes_all",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "pipes_strong",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "pipes_strong",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_ipAddress"
+          },
+          "value4": {
+            "node": "pipes_strong",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_subjectUserName"
+          },
+          "value5": {
+            "node": "machine_ntlm",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "machine_ntlm",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_targetName"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "The same review in this host's own Security and NTLM logs (they keep what Wazuh may not have received):\n- This host's domain role: {{1}}\n- The EFS pipe or the `lsass` pipe name opened on IPC$ from another host (5145): {{2}}, the latest from address {{3}}\n- The Spooler, DFS or VSS Agent pipe opened over a null session (ANONYMOUS LOGON): {{4}}\n- This host's computer account sending NTLM to a file share or a WebDAV server by short name (8001): {{5}}, the latest to {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "domain_role",
+            "optional": true,
+            "default": "",
+            "path": "results.0.DomainRole"
+          },
+          "value2": {
+            "node": "e_rare_remote",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "e_rare_remote",
+            "optional": true,
+            "default": "",
+            "path": "items.-1.EventData.IpAddress"
+          },
+          "value4": {
+            "node": "e_anon",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "n_coerced",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "n_coerced",
+            "optional": true,
+            "default": "",
+            "path": "items.-1.EventData.TargetName"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Relay and next steps for the authentication coercion review:\n- Coercion or relay tools (PetitPotam, SpoolSample, printerbug, DFSCoerce, ShadowCoerce, Coercer, ntlmrelayx, krbrelayx) on a command line on any host of this customer: {{1}}, the latest on host {{2}}\n- Certificates requested for a machine account through AD CS web enrollment (4886/4887 naming `CertificateTemplate:`, how ntlmrelayx relays to AD CS): {{3}}, the latest for {{4}}\n- Coercible services running on this host now (Print Spooler, WebClient, EFS, DFS, File Server VSS Agent): {{5}}\n- Source addresses on the internet that VirusTotal engines flag as malicious: {{6}}\nIf coercion is confirmed: isolate the source host (the address above), not this server; if a certificate was issued for this host's account, revoke it, publish the CRL and look for its use (4768 with a certificate, then 4662 replication rights from a non-DC: DCSync); reset this computer account's password twice if it was relayed to LDAP and check its msDS-AllowedToActOnBehalfOfOtherIdentity and msDS-KeyCredentialLink. Then stop it happening again: stop and disable the Print Spooler on domain controllers, require Extended Protection for Authentication and HTTPS on AD CS web enrollment (or remove it), enable LDAP signing and channel binding, filter the EFSRPC interface with an RPC filter, and install the PetitPotam (KB5005413) and DFSCoerce updates.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "coercion_tools",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "coercion_tools",
+            "optional": true,
+            "default": "",
+            "path": "events.0.agent_name"
+          },
+          "value3": {
+            "node": "adcs_relay",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "adcs_relay",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_requester"
+          },
+          "value5": {
+            "node": "services_running",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "src_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "pipes_strong",
+            "path": "events"
+          },
+          "source2": {
+            "node": "machine_ntlm",
+            "path": "events"
+          },
+          "source3": {
+            "node": "coercion_tools",
+            "path": "events"
+          },
+          "source4": {
+            "node": "adcs_relay",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_rare_remote",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_anon",
+            "path": "items"
+          },
+          "source3": {
+            "node": "n_coerced",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "auth-coercion-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1187"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1557.001"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5280,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "question": "Authentication coercion evidence (PetitPotam, PrinterBug, DFSCoerce, ShadowCoerce or an NTLM relay) was found for this host (see the findings comments). What next? This host is the coerced server, often a domain controller: containing it isolates it, stops logons it serves and does not stop the attacker, whose host is the source address in the findings. Contain it only if the tooling ran on it; otherwise open a case and isolate the source host.",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "auth-coercion-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 6080,
+          "y": 740
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 6480,
+          "y": 570
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "pipes_all",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "pipes_strong",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "machine_ntlm",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "coercion_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "adcs_relay",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sec_5145",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ntlm_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "services",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "domain_role",
+        "branch": "true"
+      },
+      {
+        "source": "sec_5145",
+        "target": "e_efsrpc"
+      },
+      {
+        "source": "sec_5145",
+        "target": "e_lsass"
+      },
+      {
+        "source": "e_efsrpc",
+        "target": "e_rare"
+      },
+      {
+        "source": "e_lsass",
+        "target": "e_rare"
+      },
+      {
+        "source": "e_rare",
+        "target": "e_rare_ipc"
+      },
+      {
+        "source": "e_rare_ipc",
+        "target": "e_rare_no_v4_loop"
+      },
+      {
+        "source": "e_rare_no_v4_loop",
+        "target": "e_rare_remote"
+      },
+      {
+        "source": "sec_5145",
+        "target": "e_service_pipes_w1"
+      },
+      {
+        "source": "sec_5145",
+        "target": "e_service_pipes_w2"
+      },
+      {
+        "source": "sec_5145",
+        "target": "e_service_pipes_w3"
+      },
+      {
+        "source": "e_service_pipes_w1",
+        "target": "e_service_pipes"
+      },
+      {
+        "source": "e_service_pipes_w2",
+        "target": "e_service_pipes"
+      },
+      {
+        "source": "e_service_pipes_w3",
+        "target": "e_service_pipes"
+      },
+      {
+        "source": "e_service_pipes",
+        "target": "e_anon"
+      },
+      {
+        "source": "ntlm_log",
+        "target": "n_machine"
+      },
+      {
+        "source": "n_machine",
+        "target": "n_cifs"
+      },
+      {
+        "source": "n_machine",
+        "target": "n_http"
+      },
+      {
+        "source": "n_http",
+        "target": "n_http_short"
+      },
+      {
+        "source": "n_cifs",
+        "target": "n_out"
+      },
+      {
+        "source": "n_http_short",
+        "target": "n_out"
+      },
+      {
+        "source": "n_out",
+        "target": "n_out_remote"
+      },
+      {
+        "source": "n_out_remote",
+        "target": "n_coerced"
+      },
+      {
+        "source": "e_rare_remote",
+        "target": "src_rows"
+      },
+      {
+        "source": "e_anon",
+        "target": "src_rows"
+      },
+      {
+        "source": "src_rows",
+        "target": "src_with_ip"
+      },
+      {
+        "source": "src_with_ip",
+        "target": "src_ext"
+      },
+      {
+        "source": "src_ext",
+        "target": "src_public"
+      },
+      {
+        "source": "src_public",
+        "target": "src_public_ips"
+      },
+      {
+        "source": "src_public_ips",
+        "target": "src_vt"
+      },
+      {
+        "source": "src_vt",
+        "target": "src_malicious"
+      },
+      {
+        "source": "services",
+        "target": "services_running"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "pipes_all",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "pipes_strong",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "machine_ntlm",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "coercion_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "adcs_relay",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sec_5145",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ntlm_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "services",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "domain_role",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "src_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

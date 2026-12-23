@@ -1,0 +1,2349 @@
+{
+  "schema_version": 1,
+  "slug": "linux-system-proxy-hijack",
+  "name": "Wazuh file integrity and sudo: Linux system proxy hijacked",
+  "description": "Use it on a Wazuh file integrity (syscheck) or sudo alert for a proxy set in /etc/environment, a profile script, apt, dnf or yum, pip, git, wget, curl, npm, a systemd drop-in or Docker's configuration on a Linux host. It searches the host's last 7 days in Wazuh for sudo setting a proxy on a public address or with certificate checks off, such diffs and service accounts changing those files, and counts every change, package manager activity and sudo use on them; reads every proxy and certificate-check setting in the host's files and shell histories, the interception tools running and what listens or talks on proxy ports; looks up the proxy host names in VirusTotal; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "proxy_tamper",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "decoder_name:sudo AND (data_command:/.*[Pp][Rr][Oo][Xx][Yy].*[^0-9\\.](([1-9]|1[1-9]|[2-9][0-9]|1[01][0-9]|12[0-6]|12[89]|1[3-6][0-9]|17[01]|17[3-9]|18[0-9]|19[01]|19[3-9]|2[01][0-9]|22[0-3])\\.[0-9]+|172\\.([0-9]|1[0-5]|3[2-9]|[4-9][0-9]|1[0-9][0-9]|2[0-5][0-9])|192\\.([0-9]|[1-9][0-9]|1[0-5][0-9]|16[0-7]|169|1[7-9][0-9]|2[0-5][0-9]))\\.[0-9]+\\.[0-9]+\\:[0-9]+.*/ OR (data_command:(*_proxy\\=* OR *_PROXY\\=* OR *proxy?\\=* OR *Proxy?\\=* OR *proxy\\=* OR *Acquire\\:\\:http\\:\\:Proxy* OR *Acquire\\:\\:https\\:\\:Proxy* OR *http.proxy* OR *https.proxy* OR *global.proxy* OR *set?proxy* OR *set?https\\-proxy* OR *\\-\\-proxy*) AND data_command:(*Verify\\-Peer*false* OR *Verify\\-Host*false* OR *sslverify\\=0* OR *sslverify?\\=?0* OR *sslverify\\=false* OR *sslverify\\=False* OR *sslverify?false* OR *sslVerify?false* OR *strict\\-ssl?false* OR *strict\\-ssl\\=false* OR *GIT_SSL_NO_VERIFY* OR *PYTHONHTTPSVERIFY\\=0* OR *NODE_TLS_REJECT_UNAUTHORIZED\\=0*)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "proxy_diff",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:(550 OR 553 OR 554) AND syscheck_path:(\\/etc\\/environment* OR \\/etc\\/profile* OR \\/etc\\/bash.bashrc OR \\/etc\\/bashrc OR \\/etc\\/zsh* OR \\/etc\\/apt\\/apt.conf* OR \\/etc\\/dnf\\/dnf.conf OR \\/etc\\/yum.conf OR \\/etc\\/yum.repos.d\\/* OR *pip.conf OR \\/etc\\/gitconfig OR \\/etc\\/wgetrc OR \\/etc\\/curlrc OR \\/etc\\/npmrc OR \\/etc\\/sysconfig\\/proxy OR \\/etc\\/systemd\\/system\\/*.service.d\\/* OR \\/etc\\/systemd\\/system.conf* OR \\/etc\\/docker\\/daemon.json OR \\/etc\\/default\\/docker OR \\/etc\\/security\\/pam_env.conf OR *\\/.bashrc OR *\\/.profile OR *\\/.bash_profile OR *\\/.gitconfig OR *\\/.curlrc OR *\\/.wgetrc OR *\\/.npmrc OR *\\/.docker\\/config.json) AND (syscheck_diff:/.*[Pp][Rr][Oo][Xx][Yy].*[^0-9\\.](([1-9]|1[1-9]|[2-9][0-9]|1[01][0-9]|12[0-6]|12[89]|1[3-6][0-9]|17[01]|17[3-9]|18[0-9]|19[01]|19[3-9]|2[01][0-9]|22[0-3])\\.[0-9]+|172\\.([0-9]|1[0-5]|3[2-9]|[4-9][0-9]|1[0-9][0-9]|2[0-5][0-9])|192\\.([0-9]|[1-9][0-9]|1[0-5][0-9]|16[0-7]|169|1[7-9][0-9]|2[0-5][0-9]))\\.[0-9]+\\.[0-9]+\\:[0-9]+.*/ OR (syscheck_diff:(*_proxy\\=* OR *_PROXY\\=* OR *proxy?\\=* OR *Proxy?\\=* OR *proxy\\=* OR *Acquire\\:\\:http\\:\\:Proxy* OR *Acquire\\:\\:https\\:\\:Proxy* OR *http.proxy* OR *https.proxy* OR *global.proxy* OR *set?proxy* OR *set?https\\-proxy* OR *\\-\\-proxy*) AND syscheck_diff:(*Verify\\-Peer*false* OR *Verify\\-Host*false* OR *sslverify\\=0* OR *sslverify?\\=?0* OR *sslverify\\=false* OR *sslverify\\=False* OR *sslverify?false* OR *sslVerify?false* OR *strict\\-ssl?false* OR *strict\\-ssl\\=false* OR *GIT_SSL_NO_VERIFY* OR *PYTHONHTTPSVERIFY\\=0* OR *NODE_TLS_REJECT_UNAUTHORIZED\\=0*)) OR syscheck_audit_effective_user_name:(www\\-data OR apache OR nginx OR httpd OR lighttpd OR nobody OR tomcat* OR mysql OR postgres OR redis OR daemon))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "proxy_changes",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:(550 OR 553 OR 554) AND syscheck_path:(\\/etc\\/environment* OR \\/etc\\/profile* OR \\/etc\\/bash.bashrc OR \\/etc\\/bashrc OR \\/etc\\/zsh* OR \\/etc\\/apt\\/apt.conf* OR \\/etc\\/dnf\\/dnf.conf OR \\/etc\\/yum.conf OR \\/etc\\/yum.repos.d\\/* OR *pip.conf OR \\/etc\\/gitconfig OR \\/etc\\/wgetrc OR \\/etc\\/curlrc OR \\/etc\\/npmrc OR \\/etc\\/sysconfig\\/proxy OR \\/etc\\/systemd\\/system\\/*.service.d\\/* OR \\/etc\\/systemd\\/system.conf* OR \\/etc\\/docker\\/daemon.json OR \\/etc\\/default\\/docker OR \\/etc\\/security\\/pam_env.conf OR *\\/.bashrc OR *\\/.profile OR *\\/.bash_profile OR *\\/.gitconfig OR *\\/.curlrc OR *\\/.wgetrc OR *\\/.npmrc OR *\\/.docker\\/config.json) AND (syscheck_event:(added OR deleted) OR syscheck_changed_attributes:(*md5* OR *sha256* OR *size* OR *permission* OR *uid*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "pkg_activity",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:(2901 OR 2902 OR 2903 OR 2904 OR 2932 OR 2933 OR 2934) OR rule_groups:(*dpkg* OR *yum*) OR decoder_name:(dpkg\\-decoder OR yum) OR (decoder_name:sudo AND data_command:(\\/usr\\/bin\\/apt* OR \\/bin\\/apt* OR \\/usr\\/bin\\/dpkg* OR \\/usr\\/bin\\/yum* OR \\/usr\\/bin\\/dnf* OR \\/usr\\/bin\\/rpm* OR \\/bin\\/rpm* OR \\/usr\\/bin\\/zypper* OR \\/usr\\/bin\\/snap* OR \\/usr\\/bin\\/unattended\\-upgrade*)) OR (rule_id:(550 OR 553 OR 554) AND syscheck_path:(\\/var\\/lib\\/dpkg\\/* OR \\/var\\/lib\\/rpm\\/* OR \\/usr\\/lib\\/sysimage\\/rpm\\/*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "proxy_admin",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "decoder_name:sudo AND data_command:(*_proxy\\=* OR *_PROXY\\=* OR *proxy?\\=* OR *Proxy?\\=* OR *proxy\\=* OR *Acquire\\:\\:http\\:\\:Proxy* OR *Acquire\\:\\:https\\:\\:Proxy* OR *http.proxy* OR *https.proxy* OR *global.proxy* OR *set?proxy* OR *set?https\\-proxy* OR *\\-\\-proxy* OR *\\/etc\\/environment* OR *\\/etc\\/profile* OR *bash.bashrc* OR *apt.conf* OR *dnf.conf* OR *yum.conf* OR *pip.conf* OR *gitconfig* OR *wgetrc* OR *curlrc* OR *npmrc* OR *\\/etc\\/sysconfig\\/proxy* OR *http\\-proxy.conf* OR *docker\\/daemon.json* OR *git?config?\\-\\-system* OR *git?config?\\-\\-global* OR *pip?config* OR *pip3?config*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "no_pkg",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "pkg_activity",
+            "path": "total"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "unexplained",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_changes",
+            "path": "events"
+          },
+          "field": "syscheck_path",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "proxy_conf",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{etc/environment,etc/environment.d/*,etc/profile,etc/profile.d/*,etc/bash.bashrc,etc/bashrc,etc/zshenv,etc/zsh/zshenv,etc/apt/apt.conf,etc/apt/apt.conf.d/*,etc/dnf/dnf.conf,etc/yum.conf,etc/yum.repos.d/*,etc/pip.conf,etc/xdg/pip/pip.conf,etc/gitconfig,etc/wgetrc,etc/curlrc,etc/npmrc,etc/sysconfig/proxy,etc/systemd/system/*.service.d/*,etc/systemd/system.conf,etc/systemd/system.conf.d/*,etc/docker/daemon.json,etc/default/docker,etc/security/pam_env.conf,root/.bashrc,root/.profile,root/.bash_profile,root/.zshrc,root/.gitconfig,root/.curlrc,root/.wgetrc,root/.npmrc,root/.config/pip/pip.conf,root/.pip/pip.conf,root/.docker/config.json,home/*/.bashrc,home/*/.profile,home/*/.bash_profile,home/*/.zshrc,home/*/.gitconfig,home/*/.curlrc,home/*/.wgetrc,home/*/.npmrc,home/*/.config/pip/pip.conf,home/*/.pip/pip.conf,home/*/.docker/config.json}\"}, {\"key\": \"GrepRegex\", \"value\": \"(?i)((https?|all|ftp|rsync|socks)_proxy\\\\s*=|acquire::(https?|ftp)::proxy|^\\\\s*(https?-)?proxy\\\\s*[=:]|\\\\\\\"(https?|ftp|no)-?proxy\\\\\\\"\\\\s*:|\\\\bproxy\\\\s+(=\\\\s*)?(https?|socks[45]h?)://|verify-(peer|host)\\\\s+\\\\\\\"?(false|0|no)\\\\b|\\\\bsslverify\\\\s*=\\\\s*(0|false|no)\\\\b|\\\\bsslverify\\\\s*=?\\\\s*false\\\\b|strict-ssl\\\\s*=\\\\s*false|git_ssl_no_verify\\\\s*=\\\\s*\\\\S*(1|true)|pythonhttpsverify\\\\s*=\\\\s*\\\\S*0|node_tls_reject_unauthorized\\\\s*=\\\\s*\\\\S*0|check_certificate\\\\s*=\\\\s*off|^\\\\s*insecure\\\\s*$)\"}, {\"key\": \"WhitelistRegex\", \"value\": \"^\\\\s*[#;]\"}]}"
+        }
+      },
+      {
+        "id": "proxy_lines",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "proxy"
+        }
+      },
+      {
+        "id": "sys_proxy",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_lines",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "/etc/"
+        }
+      },
+      {
+        "id": "user_proxy",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_lines",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "not_contains",
+          "compare": "/etc/"
+        }
+      },
+      {
+        "id": "tls_conf_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "verify"
+        }
+      },
+      {
+        "id": "tls_conf_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "strict-ssl"
+        }
+      },
+      {
+        "id": "tls_conf_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "check_certificate"
+        }
+      },
+      {
+        "id": "tls_conf_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "insecure"
+        }
+      },
+      {
+        "id": "tls_conf_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "reject_unauthorized"
+        }
+      },
+      {
+        "id": "tls_conf_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "tls_conf_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tls_conf_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tls_conf_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tls_conf_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tls_conf_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "tls_conf_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tls_conf",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "tls_conf_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tls_conf_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)(\\\\bexport\\\\s+(https?|all|ftp|rsync)_proxy\\\\s*=|_proxy\\\\s*=.*(>|\\\\btee\\\\b)|acquire::(https?|ftp)::proxy|\\\\bgit\\\\s+config\\\\s+(--global|--system)\\\\s+(https?)\\\\.proxy|\\\\bpip[0-9.]*\\\\s+config\\\\s+set\\\\s+\\\\S*proxy|\\\\b(npm|yarn)\\\\s+config\\\\s+set\\\\s+(https-)?proxy|proxy\\\\s*=.*(>|\\\\btee\\\\b).*(pip\\\\.conf|dnf\\\\.conf|yum\\\\.conf|wgetrc|curlrc|npmrc|environment|gitconfig)|\\\\bgit\\\\s+config\\\\s+(--global|--system)\\\\s+https?\\\\.sslverify\\\\s+false|\\\\b(npm|yarn)\\\\s+config\\\\s+set\\\\s+strict-ssl\\\\s+false|verify-peer\\\\s+\\\\S*false|sslverify\\\\s*=\\\\s*(0|false)|git_ssl_no_verify\\\\s*=\\\\s*\\\\S*(1|true)|pythonhttpsverify\\\\s*=\\\\s*\\\\S*0|node_tls_reject_unauthorized\\\\s*=\\\\s*\\\\S*0)\"}]}"
+        }
+      },
+      {
+        "id": "hist_proxy",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "proxy"
+        }
+      },
+      {
+        "id": "hist_tls_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "verify"
+        }
+      },
+      {
+        "id": "hist_tls_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "strict-ssl"
+        }
+      },
+      {
+        "id": "hist_tls_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "check_certificate"
+        }
+      },
+      {
+        "id": "hist_tls_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "insecure"
+        }
+      },
+      {
+        "id": "hist_tls_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "reject_unauthorized"
+        }
+      },
+      {
+        "id": "hist_tls_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_tls_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_tls_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_tls_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_tls_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_tls_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_tls_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_tls",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_tls_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_tls_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tls_all",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "tls_conf",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_tls",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "proxy_all",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "proxy_lines",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_proxy",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "proxy_set_a",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_all",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "no_proxy"
+        }
+      },
+      {
+        "id": "proxy_set",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_set_a",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "no-proxy"
+        }
+      },
+      {
+        "id": "pub_x",
+        "type": "extract",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "Line"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "proxy_set",
+          "path": "items"
+        }
+      },
+      {
+        "id": "public_proxy",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "pub_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "dom_x",
+        "type": "extract",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "item": "Line"
+          },
+          "kind": "url_domain"
+        },
+        "foreach": {
+          "node": "proxy_set",
+          "path": "items"
+        }
+      },
+      {
+        "id": "dom_set",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "dom_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "proxy_domains",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "dom_set",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "dom_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "proxy_domains",
+          "path": "items"
+        }
+      },
+      {
+        "id": "dom_malicious",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "dom_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "mitm_procs_read",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"processRegex\", \"value\": \"(?i)^(mitmproxy|mitmdump|mitmweb|bettercap|sslsplit|sslstrip|ettercap|polarproxy)\"}]}"
+        }
+      },
+      {
+        "id": "mitm_procs",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "mitm_procs_read",
+            "path": "results"
+          },
+          "field": "Pid",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "proxy_net",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"PortRegex\", \"value\": \"^(3128|3129|8080|8081|8118|8888|1080|9050|9150)$\"}]}"
+        }
+      },
+      {
+        "id": "proxy_listen",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_net",
+            "path": "results"
+          },
+          "field": "Status",
+          "operator": "contains",
+          "compare": "LISTEN"
+        }
+      },
+      {
+        "id": "mitm_listen_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_listen",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "mitmproxy"
+        }
+      },
+      {
+        "id": "mitm_listen_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_listen",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "mitmdump"
+        }
+      },
+      {
+        "id": "mitm_listen_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_listen",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "mitmweb"
+        }
+      },
+      {
+        "id": "mitm_listen_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_listen",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "bettercap"
+        }
+      },
+      {
+        "id": "mitm_listen_w5",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_listen",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "sslsplit"
+        }
+      },
+      {
+        "id": "mitm_listen_w6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_listen",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "sslstrip"
+        }
+      },
+      {
+        "id": "mitm_listen_w7",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_listen",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "ettercap"
+        }
+      },
+      {
+        "id": "mitm_listen_w8",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_listen",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "polarproxy"
+        }
+      },
+      {
+        "id": "mitm_listen_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "mitm_listen_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mitm_listen_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "mitm_listen_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "mitm_listen_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "mitm_listen_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "mitm_listen_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mitm_listen_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "mitm_listen_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "mitm_listen_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "mitm_listen",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "mitm_listen_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mitm_listen_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "proxy_estab",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "proxy_net",
+            "path": "results"
+          },
+          "field": "Status",
+          "operator": "contains",
+          "compare": "ESTAB"
+        }
+      },
+      {
+        "id": "conn_x",
+        "type": "extract",
+        "position": {
+          "x": 2480,
+          "y": 2780
+        },
+        "inputs": {
+          "value": {
+            "item": "Raddr"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "proxy_estab",
+          "path": "items"
+        }
+      },
+      {
+        "id": "conn_public",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "conn_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "System proxy review (`/etc/environment`, profile scripts, apt, dnf and yum, pip, git, wget, curl, npm, systemd and Docker proxy settings, and users' dotfiles) on this host; a corporate proxy is an internal address or host name, an attacker's is a public address, a malicious domain or an interception tool on the host:\n- In Wazuh over the last 7 days, sudo setting a proxy on a public address, or a proxy with certificate checks off: {{1}}\n- In Wazuh over the last 7 days, a proxy-bearing file's diff doing the same, or such a file changed by a service account (who-data): {{2}}\n- Proxy settings in the host's files or shell histories pointing at a public IP address now: {{3}}\n- Proxy host names VirusTotal engines flag as malicious: {{4}}\n- Interception tools running now (mitmproxy, mitmdump, bettercap, sslsplit, sslstrip, ettercap): {{5}}\n- Interception tools listening on a proxy port (3128, 8080, 8888, 1080, 9050 and others): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "proxy_tamper",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "proxy_diff",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "public_proxy",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "dom_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "mitm_procs",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "mitm_listen",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "System proxy review, every proxy setting on the host now:\n- Proxy lines in system files under /etc: {{1}}\n- Proxy lines in users' dotfiles (`.bashrc`, `.profile`, `.gitconfig`, `pip.conf`, `.npmrc`, `.docker/config.json`): {{2}}\n- Shell history lines that set a proxy (an export, a write into one of those files, git, pip or npm's global setting): {{3}}\n- Lines in those files or shell histories turning certificate checks off (Verify-Peer false, sslverify=0, `http.sslVerify false`, strict-ssl false, `GIT_SSL_NO_VERIFY`; behind a TLS-inspecting corporate proxy too): {{4}}\n- Proxy host names looked up in VirusTotal (internal names such as `.corp`, `.lan` or `.local` are never sent): {{5}}\n- Programs listening on a proxy port (Squid, cntlm, Privoxy and Tor do too): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "sys_proxy",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "user_proxy",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "hist_proxy",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "tls_all",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "proxy_domains",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "proxy_listen",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "System proxy review, what changed and what explains it, in Wazuh over the last 7 days: content changes of proxy-bearing files: {{1}}. Of them, those while no package manager ran: {{2}}. Package manager activity (dpkg, yum, sudo running apt, dnf, rpm, zypper or snap): {{3}}. sudo commands that set a proxy or touched a proxy-bearing file: {{4}}. Connections now on a proxy port with a public remote address (inbound ones to a web application on 8080 count too): {{5}}. Earlier cases involving this host: {{6}}.\nA proxy written by configuration management or an admin, pointing at the organisation's own proxy, is routine: confirm it with its owner and close the alert. If the proxy is an attacker's: (1) keep copies of the files with their hashes and write down the proxy's address and port. (2) Remove the setting everywhere it was found: `/etc/environment`, /etc/profile.d, `/etc/bash.bashrc`, apt.conf.d, `dnf.conf`, `yum.conf`, `pip.conf`, `git config --system --unset http.proxy` and `--global` for every user, `.wgetrc`, `.curlrc`, `.npmrc`, systemd drop-ins (then `systemctl daemon-reload` and restart the services) and Docker's `daemon.json`; turn certificate checks back on. (3) Block the proxy's address at the firewall and search every host for the same address. (4) Everything that went through it is exposed: rotate the tokens, passwords and keys the host's tools sent (package repositories, git remotes, cloud and registry credentials) and verify the packages installed since the change (`debsums -c` or `rpm -Va`). (5) Find how the attacker got root: read the host's logins and sudo use.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "proxy_changes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "unexplained",
+            "optional": true,
+            "default": "not counted (a package manager ran in those 7 days, or a search couldn't be read)",
+            "path": "count"
+          },
+          "value3": {
+            "node": "pkg_activity",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "proxy_admin",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "conn_public",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source1": {
+            "node": "proxy_tamper",
+            "path": "events"
+          },
+          "source2": {
+            "node": "proxy_diff",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2950
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 3120
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "public_proxy",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mitm_procs",
+            "path": "items"
+          },
+          "source3": {
+            "node": "mitm_listen",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "dom_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "system-proxy-hijack-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1090"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1557"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1562"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "question": "A system proxy pointing at a public address or a malicious domain, an interception tool, or sudo setting a proxy with certificate checks off was found on this Linux host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "system-proxy-change-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 6080,
+          "y": 570
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      },
+      {
+        "id": "dom_vt_none_failed",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "dom_vt",
+            "path": "failed"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "dom_vt_none_left",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "dom_vt",
+            "path": "truncated"
+          },
+          "operator": "is_empty",
+          "compare": ""
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "proxy_tamper",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "proxy_diff",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "proxy_changes",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "pkg_activity",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "proxy_admin",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "proxy_conf",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "mitm_procs_read",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "proxy_net",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "proxy_conf",
+        "target": "tls_conf_w1"
+      },
+      {
+        "source": "proxy_conf",
+        "target": "tls_conf_w2"
+      },
+      {
+        "source": "proxy_conf",
+        "target": "tls_conf_w3"
+      },
+      {
+        "source": "proxy_conf",
+        "target": "tls_conf_w4"
+      },
+      {
+        "source": "proxy_conf",
+        "target": "tls_conf_w5"
+      },
+      {
+        "source": "tls_conf_w1",
+        "target": "tls_conf_m1_1"
+      },
+      {
+        "source": "tls_conf_w2",
+        "target": "tls_conf_m1_1"
+      },
+      {
+        "source": "tls_conf_w3",
+        "target": "tls_conf_m1_1"
+      },
+      {
+        "source": "tls_conf_w4",
+        "target": "tls_conf_m1_1"
+      },
+      {
+        "source": "tls_conf_w5",
+        "target": "tls_conf_m1_2"
+      },
+      {
+        "source": "tls_conf_m1_1",
+        "target": "tls_conf"
+      },
+      {
+        "source": "tls_conf_m1_2",
+        "target": "tls_conf"
+      },
+      {
+        "source": "history",
+        "target": "hist_tls_w1"
+      },
+      {
+        "source": "history",
+        "target": "hist_tls_w2"
+      },
+      {
+        "source": "history",
+        "target": "hist_tls_w3"
+      },
+      {
+        "source": "history",
+        "target": "hist_tls_w4"
+      },
+      {
+        "source": "history",
+        "target": "hist_tls_w5"
+      },
+      {
+        "source": "hist_tls_w1",
+        "target": "hist_tls_m1_1"
+      },
+      {
+        "source": "hist_tls_w2",
+        "target": "hist_tls_m1_1"
+      },
+      {
+        "source": "hist_tls_w3",
+        "target": "hist_tls_m1_1"
+      },
+      {
+        "source": "hist_tls_w4",
+        "target": "hist_tls_m1_1"
+      },
+      {
+        "source": "hist_tls_w5",
+        "target": "hist_tls_m1_2"
+      },
+      {
+        "source": "hist_tls_m1_1",
+        "target": "hist_tls"
+      },
+      {
+        "source": "hist_tls_m1_2",
+        "target": "hist_tls"
+      },
+      {
+        "source": "proxy_listen",
+        "target": "mitm_listen_w1"
+      },
+      {
+        "source": "proxy_listen",
+        "target": "mitm_listen_w2"
+      },
+      {
+        "source": "proxy_listen",
+        "target": "mitm_listen_w3"
+      },
+      {
+        "source": "proxy_listen",
+        "target": "mitm_listen_w4"
+      },
+      {
+        "source": "proxy_listen",
+        "target": "mitm_listen_w5"
+      },
+      {
+        "source": "proxy_listen",
+        "target": "mitm_listen_w6"
+      },
+      {
+        "source": "proxy_listen",
+        "target": "mitm_listen_w7"
+      },
+      {
+        "source": "proxy_listen",
+        "target": "mitm_listen_w8"
+      },
+      {
+        "source": "mitm_listen_w1",
+        "target": "mitm_listen_m1_1"
+      },
+      {
+        "source": "mitm_listen_w2",
+        "target": "mitm_listen_m1_1"
+      },
+      {
+        "source": "mitm_listen_w3",
+        "target": "mitm_listen_m1_1"
+      },
+      {
+        "source": "mitm_listen_w4",
+        "target": "mitm_listen_m1_1"
+      },
+      {
+        "source": "mitm_listen_w5",
+        "target": "mitm_listen_m1_2"
+      },
+      {
+        "source": "mitm_listen_w6",
+        "target": "mitm_listen_m1_2"
+      },
+      {
+        "source": "mitm_listen_w7",
+        "target": "mitm_listen_m1_2"
+      },
+      {
+        "source": "mitm_listen_w8",
+        "target": "mitm_listen_m1_2"
+      },
+      {
+        "source": "mitm_listen_m1_1",
+        "target": "mitm_listen"
+      },
+      {
+        "source": "mitm_listen_m1_2",
+        "target": "mitm_listen"
+      },
+      {
+        "source": "pkg_activity",
+        "target": "no_pkg"
+      },
+      {
+        "source": "proxy_changes",
+        "target": "unexplained"
+      },
+      {
+        "source": "no_pkg",
+        "target": "unexplained",
+        "branch": "true"
+      },
+      {
+        "source": "proxy_conf",
+        "target": "proxy_lines"
+      },
+      {
+        "source": "proxy_lines",
+        "target": "sys_proxy"
+      },
+      {
+        "source": "proxy_lines",
+        "target": "user_proxy"
+      },
+      {
+        "source": "history",
+        "target": "hist_proxy"
+      },
+      {
+        "source": "tls_conf",
+        "target": "tls_all"
+      },
+      {
+        "source": "hist_tls",
+        "target": "tls_all"
+      },
+      {
+        "source": "proxy_lines",
+        "target": "proxy_all"
+      },
+      {
+        "source": "hist_proxy",
+        "target": "proxy_all"
+      },
+      {
+        "source": "proxy_all",
+        "target": "proxy_set_a"
+      },
+      {
+        "source": "proxy_set_a",
+        "target": "proxy_set"
+      },
+      {
+        "source": "proxy_set",
+        "target": "pub_x"
+      },
+      {
+        "source": "pub_x",
+        "target": "public_proxy"
+      },
+      {
+        "source": "proxy_set",
+        "target": "dom_x"
+      },
+      {
+        "source": "dom_x",
+        "target": "dom_set"
+      },
+      {
+        "source": "dom_set",
+        "target": "proxy_domains"
+      },
+      {
+        "source": "proxy_domains",
+        "target": "dom_vt"
+      },
+      {
+        "source": "dom_vt",
+        "target": "dom_malicious"
+      },
+      {
+        "source": "mitm_procs_read",
+        "target": "mitm_procs"
+      },
+      {
+        "source": "proxy_net",
+        "target": "proxy_listen"
+      },
+      {
+        "source": "proxy_net",
+        "target": "proxy_estab"
+      },
+      {
+        "source": "proxy_estab",
+        "target": "conn_x"
+      },
+      {
+        "source": "conn_x",
+        "target": "conn_public"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "proxy_tamper",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "proxy_diff",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "proxy_changes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "pkg_activity",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "proxy_admin",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "proxy_conf",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "dom_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "mitm_procs_read",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "proxy_net",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      },
+      {
+        "source": "dom_vt",
+        "target": "dom_vt_none_failed"
+      },
+      {
+        "source": "dom_vt_none_failed",
+        "target": "dom_vt_none_left",
+        "branch": "true"
+      },
+      {
+        "source": "dom_vt_none_failed",
+        "target": "unread",
+        "branch": "false"
+      },
+      {
+        "source": "dom_vt_none_left",
+        "target": "unread",
+        "branch": "false"
+      },
+      {
+        "source": "dom_vt_none_left",
+        "target": "v_clean_tag",
+        "branch": "true"
+      }
+    ]
+  }
+}

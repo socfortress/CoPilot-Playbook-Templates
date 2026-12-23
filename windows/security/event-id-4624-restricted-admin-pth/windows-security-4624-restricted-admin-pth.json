@@ -1,0 +1,1678 @@
+{
+  "schema_version": 1,
+  "slug": "windows-security-4624-restricted-admin-pth",
+  "name": "Security 4624: pass-the-hash over RDP with Restricted Admin mode",
+  "description": "Use it on a Windows Remote Desktop logon alert (Security 4624, type 10) in Restricted Admin mode, or on DisableRestrictedAdmin being set to 0: the mode lets a stolen NTLM hash open a desktop. It searches the host's last 24 hours in Wazuh for Restricted Admin logons from another address, and its last 7 days for DisableRestrictedAdmin switched on by anything but Group Policy and for the command lines that do it; looks for Mimikatz sekurlsa::pth, FreeRDP's /pth: and mstsc /restrictedadmin started by neither Explorer nor a shell; reads the same in the host's own Security and Sysmon logs; reads the setting as it is now; lists the pass-the-hash tools running now and looks them up in VirusTotal; and, when the alert names a source address, counts its Restricted Admin logons to every host of the customer in the last 7 days. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "w_rdp",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4624 AND data_win_eventdata_logonType:10",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "w_restricted",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4624 AND data_win_eventdata_logonType:10 AND data_win_eventdata_restrictedAdminMode:(%%1842 OR Yes) AND NOT data_win_eventdata_ipAddress:(127.0.0.1 OR \\:\\:1)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "w_reg_enable",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:13 AND data_win_eventdata_targetObject:(*Control*Lsa*DisableRestrictedAdmin OR *CONTROL*LSA*DisableRestrictedAdmin OR *control*lsa*disablerestrictedadmin) AND data_win_eventdata_details:*0x00000000* AND NOT data_win_eventdata_image:(*svchost.exe OR *SVCHOST.EXE)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "w_reg_cmd",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:(*DisableRestrictedAdmin* OR *disablerestrictedadmin* OR *DISABLERESTRICTEDADMIN*) AND data_win_eventdata_commandLine:(*?add?* OR *?ADD?* OR *?Add?* OR *Set-ItemProperty* OR *set-itemproperty* OR *SET-ITEMPROPERTY* OR *New-ItemProperty* OR *new-itemproperty* OR *SetDWORDValue* OR *setdwordvalue*) AND NOT data_win_eventdata_commandLine:(*OutboundCreds* OR *outboundcreds* OR *OUTBOUNDCREDS* OR *?\\/d?1* OR *?\\/D?1* OR *?-d?1* OR *-Value?1* OR *-value?1* OR *-VALUE?1*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "w_pth_rdp",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(1 OR 4688) AND (data_win_eventdata_commandLine:(*sekurlsa\\:\\:pth* OR *Sekurlsa\\:\\:pth* OR *SEKURLSA\\:\\:PTH* OR *\\/pth\\:* OR *\\/PTH\\:*) OR (data_win_eventdata_commandLine:(*restrictedadmin* OR *restrictedAdmin* OR *RestrictedAdmin* OR *RESTRICTEDADMIN*) AND NOT data_win_eventdata_commandLine:(*DisableRestrictedAdmin* OR *disablerestrictedadmin* OR *DISABLERESTRICTEDADMIN*) AND ((data_win_eventdata_parentImage:* AND NOT data_win_eventdata_parentImage:(*explorer.exe OR *Explorer.EXE OR *EXPLORER.EXE OR *cmd.exe OR *CMD.EXE OR *powershell.exe OR *PowerShell.exe OR *POWERSHELL.EXE OR *pwsh.exe)) OR (data_win_eventdata_parentProcessName:* AND NOT data_win_eventdata_parentProcessName:(*explorer.exe OR *Explorer.EXE OR *EXPLORER.EXE OR *cmd.exe OR *CMD.EXE OR *powershell.exe OR *PowerShell.exe OR *POWERSHELL.EXE OR *pwsh.exe)))))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "w_mstsc_ra",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:(*restrictedadmin* OR *restrictedAdmin* OR *RestrictedAdmin* OR *RESTRICTEDADMIN*) AND NOT data_win_eventdata_commandLine:(*DisableRestrictedAdmin* OR *disablerestrictedadmin* OR *DISABLERESTRICTEDADMIN*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "has_source",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "w_scope",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:4624 AND data_win_eventdata_logonType:10 AND data_win_eventdata_restrictedAdminMode:(%%1842 OR Yes) AND NOT data_win_eventdata_ipAddress:(127.0.0.1 OR \\:\\:1))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "logons",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^4624$\"}]}"
+        }
+      },
+      {
+        "id": "e_ra_mode",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "logons",
+            "path": "results"
+          },
+          "field": "EventData.RestrictedAdminMode",
+          "operator": "equals",
+          "compare": "%%1842"
+        }
+      },
+      {
+        "id": "e_ra_rdp",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "e_ra_mode",
+            "path": "items"
+          },
+          "field": "EventData.LogonType",
+          "operator": "equals",
+          "compare": "10"
+        }
+      },
+      {
+        "id": "e_ra_remote4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "e_ra_rdp",
+            "path": "items"
+          },
+          "field": "EventData.IpAddress",
+          "operator": "not_equals",
+          "compare": "127.0.0.1"
+        }
+      },
+      {
+        "id": "e_restricted",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "e_ra_remote4",
+            "path": "items"
+          },
+          "field": "EventData.IpAddress",
+          "operator": "not_equals",
+          "compare": "::1"
+        }
+      },
+      {
+        "id": "sysmon_reg",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^13$\"}]}"
+        }
+      },
+      {
+        "id": "s_reg_value",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_reg",
+            "path": "results"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "contains",
+          "compare": "\\DisableRestrictedAdmin"
+        }
+      },
+      {
+        "id": "s_reg_named",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "s_reg_value",
+            "path": "items"
+          },
+          "field": "EventData.TargetObject",
+          "operator": "not_contains",
+          "compare": "OutboundCreds"
+        }
+      },
+      {
+        "id": "s_reg_zero",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "s_reg_named",
+            "path": "items"
+          },
+          "field": "EventData.Details",
+          "operator": "contains",
+          "compare": "0x00000000"
+        }
+      },
+      {
+        "id": "s_reg_unexpected",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "s_reg_zero",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\svchost.exe"
+        }
+      },
+      {
+        "id": "sysmon_proc",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^1$\"}]}"
+        }
+      },
+      {
+        "id": "c_pth_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "sekurlsa::pth"
+        }
+      },
+      {
+        "id": "c_pth_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "/pth:"
+        }
+      },
+      {
+        "id": "c_pth",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "c_pth_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "c_pth_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "c_mstsc_ra",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_proc",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "/restrictedadmin"
+        }
+      },
+      {
+        "id": "c_mstsc_no_explorer",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "c_mstsc_ra",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "not_contains",
+          "compare": "\\explorer.exe"
+        }
+      },
+      {
+        "id": "c_mstsc_no_cmd",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "c_mstsc_no_explorer",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "not_contains",
+          "compare": "\\cmd.exe"
+        }
+      },
+      {
+        "id": "c_mstsc_no_ps",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "c_mstsc_no_cmd",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "not_contains",
+          "compare": "\\powershell.exe"
+        }
+      },
+      {
+        "id": "c_mstsc_odd",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "c_mstsc_no_ps",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "not_contains",
+          "compare": "\\pwsh.exe"
+        }
+      },
+      {
+        "id": "s_tools",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "c_pth",
+            "path": "items"
+          },
+          "source2": {
+            "node": "c_mstsc_odd",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "setting",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Registry.BackupRestore",
+          "parameters": "{\"env\": [{\"key\": \"KeyGlob\", \"value\": \"HKEY_LOCAL_MACHINE\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\Lsa\\\\DisableRestrictedAdmin\"}]}"
+        }
+      },
+      {
+        "id": "setting_enabled",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "setting",
+            "path": "results"
+          },
+          "field": "KeyValue",
+          "operator": "equals",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "processes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "p_pth_tools_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "sekurlsa::pth"
+        }
+      },
+      {
+        "id": "p_pth_tools_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "/pth:"
+        }
+      },
+      {
+        "id": "p_pth_tools",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "p_pth_tools_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "p_pth_tools_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_hashed",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "p_pth_tools",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "tools_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "tools_hashed",
+          "path": "items"
+        }
+      },
+      {
+        "id": "tools_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Pass-the-hash over Remote Desktop review (Security 4624, Restricted Admin mode) of this host in Wazuh:\n- Remote Desktop logons (type 10), last 24 hours: {{1}}\n- Of them, in Restricted Admin mode from another address: {{2}}. This mode lets a stolen NTLM hash open a desktop (Mimikatz `sekurlsa::pth` with `mstsc /restrictedadmin`, `xfreerdp /pth`); most estates never use it\n- The latest one: account {{3}}, from source address {{4}}\n- `DisableRestrictedAdmin` written as 0 (Restricted Admin switched on) by a process other than Group Policy (Sysmon 13), last 7 days: {{5}}\n- Command lines that set `DisableRestrictedAdmin` to 0 (`reg add`, `Set-ItemProperty`), last 7 days: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "w_rdp",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "w_restricted",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "w_restricted",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_targetUserName"
+          },
+          "value4": {
+            "node": "w_restricted",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_ipAddress"
+          },
+          "value5": {
+            "node": "w_reg_enable",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "w_reg_cmd",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "The same review in the host's own event logs (they keep what Wazuh may not have received):\n- Restricted Admin Remote Desktop logons from another address (Security 4624): {{1}}\n- The latest one: account {{2}}, from source address {{3}}\n- `DisableRestrictedAdmin` written as 0 (Sysmon 13), by anyone: {{4}}; by a process other than Group Policy: {{5}}\n- Pass-the-hash command lines (`sekurlsa::pth`, `/pth:`) or `mstsc /restrictedadmin` started by neither Explorer nor a shell (Sysmon 1): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "e_restricted",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "e_restricted",
+            "optional": true,
+            "default": "",
+            "path": "items.-1.EventData.TargetUserName"
+          },
+          "value3": {
+            "node": "e_restricted",
+            "optional": true,
+            "default": "",
+            "path": "items.-1.EventData.IpAddress"
+          },
+          "value4": {
+            "node": "s_reg_zero",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "s_reg_unexpected",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "s_tools",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Context and next steps for the Restricted Admin review:\n- Pass-the-hash tools in Wazuh (`sekurlsa::pth`, `/pth:`, `mstsc /restrictedadmin` started by neither Explorer nor a shell), last 24 hours: {{1}}; `mstsc /restrictedadmin` started by anything: {{2}}\n- `DisableRestrictedAdmin` is 0 on this host now (it accepts a hash over Remote Desktop): {{3}} (1 yes, 0 no)\n- Pass-the-hash tools running now: {{4}}, of which VirusTotal engines flag as malicious: {{5}}\n- Restricted Admin logons from the alert's source address to any of this customer's hosts, last 7 days: {{6}}\nIf pass-the-hash is confirmed: the account of the Restricted Admin logon is compromised. Reset its password (that changes the hash the attacker holds) and, if it is a local administrator whose password other hosts share, change it on all of them (LAPS). Investigate the source address: it is the machine the hash was used from, often where LSASS was dumped. Set `DisableRestrictedAdmin` back to 1 (or delete it) unless your administrators use the mode on purpose, and find who set it to 0. Review what the session did on this host (new accounts, services, tools), and search Wazuh for Restricted Admin logons from the same address to other hosts.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "w_pth_rdp",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "w_mstsc_ra",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "setting_enabled",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "p_pth_tools",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "tools_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "w_scope",
+            "optional": true,
+            "default": "not searched (the alert names no source address)",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "w_restricted",
+            "path": "events"
+          },
+          "source2": {
+            "node": "w_reg_enable",
+            "path": "events"
+          },
+          "source3": {
+            "node": "w_reg_cmd",
+            "path": "events"
+          },
+          "source4": {
+            "node": "w_pth_rdp",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_restricted",
+            "path": "items"
+          },
+          "source2": {
+            "node": "s_reg_unexpected",
+            "path": "items"
+          },
+          "source3": {
+            "node": "s_tools",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "p_pth_tools",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "restricted-admin-pth-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1550.002"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1021.001"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Restricted Admin Remote Desktop activity (possible pass-the-hash over RDP) was found on this host (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "restricted-admin-pth-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "w_rdp",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "w_restricted",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "w_reg_enable",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "w_reg_cmd",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "w_pth_rdp",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "w_mstsc_ra",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "logons",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_reg",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_proc",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "setting",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "processes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "has_source",
+        "branch": "true"
+      },
+      {
+        "source": "has_source",
+        "target": "w_scope",
+        "branch": "true"
+      },
+      {
+        "source": "logons",
+        "target": "e_ra_mode"
+      },
+      {
+        "source": "e_ra_mode",
+        "target": "e_ra_rdp"
+      },
+      {
+        "source": "e_ra_rdp",
+        "target": "e_ra_remote4"
+      },
+      {
+        "source": "e_ra_remote4",
+        "target": "e_restricted"
+      },
+      {
+        "source": "sysmon_reg",
+        "target": "s_reg_value"
+      },
+      {
+        "source": "s_reg_value",
+        "target": "s_reg_named"
+      },
+      {
+        "source": "s_reg_named",
+        "target": "s_reg_zero"
+      },
+      {
+        "source": "s_reg_zero",
+        "target": "s_reg_unexpected"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "c_pth_w1"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "c_pth_w2"
+      },
+      {
+        "source": "c_pth_w1",
+        "target": "c_pth"
+      },
+      {
+        "source": "c_pth_w2",
+        "target": "c_pth"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "c_mstsc_ra"
+      },
+      {
+        "source": "c_mstsc_ra",
+        "target": "c_mstsc_no_explorer"
+      },
+      {
+        "source": "c_mstsc_no_explorer",
+        "target": "c_mstsc_no_cmd"
+      },
+      {
+        "source": "c_mstsc_no_cmd",
+        "target": "c_mstsc_no_ps"
+      },
+      {
+        "source": "c_mstsc_no_ps",
+        "target": "c_mstsc_odd"
+      },
+      {
+        "source": "c_pth",
+        "target": "s_tools"
+      },
+      {
+        "source": "c_mstsc_odd",
+        "target": "s_tools"
+      },
+      {
+        "source": "setting",
+        "target": "setting_enabled"
+      },
+      {
+        "source": "processes",
+        "target": "p_pth_tools_w1"
+      },
+      {
+        "source": "processes",
+        "target": "p_pth_tools_w2"
+      },
+      {
+        "source": "p_pth_tools_w1",
+        "target": "p_pth_tools"
+      },
+      {
+        "source": "p_pth_tools_w2",
+        "target": "p_pth_tools"
+      },
+      {
+        "source": "p_pth_tools",
+        "target": "tools_hashed"
+      },
+      {
+        "source": "tools_hashed",
+        "target": "tools_vt"
+      },
+      {
+        "source": "tools_vt",
+        "target": "tools_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "w_rdp",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "w_restricted",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "w_reg_enable",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "w_reg_cmd",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "w_pth_rdp",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "w_mstsc_ra",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "w_scope",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "logons",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_reg",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_proc",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "setting",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "processes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tools_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

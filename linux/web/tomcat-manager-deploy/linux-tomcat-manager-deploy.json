@@ -1,0 +1,2449 @@
+{
+  "schema_version": 1,
+  "slug": "linux-tomcat-manager-deploy",
+  "name": "Linux: Apache Tomcat Manager abused to deploy code (WAR upload, JSP web shell)",
+  "description": "Use it on an alert about Apache Tomcat's Manager on a Linux host: a WAR uploaded through /manager/html or deployed through /manager/text, a burst of refused Manager logins, or files added under webapps. It searches the host's Wazuh events (Tomcat's access log, file integrity monitoring on webapps, auditd, sudo and PAM) for programs run by Tomcat's account, web shells in deployed applications, Manager logins refused and deployments; looks up the deployed WAR files in VirusTotal; reads the JSP files of every application for web shell code, the tomcat account's processes and connections, Tomcat's own logs and tomcat-users.xml; and lists the host's earlier cases. It posts the findings and what to do next, then: any strong evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "tomcat_exec",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(decoder_name:auditd AND data_audit_exe:((\\/var\\/lib\\/tomcat*\\/webapps\\/* OR \\/opt\\/tomcat*\\/webapps\\/* OR \\/usr\\/share\\/tomcat*\\/webapps\\/* OR \\/usr\\/local\\/tomcat*\\/webapps\\/* OR \\/srv\\/tomcat*\\/webapps\\/*) OR (\\/var\\/cache\\/tomcat*\\/* OR \\/var\\/lib\\/tomcat*\\/work\\/* OR \\/opt\\/tomcat*\\/temp\\/* OR \\/opt\\/tomcat*\\/work\\/* OR \\/usr\\/local\\/tomcat*\\/temp\\/* OR \\/usr\\/local\\/tomcat*\\/work\\/*))) OR (decoder_name:auditd AND data_audit_auid:4294967295 AND data_audit_cwd:(\\/var\\/lib\\/tomcat* OR \\/opt\\/tomcat* OR \\/usr\\/share\\/tomcat* OR \\/usr\\/local\\/tomcat* OR \\/var\\/cache\\/tomcat*) AND data_audit_exe:((\\/bin\\/sh OR \\/usr\\/bin\\/sh OR \\/bin\\/bash OR \\/usr\\/bin\\/bash OR \\/bin\\/dash OR \\/usr\\/bin\\/dash) OR (\\/usr\\/bin\\/id OR \\/bin\\/id OR \\/usr\\/bin\\/whoami OR \\/usr\\/bin\\/wget OR \\/usr\\/bin\\/curl OR \\/bin\\/nc* OR \\/usr\\/bin\\/nc* OR \\/usr\\/bin\\/ncat OR \\/usr\\/bin\\/socat OR \\/usr\\/bin\\/base64 OR \\/usr\\/bin\\/python* OR \\/usr\\/bin\\/perl)) AND NOT data_audit_cwd:*jenkins* AND NOT data_audit_execve_a1:(*\\/bin\\/catalina.sh OR *\\/bin\\/startup.sh OR *\\/bin\\/shutdown.sh OR *\\/bin\\/setenv.sh OR *\\/bin\\/configtest.sh OR *\\/bin\\/version.sh OR *tomcat\\-start.sh OR *tomcat\\-update\\-policy.sh)) OR (decoder_name:sudo AND data_srcuser:(tomcat OR tomcat7 OR tomcat8 OR tomcat9 OR tomcat10 OR tomcat11)) OR (decoder_name:pam AND predecoder_program_name:su AND data_srcuser:(tomcat OR tomcat7 OR tomcat8 OR tomcat9 OR tomcat10 OR tomcat11))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "webapp_shell",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(rule_id:(550 OR 554) AND syscheck_path:(\\/var\\/lib\\/tomcat*\\/webapps\\/* OR \\/opt\\/tomcat*\\/webapps\\/* OR \\/usr\\/share\\/tomcat*\\/webapps\\/* OR \\/usr\\/local\\/tomcat*\\/webapps\\/* OR \\/srv\\/tomcat*\\/webapps\\/*) AND syscheck_path:(*.jsp* OR *.JSP* OR *.jspx*) AND syscheck_diff:(*getRuntime\\(\\).exec* OR *ProcessBuilder* OR *getParameter\\(*cmd* OR *getParameter\\(*exec* OR *getParameter\\(*command* OR *defineClass* OR *Behinder* OR *Godzilla* OR *AntSword* OR *jspspy*)) OR (decoder_name:web\\-accesslog AND data_id:2* AND data_url:(*.jsp* OR *.JSP* OR *.jspx*) AND data_url:(*cmd\\=* OR *exec\\=* OR *command\\=* OR *execute\\=*) AND data_url:(*\\=id OR *\\=id&* OR *\\=id%20* OR *\\=id+* OR *\\=whoami* OR *\\=uname* OR *\\=curl* OR *\\=wget* OR *\\=bash* OR *\\=sh%20* OR *\\=sh+* OR *\\=%2Fbin* OR *\\=%2fbin* OR *\\=\\/bin* OR *\\=cat%20* OR *\\=ls%20* OR *\\=ls OR *\\=python* OR *\\=perl* OR *\\=nc%20*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "manager_auth",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "decoder_name:web\\-accesslog AND data_id:(401 OR 403) AND data_url:(\\/manager\\/* OR \\/host\\-manager\\/*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "manager_deploys",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "decoder_name:web\\-accesslog AND data_id:2* AND data_url:(\\/manager\\/html\\/upload* OR \\/manager\\/text\\/deploy* OR \\/manager\\/deploy*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "war_files",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:(550 OR 554) AND syscheck_path:(\\/var\\/lib\\/tomcat*\\/webapps\\/* OR \\/opt\\/tomcat*\\/webapps\\/* OR \\/usr\\/share\\/tomcat*\\/webapps\\/* OR \\/usr\\/local\\/tomcat*\\/webapps\\/* OR \\/srv\\/tomcat*\\/webapps\\/*) AND syscheck_path:(*.war OR *.WAR OR (*.jsp* OR *.JSP* OR *.jspx*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "wars",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "war_files",
+            "path": "events"
+          },
+          "field": "syscheck_path",
+          "operator": "contains",
+          "compare": ".war"
+        }
+      },
+      {
+        "id": "war_hashes",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "wars",
+            "path": "items"
+          },
+          "field": "syscheck_sha256_after",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "war_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "syscheck_sha256_after"
+          }
+        },
+        "foreach": {
+          "node": "war_hashes",
+          "path": "items"
+        }
+      },
+      {
+        "id": "war_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "war_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "jsp_code",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{var/lib/tomcat*,opt/tomcat*,usr/share/tomcat*,usr/local/tomcat*,srv/tomcat*}/webapps/**/*.{jsp,jspx,JSP}\"}, {\"key\": \"GrepRegex\", \"value\": \"(?i)(getRuntime\\\\(\\\\)\\\\s*\\\\.\\\\s*exec\\\\s*\\\\(|new\\\\s+ProcessBuilder\\\\s*\\\\(|getParameter\\\\s*\\\\(\\\\s*\\\\\\\"(cmd|command|exec|execute|c)\\\\\\\"|new\\\\s+(java\\\\.net\\\\.)?Socket\\\\s*\\\\(|defineClass\\\\s*\\\\(|behinder|godzilla|antsword|jspspy|cmdshell)\"}]}"
+        }
+      },
+      {
+        "id": "jsp_shells",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "jsp_code",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "tomcat_owned",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "tomcat"
+        }
+      },
+      {
+        "id": "tomcat_shells_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "sh -i"
+        }
+      },
+      {
+        "id": "tomcat_shells_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "/dev/tcp"
+        }
+      },
+      {
+        "id": "tomcat_shells_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "wget "
+        }
+      },
+      {
+        "id": "tomcat_shells_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "curl "
+        }
+      },
+      {
+        "id": "tomcat_shells_w5",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "whoami"
+        }
+      },
+      {
+        "id": "tomcat_shells_w6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "/etc/passwd"
+        }
+      },
+      {
+        "id": "tomcat_shells_w7",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "pty.spawn"
+        }
+      },
+      {
+        "id": "tomcat_shells_w8",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "nc -e"
+        }
+      },
+      {
+        "id": "tomcat_shells_w9",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "ncat "
+        }
+      },
+      {
+        "id": "tomcat_shells_w10",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "socat"
+        }
+      },
+      {
+        "id": "tomcat_shells_w11",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "base64 -d"
+        }
+      },
+      {
+        "id": "tomcat_shells_w12",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "mkfifo"
+        }
+      },
+      {
+        "id": "tomcat_shells_w13",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "import socket"
+        }
+      },
+      {
+        "id": "tomcat_shells_w14",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "perl -e"
+        }
+      },
+      {
+        "id": "tomcat_shells_w15",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "chmod +x"
+        }
+      },
+      {
+        "id": "tomcat_shells_w16",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "uname -a"
+        }
+      },
+      {
+        "id": "tomcat_shells_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "tomcat_shells_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tomcat_shells_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tomcat_shells_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tomcat_shells_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tomcat_shells_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "tomcat_shells_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tomcat_shells_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tomcat_shells_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tomcat_shells_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tomcat_shells_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "tomcat_shells_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tomcat_shells_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tomcat_shells_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tomcat_shells_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tomcat_shells_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "tomcat_shells_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tomcat_shells_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tomcat_shells_w15",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tomcat_shells_w16",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tomcat_shells",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "tomcat_shells_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tomcat_shells_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tomcat_shells_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tomcat_shells_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tomcat_staged_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/tmp/"
+        }
+      },
+      {
+        "id": "tomcat_staged_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "tomcat_staged_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_owned",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/var/tmp/"
+        }
+      },
+      {
+        "id": "tomcat_staged",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "tomcat_staged_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tomcat_staged_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tomcat_staged_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tomcat_suspect",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "tomcat_shells",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tomcat_staged",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tomcat_procs",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_suspect",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "jenkins"
+        }
+      },
+      {
+        "id": "conns",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"CallChainRegex\", \"value\": \"(^|> )(java|jsvc)( -> [^>]+)* -> (sh|bash|dash|zsh|ksh|busybox|python[0-9.]*|perl|ruby|nc|ncat|netcat|nc\\\\.openbsd|nc\\\\.traditional|socat|telnet)$\"}, {\"key\": \"UsernameRegex\", \"value\": \"^tomcat[0-9]*$\"}]}"
+        }
+      },
+      {
+        "id": "conns_not_lo4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "conns",
+            "path": "results"
+          },
+          "field": "Raddr",
+          "operator": "not_equals",
+          "compare": "127.0.0.1"
+        }
+      },
+      {
+        "id": "tomcat_conns",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "conns_not_lo4",
+            "path": "items"
+          },
+          "field": "Raddr",
+          "operator": "not_equals",
+          "compare": "::1"
+        }
+      },
+      {
+        "id": "tomcat_logs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{var/log/tomcat*,opt/tomcat*/logs,usr/share/tomcat*/logs,usr/local/tomcat*/logs,srv/tomcat*/logs}/*\"}, {\"key\": \"GrepRegex\", \"value\": \"(?i)(\\\\\\\"(GET|POST|PUT|HEAD) /(manager|host-manager)/|Deploying web application archive|\\\\.jspx?(;[^\\\\\\\" ?]*)?\\\\?([^\\\\\\\" ]*&)?(cmd|exec|command|execute)=((id|whoami|uname|hostname|pwd|ls|cat|ps|ifconfig|ip|wget|curl|bash|sh|dash|nc|ncat|netcat|socat|python[0-9.]*|perl|php|ruby|chmod|base64|echo)([^a-z0-9_.]|$)|/|%2f))\"}]}"
+        }
+      },
+      {
+        "id": "log_manager",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "manager/"
+        }
+      },
+      {
+        "id": "log_manager_fail",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "log_manager",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\" 401 "
+        }
+      },
+      {
+        "id": "log_deploy_urls_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "log_manager",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/manager/html/upload"
+        }
+      },
+      {
+        "id": "log_deploy_urls_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "log_manager",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/manager/text/deploy"
+        }
+      },
+      {
+        "id": "log_deploy_urls_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "log_manager",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/manager/deploy"
+        }
+      },
+      {
+        "id": "log_deploy_urls",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_deploy_urls_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_deploy_urls_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_deploy_urls_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_deploys",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "log_deploy_urls",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\" 200 "
+        }
+      },
+      {
+        "id": "log_war_deployed",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "Deploying web application archive"
+        }
+      },
+      {
+        "id": "log_jsp",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "tomcat_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ".jsp"
+        }
+      },
+      {
+        "id": "log_jsp_cmd_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "log_jsp",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "cmd="
+        }
+      },
+      {
+        "id": "log_jsp_cmd_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "log_jsp",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "exec="
+        }
+      },
+      {
+        "id": "log_jsp_cmd_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "log_jsp",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "command="
+        }
+      },
+      {
+        "id": "log_jsp_cmd_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "log_jsp",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "execute="
+        }
+      },
+      {
+        "id": "log_jsp_cmd",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_jsp_cmd_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_jsp_cmd_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_jsp_cmd_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_jsp_cmd_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_shell_requests",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "log_jsp_cmd",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\" 200 "
+        }
+      },
+      {
+        "id": "users_conf",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{etc/tomcat*,opt/tomcat*/conf,usr/share/tomcat*/conf,usr/local/tomcat*/conf,srv/tomcat*/conf}/tomcat-users.xml\"}, {\"key\": \"GrepRegex\", \"value\": \"(?i)<user\\\\s[^>]*(password\\\\s*=\\\\s*\\\\\\\"(tomcat|admin|password|s3cret|manager|changethis|changeme|root|both|role1|tomcat1|tomcat123|admin123|123456|qwerty)\\\\\\\"[^>]*roles\\\\s*=\\\\s*\\\\\\\"[^\\\\\\\"]*manager|roles\\\\s*=\\\\s*\\\\\\\"[^\\\\\\\"]*manager[^>]*password\\\\s*=\\\\s*\\\\\\\"(tomcat|admin|password|s3cret|manager|changethis|changeme|root|both|role1|tomcat1|tomcat123|admin123|123456|qwerty)\\\\\\\")\"}]}"
+        }
+      },
+      {
+        "id": "weak_users",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "users_conf",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "tomcat-users.xml"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Tomcat Manager deployment review (code deployed through /manager/html or /manager/text, then run as Tomcat's account) on this host, Wazuh over the last 7 days and the host now:\n- Tomcat's account running programs (a program run from webapps or Tomcat's temp and work folders, a shell or a download tool started by no login user from Tomcat's folders, sudo or su by a tomcat account), in Wazuh: {{1}}\n- A web shell in a deployed application (a JSP under webapps changed to run commands, a JSP requested with a command in its cmd=, exec= or command= parameter and answered 2xx), in Wazuh: {{2}}\n- JSP files under webapps holding web shell code (Runtime.exec, ProcessBuilder, a cmd parameter, a socket, class loading, known shells) on the host now: {{3}}\n- Processes of the tomcat account running a shell, a download, a reverse shell or reconnaissance, or a program from /tmp, /dev/shm or /var/tmp (Jenkins builds left out): {{4}}\n- Connections held by a shell, netcat or an interpreter of the tomcat account descended from Java or jsvc (loopback left out): {{5}}\n- Requests in Tomcat's own access logs to a JSP with a command in a cmd=, exec= or command= parameter, answered 200: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "tomcat_exec",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "webapp_shell",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "jsp_shells",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "tomcat_procs",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "tomcat_conns",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "log_shell_requests",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Tomcat Manager deployment review, context (none of these decides on its own: the internet guesses Manager passwords all day, and CI/CD pipelines deploy through the Manager):\n- Manager requests refused with 401 or 403 (password guessing), in Wazuh over the last 24 hours: {{1}}\n- Manager requests refused with 401 in Tomcat's own access logs on the host: {{2}}\n- Deployments through the Manager (/manager/html/upload, /manager/text/deploy) answered 2xx, in Wazuh: {{3}}\n- The same deployments answered 200 in Tomcat's own access logs: {{4}}\n- Tomcat's own \"Deploying web application archive\" lines on the host: {{5}}\n- WAR and JSP files added or changed under webapps, in Wazuh's file integrity monitoring: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "manager_auth",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "log_manager_fail",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "manager_deploys",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "log_deploys",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "log_war_deployed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "war_files",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Of the WAR files added or changed under webapps, the ones VirusTotal engines flag as malicious: {{1}}. Manager users in tomcat-users.xml with a default or example password (tomcat, admin, s3cret, changethis and others): {{2}}. Earlier cases involving this host: {{3}}.\nIf the Manager was used to deploy code: (1) take the deployed application out of service through the Manager or by removing its folder and `.war` from webapps, but keep copies of both (and Tomcat's work folder for that application) with their hashes first. (2) Find the deployment in Tomcat's access log (localhost_access_log): the address that uploaded it, the 401s before it, the requests to its JSPs after it; block that address and search every Tomcat for the same file names, hashes and address. (3) Change every password in tomcat-users.xml, remove the manager-gui and manager-script roles from accounts that don't need them, and restrict the Manager to admin addresses (the RemoteAddrValve in the Manager's context.xml) or remove it. (4) Review what the tomcat account ran and reached: its processes, crontabs, files it wrote outside webapps, credentials in the applications' configuration (database passwords, keys), and other hosts it connected to; rotate those credentials. A deployment by your own CI/CD pipeline with its own Manager account is the same technique: confirm it with the application's owner and close it as benign.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "war_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "weak_users",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "tomcat_exec",
+            "path": "events"
+          },
+          "source2": {
+            "node": "webapp_shell",
+            "path": "events"
+          },
+          "source3": {
+            "node": "war_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "jsp_shells",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tomcat_procs",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tomcat_conns",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_shell_requests",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 910
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "tomcat-manager-deploy-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1190"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1505.003"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1078.001"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5680,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Evidence that Tomcat's Manager was used to deploy and run code (a JSP web shell, commands run as Tomcat's account, a malicious WAR) was found on this Linux host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 910
+        },
+        "inputs": {
+          "tag": "tomcat-manager-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 4080,
+          "y": 1080
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      },
+      {
+        "id": "war_vt_none_failed",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "war_vt",
+            "path": "failed"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "war_vt_none_left",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 910
+        },
+        "inputs": {
+          "value": {
+            "node": "war_vt",
+            "path": "truncated"
+          },
+          "operator": "is_empty",
+          "compare": ""
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "tomcat_exec",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "webapp_shell",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "manager_auth",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "manager_deploys",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "war_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "jsp_code",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "conns",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "tomcat_logs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "users_conf",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_shells_w1"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_shells_w2"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_shells_w3"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_shells_w4"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_shells_w5"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_shells_w6"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_shells_w7"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_shells_w8"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_shells_w9"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_shells_w10"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_shells_w11"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_shells_w12"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_shells_w13"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_shells_w14"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_shells_w15"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_shells_w16"
+      },
+      {
+        "source": "tomcat_shells_w1",
+        "target": "tomcat_shells_m1_1"
+      },
+      {
+        "source": "tomcat_shells_w2",
+        "target": "tomcat_shells_m1_1"
+      },
+      {
+        "source": "tomcat_shells_w3",
+        "target": "tomcat_shells_m1_1"
+      },
+      {
+        "source": "tomcat_shells_w4",
+        "target": "tomcat_shells_m1_1"
+      },
+      {
+        "source": "tomcat_shells_w5",
+        "target": "tomcat_shells_m1_2"
+      },
+      {
+        "source": "tomcat_shells_w6",
+        "target": "tomcat_shells_m1_2"
+      },
+      {
+        "source": "tomcat_shells_w7",
+        "target": "tomcat_shells_m1_2"
+      },
+      {
+        "source": "tomcat_shells_w8",
+        "target": "tomcat_shells_m1_2"
+      },
+      {
+        "source": "tomcat_shells_w9",
+        "target": "tomcat_shells_m1_3"
+      },
+      {
+        "source": "tomcat_shells_w10",
+        "target": "tomcat_shells_m1_3"
+      },
+      {
+        "source": "tomcat_shells_w11",
+        "target": "tomcat_shells_m1_3"
+      },
+      {
+        "source": "tomcat_shells_w12",
+        "target": "tomcat_shells_m1_3"
+      },
+      {
+        "source": "tomcat_shells_w13",
+        "target": "tomcat_shells_m1_4"
+      },
+      {
+        "source": "tomcat_shells_w14",
+        "target": "tomcat_shells_m1_4"
+      },
+      {
+        "source": "tomcat_shells_w15",
+        "target": "tomcat_shells_m1_4"
+      },
+      {
+        "source": "tomcat_shells_w16",
+        "target": "tomcat_shells_m1_4"
+      },
+      {
+        "source": "tomcat_shells_m1_1",
+        "target": "tomcat_shells"
+      },
+      {
+        "source": "tomcat_shells_m1_2",
+        "target": "tomcat_shells"
+      },
+      {
+        "source": "tomcat_shells_m1_3",
+        "target": "tomcat_shells"
+      },
+      {
+        "source": "tomcat_shells_m1_4",
+        "target": "tomcat_shells"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_staged_w1"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_staged_w2"
+      },
+      {
+        "source": "tomcat_owned",
+        "target": "tomcat_staged_w3"
+      },
+      {
+        "source": "tomcat_staged_w1",
+        "target": "tomcat_staged"
+      },
+      {
+        "source": "tomcat_staged_w2",
+        "target": "tomcat_staged"
+      },
+      {
+        "source": "tomcat_staged_w3",
+        "target": "tomcat_staged"
+      },
+      {
+        "source": "log_manager",
+        "target": "log_deploy_urls_w1"
+      },
+      {
+        "source": "log_manager",
+        "target": "log_deploy_urls_w2"
+      },
+      {
+        "source": "log_manager",
+        "target": "log_deploy_urls_w3"
+      },
+      {
+        "source": "log_deploy_urls_w1",
+        "target": "log_deploy_urls"
+      },
+      {
+        "source": "log_deploy_urls_w2",
+        "target": "log_deploy_urls"
+      },
+      {
+        "source": "log_deploy_urls_w3",
+        "target": "log_deploy_urls"
+      },
+      {
+        "source": "log_jsp",
+        "target": "log_jsp_cmd_w1"
+      },
+      {
+        "source": "log_jsp",
+        "target": "log_jsp_cmd_w2"
+      },
+      {
+        "source": "log_jsp",
+        "target": "log_jsp_cmd_w3"
+      },
+      {
+        "source": "log_jsp",
+        "target": "log_jsp_cmd_w4"
+      },
+      {
+        "source": "log_jsp_cmd_w1",
+        "target": "log_jsp_cmd"
+      },
+      {
+        "source": "log_jsp_cmd_w2",
+        "target": "log_jsp_cmd"
+      },
+      {
+        "source": "log_jsp_cmd_w3",
+        "target": "log_jsp_cmd"
+      },
+      {
+        "source": "log_jsp_cmd_w4",
+        "target": "log_jsp_cmd"
+      },
+      {
+        "source": "war_files",
+        "target": "wars"
+      },
+      {
+        "source": "wars",
+        "target": "war_hashes"
+      },
+      {
+        "source": "war_hashes",
+        "target": "war_vt"
+      },
+      {
+        "source": "war_vt",
+        "target": "war_malicious"
+      },
+      {
+        "source": "jsp_code",
+        "target": "jsp_shells"
+      },
+      {
+        "source": "procs",
+        "target": "tomcat_owned"
+      },
+      {
+        "source": "tomcat_shells",
+        "target": "tomcat_suspect"
+      },
+      {
+        "source": "tomcat_staged",
+        "target": "tomcat_suspect"
+      },
+      {
+        "source": "tomcat_suspect",
+        "target": "tomcat_procs"
+      },
+      {
+        "source": "conns",
+        "target": "conns_not_lo4"
+      },
+      {
+        "source": "conns_not_lo4",
+        "target": "tomcat_conns"
+      },
+      {
+        "source": "tomcat_logs",
+        "target": "log_manager"
+      },
+      {
+        "source": "log_manager",
+        "target": "log_manager_fail"
+      },
+      {
+        "source": "log_deploy_urls",
+        "target": "log_deploys"
+      },
+      {
+        "source": "tomcat_logs",
+        "target": "log_war_deployed"
+      },
+      {
+        "source": "tomcat_logs",
+        "target": "log_jsp"
+      },
+      {
+        "source": "log_jsp_cmd",
+        "target": "log_shell_requests"
+      },
+      {
+        "source": "users_conf",
+        "target": "weak_users"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "tomcat_exec",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "webapp_shell",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "manager_auth",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "manager_deploys",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "war_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "war_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "jsp_code",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "conns",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tomcat_logs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "users_conf",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      },
+      {
+        "source": "war_vt",
+        "target": "war_vt_none_failed"
+      },
+      {
+        "source": "war_vt_none_failed",
+        "target": "war_vt_none_left",
+        "branch": "true"
+      },
+      {
+        "source": "war_vt_none_failed",
+        "target": "unread",
+        "branch": "false"
+      },
+      {
+        "source": "war_vt_none_left",
+        "target": "unread",
+        "branch": "false"
+      },
+      {
+        "source": "war_vt_none_left",
+        "target": "v_clean_tag",
+        "branch": "true"
+      }
+    ]
+  }
+}

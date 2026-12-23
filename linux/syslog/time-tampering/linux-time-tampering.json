@@ -1,0 +1,1446 @@
+{
+  "schema_version": 1,
+  "slug": "linux-time-tampering",
+  "name": "Linux: system time changed or NTP disabled to hide activity",
+  "description": "Use it on a Wazuh alert for the system clock set by hand or time synchronisation switched off on a Linux host: date -s, timedatectl set-time or set-ntp false, hwclock --set, chronyd, ntpd or systemd-timesyncd stopped or disabled, or an auditd clock-change record. It searches the host's last 7 days in Wazuh for sudo and auditd running those commands, auditd's clock-change records by programs that aren't time daemons, changes of the NTP configuration and routine time commands; reads the shell histories, sudo's and systemd-timedated's lines and chronyd's time jumps in the logs, the time daemons running and the time sources configured now, and the NTP servers the host talks to; looks those servers up in VirusTotal; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "clock_set",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(decoder_name:sudo AND NOT data_command:(*AnsiballZ* OR *BECOME\\-SUCCESS* OR *HUP*) AND (data_command:(*\\/date\\ \\-s* OR *\\/date\\ \\-\\-set* OR *\\/date\\ \\-u\\ \\-s* OR *\\/date\\ \\-us\\ *) OR data_command:/.*\\/date.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].*/ OR data_command:(*set\\-time\\ * OR *set\\-ntp\\ false* OR *set\\-ntp\\ 0* OR *set\\-ntp\\ no OR *set\\-ntp\\ off* OR *chronyc\\ settime* OR *chronyc\\ offline* OR *chronyc\\ manual\\ on*) OR (data_command:*hwclock\\ * AND data_command:(*\\ \\-\\-set\\ * OR *\\ \\-\\-set OR *\\ \\-\\-hctosys* OR *\\ \\-s OR *\\ \\-s\\ *)) OR (data_command:(*systemctl\\ * OR *service\\ * OR *update\\-rc.d\\ * OR *chkconfig\\ *) AND data_command:(*\\ stop OR *\\ stop\\ * OR *\\ disable OR *\\ disable\\ * OR *\\ mask OR *\\ mask\\ * OR *\\ kill\\ * OR *\\ off OR *\\ remove) AND data_command:(*chrony* OR *ntp* OR *timesyncd*)) OR (data_command:(*pkill\\ * OR *killall\\ * OR *\\/kill\\ *) AND data_command:(*chronyd* OR *ntpd* OR *timesyncd*)))) OR (data_audit_execve_a0:(date OR *\\/date) AND (data_audit_execve_a1:(\\-s OR \\-\\-set* OR \\-us OR \\-su) OR data_audit_execve_a2:(\\-s OR \\-\\-set*))) OR (data_audit_execve_a0:(timedatectl OR *\\/timedatectl) AND (data_audit_execve_a1:set\\-time OR (data_audit_execve_a1:set\\-ntp AND data_audit_execve_a2:(false OR 0 OR no OR off)))) OR (data_audit_execve_a0:(hwclock OR *\\/hwclock) AND (data_audit_execve_a1:(\\-\\-set OR \\-s OR \\-\\-hctosys) OR data_audit_execve_a2:(\\-\\-set OR \\-s OR \\-\\-hctosys))) OR (data_audit_execve_a0:(chronyc OR *\\/chronyc) AND data_audit_execve_a1:(settime OR offline)) OR (data_audit_execve_a0:(systemctl OR *\\/systemctl) AND data_audit_execve_a1:(stop OR disable OR mask OR kill) AND (data_audit_execve_a2:(chrony* OR ntp* OR systemd\\-timesyncd* OR openntpd*) OR data_audit_execve_a3:(chrony* OR ntp* OR systemd\\-timesyncd* OR openntpd*))) OR (data_audit_execve_a0:(*pkill OR *killall) AND (data_audit_execve_a1:(chronyd OR ntpd OR systemd\\-timesyncd) OR data_audit_execve_a2:(chronyd OR ntpd OR systemd\\-timesyncd)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "clock_syscall",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_audit_key:(*time\\-change* OR *time_change* OR *audit_time_rules*) AND NOT data_audit_exe:(*chronyd* OR *ntpd* OR *timesyncd* OR *timedated* OR *ntpdate* OR *sntp* OR *ptp4l* OR *phc2sys* OR *vmtoolsd* OR *qemu\\-ga* OR *VBoxService* OR *systemd\\/systemd* OR *ossec* OR *dpkg* OR *rpm* OR *bin\\/ln* OR *bin\\/rm* OR *bin\\/mv* OR *bin\\/cp*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ntp_config",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:(550 OR 553 OR 554) AND syscheck_path:(\\/etc\\/chrony* OR \\/etc\\/ntp.conf OR \\/etc\\/ntpsec\\/* OR \\/etc\\/systemd\\/timesyncd.conf* OR \\/etc\\/openntpd\\/* OR \\/etc\\/default\\/ntp* OR \\/etc\\/localtime OR \\/etc\\/adjtime OR \\/etc\\/systemd\\/system\\/*chrony* OR \\/etc\\/systemd\\/system\\/*ntp* OR \\/etc\\/systemd\\/system\\/*timesyncd*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "time_admin",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "decoder_name:sudo AND data_command:(*timedatectl* OR *hwclock* OR *chronyc* OR *ntpdate* OR *sntp\\ * OR *\\/date\\ * OR *systemctl\\ restart\\ chrony* OR *systemctl\\ restart\\ ntp* OR *systemctl\\ start\\ chrony* OR *systemctl\\ start\\ ntp*) AND NOT (data_command:(*\\/date\\ \\-s* OR *\\/date\\ \\-\\-set* OR *\\/date\\ \\-u\\ \\-s* OR *\\/date\\ \\-us\\ *) OR data_command:/.*\\/date.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].*/ OR data_command:(*set\\-time\\ * OR *set\\-ntp\\ false* OR *set\\-ntp\\ 0* OR *set\\-ntp\\ no OR *set\\-ntp\\ off* OR *chronyc\\ settime* OR *chronyc\\ offline* OR *chronyc\\ manual\\ on*) OR (data_command:*hwclock\\ * AND data_command:(*\\ \\-\\-set\\ * OR *\\ \\-\\-set OR *\\ \\-\\-hctosys* OR *\\ \\-s OR *\\ \\-s\\ *)) OR (data_command:(*systemctl\\ * OR *service\\ * OR *update\\-rc.d\\ * OR *chkconfig\\ *) AND data_command:(*\\ stop OR *\\ stop\\ * OR *\\ disable OR *\\ disable\\ * OR *\\ mask OR *\\ mask\\ * OR *\\ kill\\ * OR *\\ off OR *\\ remove) AND data_command:(*chrony* OR *ntp* OR *timesyncd*)) OR (data_command:(*pkill\\ * OR *killall\\ * OR *\\/kill\\ *) AND data_command:(*chronyd* OR *ntpd* OR *timesyncd*)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{root,home/*,var/lib/*,var/www,srv/*,opt/*}/.*_history\"}, {\"key\": \"SearchRegex\", \"value\": \"\\\\bdate\\\\s+(-u\\\\s+)?(-s|-us|-su|--set)\\\\b|\\\\bdate\\\\s+(-u\\\\s+)?[0-9]{8}|\\\\btimedatectl\\\\s+([^;&|]*\\\\s)?set-(time\\\\s|ntp\\\\s+(false|0|no|off)\\\\b)|\\\\bhwclock\\\\s+([^;&|]*\\\\s)?(--set|--hctosys|-s)\\\\b|\\\\bchronyc\\\\s+([^;&|]*\\\\s)?(settime|offline|manual\\\\s+on)\\\\b|\\\\bsystemctl\\\\s+([^;&|]*\\\\s)?(stop|disable|mask|kill)\\\\s+[^;&|]*\\\\b(chrony|chronyd|ntp|ntpd|ntpsec|systemd-timesyncd|openntpd)(\\\\.service)?\\\\b|\\\\bservice\\\\s+(chrony|chronyd|ntp|ntpd|ntpsec|systemd-timesyncd|openntpd)\\\\s+stop\\\\b|\\\\b(pkill|killall)\\\\b[^;&|]*\\\\b(chronyd|ntpd|systemd-timesyncd)\\\\b|\\\\bupdate-rc\\\\.d\\\\s+(chrony|chronyd|ntp|ntpd|ntpsec|systemd-timesyncd|openntpd)\\\\s+(disable|remove)\\\\b\"}, {\"key\": \"WhitelistRegex\", \"value\": \"\\\\bHUP\\\\b|SIGHUP|BECOME-SUCCESS|AnsiballZ\"}]}"
+        }
+      },
+      {
+        "id": "hist_hits",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "logs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/var/log/{auth.log*,secure*,syslog*,messages*,daemon.log*,audit/audit.log*}\"}, {\"key\": \"GrepRegex\", \"value\": \"COMMAND=.*(\\\\bdate\\\\s+(-u\\\\s+)?(-s|-us|-su|--set)\\\\b|\\\\bdate\\\\s+(-u\\\\s+)?[0-9]{8}|\\\\btimedatectl\\\\s+([^;&|]*\\\\s)?set-(time\\\\s|ntp\\\\s+(false|0|no|off)\\\\b)|\\\\bhwclock\\\\s+([^;&|]*\\\\s)?(--set|--hctosys|-s)\\\\b|\\\\bchronyc\\\\s+([^;&|]*\\\\s)?(settime|offline|manual\\\\s+on)\\\\b|\\\\bsystemctl\\\\s+([^;&|]*\\\\s)?(stop|disable|mask|kill)\\\\s+[^;&|]*\\\\b(chrony|chronyd|ntp|ntpd|ntpsec|systemd-timesyncd|openntpd)(\\\\.service)?\\\\b|\\\\bservice\\\\s+(chrony|chronyd|ntp|ntpd|ntpsec|systemd-timesyncd|openntpd)\\\\s+stop\\\\b|\\\\b(pkill|killall)\\\\b[^;&|]*\\\\b(chronyd|ntpd|systemd-timesyncd)\\\\b|\\\\bupdate-rc\\\\.d\\\\s+(chrony|chronyd|ntp|ntpd|ntpsec|systemd-timesyncd|openntpd)\\\\s+(disable|remove)\\\\b)|systemd-timedated\\\\[[0-9]+\\\\]: (Changed local time to|Set NTP to disabled)|Backward time jump detected|(chronyd|ntpd)\\\\[[0-9]+\\\\]: .*exiting|systemd\\\\[1\\\\]: (Stopped|Stopping) .*([Cc]hrony|NTP|[Nn]etwork [Tt]ime|ntpsec|[Tt]ime [Ss]ynchroni)\"}, {\"key\": \"WhitelistRegex\", \"value\": \"\\\\bHUP\\\\b|SIGHUP|BECOME-SUCCESS|AnsiballZ\"}]}"
+        }
+      },
+      {
+        "id": "log_cmd",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "COMMAND="
+        }
+      },
+      {
+        "id": "log_timedated",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "systemd-timedated"
+        }
+      },
+      {
+        "id": "log_backjump",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "Backward time jump"
+        }
+      },
+      {
+        "id": "log_strong",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_cmd",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_timedated",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_backjump",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_other",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "COMMAND="
+        }
+      },
+      {
+        "id": "log_ntp_stops_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "log_other",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "exiting"
+        }
+      },
+      {
+        "id": "log_ntp_stops_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "log_other",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "Stopped"
+        }
+      },
+      {
+        "id": "log_ntp_stops_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "log_other",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "Stopping"
+        }
+      },
+      {
+        "id": "log_ntp_stops",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_ntp_stops_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_ntp_stops_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_ntp_stops_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "jumps",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/var/log/{auth.log*,secure*,syslog*,messages*,daemon.log*,audit/audit.log*}\"}, {\"key\": \"GrepRegex\", \"value\": \"System clock wrong by -?[0-9]{3,}\\\\.|System clock was stepped by -?[0-9]{3,}\\\\.|time reset [+-]?[0-9]{3,}\\\\.|type=TIME_INJOFFSET .*sec=-?[0-9]{3,}\\\\b|Forward time jump detected\"}]}"
+        }
+      },
+      {
+        "id": "big_jumps",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "jumps",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "ntp_conf",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/etc/{chrony.conf,chrony/chrony.conf,chrony/conf.d/*.conf,chrony/sources.d/*.sources,ntp.conf,ntpsec/ntp.conf,systemd/timesyncd.conf,systemd/timesyncd.conf.d/*.conf,openntpd/ntpd.conf}\"}, {\"key\": \"GrepRegex\", \"value\": \"^\\\\s*(server|pool|peer|refclock)\\\\s+\\\\S|^\\\\s*(NTP|FallbackNTP)=\\\\S\"}]}"
+        }
+      },
+      {
+        "id": "ntp_sources",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "ntp_conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "ntp_daemons",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"processRegex\", \"value\": \"^(chronyd|ntpd|ntpsec|openntpd|ptp4l|phc2sys|timemaster)$|^systemd-timesyn\"}]}"
+        }
+      },
+      {
+        "id": "ntp_running",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "ntp_daemons",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "ntp_peers",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"PortRegex\", \"value\": \"^123$\"}, {\"key\": \"ConnectionStatusRegex\", \"value\": \".\"}]}"
+        }
+      },
+      {
+        "id": "ntp_out",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "ntp_peers",
+            "path": "results"
+          },
+          "field": "Rport",
+          "operator": "equals",
+          "compare": "123"
+        }
+      },
+      {
+        "id": "ntp_servers",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ntp_out",
+            "path": "items"
+          },
+          "field": "Raddr",
+          "operator": "not_contains",
+          "compare": "127.0.0."
+        }
+      },
+      {
+        "id": "ntp_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Raddr"
+          }
+        },
+        "foreach": {
+          "node": "ntp_servers",
+          "path": "items"
+        }
+      },
+      {
+        "id": "ntp_vt_bad",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ntp_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "System clock changed or time synchronisation switched off on this host, Wazuh's sudo, auditd and file integrity events over the last 7 days (Wazuh stamps them with its own clock, whatever the host's clock says):\n- sudo or auditd running `date -s`, `timedatectl set-time` or `set-ntp false`, `hwclock --set` or `--hctosys`, `chronyc settime` or `offline`, or stopping, disabling, masking or killing chrony, ntpd or systemd-timesyncd: {{1}}\n- auditd clock-change records (`adjtimex`, `settimeofday`, `clock_settime`, writes of `/etc/localtime`) by a program that isn't a time daemon, a VM agent or a package tool: {{2}}\n- Changes of the NTP configuration, `/etc/localtime`, `/etc/adjtime` or the time daemons' unit links seen by file integrity monitoring, context (configuration management and package upgrades change them too): {{3}}\n- Routine time commands run through sudo (`chronyc makestep`, `hwclock --systohc`, `timedatectl set-timezone`, `ntpdate`, restarting chrony or ntpd), context: {{4}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "clock_set",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "clock_syscall",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "ntp_config",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "time_admin",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "System clock changed, what the host itself shows now:\n- Shell history lines of root, the users and the service accounts setting the clock or switching time synchronisation off: {{1}}\n- sudo `COMMAND=` lines in the host's logs running those commands (they stay when the history is wiped): {{2}}\n- systemd-timedated lines `Changed local time to` or `Set NTP to disabled` (what `timedatectl` did, whoever asked): {{3}}\n- chronyd lines `Backward time jump detected` (the clock was set back under it): {{4}}\n- Clock jumps of 100 seconds or more logged by chrony, ntpd or the kernel's audit records, context (a host without a battery-backed clock, or a VM resumed from suspend, logs them at boot): {{5}}\n- Lines of the time daemons stopping, context (every reboot and upgrade writes them): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "hist_hits",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "log_cmd",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "log_timedated",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "log_backjump",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "big_jumps",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "log_ntp_stops",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "System clock changed, context and next steps:\n- Time daemons running now (chronyd, ntpd, ntpsec, systemd-timesyncd, openntpd, ptp4l; 0 means nothing keeps the clock right): {{1}}\n- Time sources configured now (`server`, `pool`, `peer` and `refclock` lines, timesyncd's `NTP=`; 0 means none): {{2}}\n- NTP servers the host talks to now that VirusTotal engines flag as malicious: {{3}}\n- Earlier cases involving this host: {{4}}\nTo tell maintenance from an attack: read who ran each command (`data_srcuser` in the sudo results, the history file's owner) and when, and ask the owner whether it was planned. If it was not: (1) put the clock right and turn synchronisation back on (`timedatectl set-ntp true`, `systemctl unmask` and `enable --now` chrony or systemd-timesyncd, the NTP configuration restored from configuration management) and check `chronyc tracking`. (2) Work out the window the clock was wrong and by how much, then search this host's logs and Wazuh by Wazuh's own timestamps, not the host's: files and log lines written then carry false times, so re-read file times and authentication logs for that window and look for what was hidden (new users and SSH keys, crontabs and systemd units, programs run from /tmp, deleted or rotated logs). (3) Contain the host, rotate the passwords and keys of the account that ran the commands, and check the other hosts that account reaches for the same commands.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "ntp_running",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "ntp_sources",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "ntp_vt_bad",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "clock_set",
+            "path": "events"
+          },
+          "source2": {
+            "node": "clock_syscall",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_hits",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_strong",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "time-tampering-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1070.006"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1562"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 4080,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "question": "The system clock was set, or time synchronisation switched off, on this Linux host (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "time-tampering-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "clock_set",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "clock_syscall",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "ntp_config",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "time_admin",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "logs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "jumps",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "ntp_conf",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "ntp_daemons",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "ntp_peers",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "log_other",
+        "target": "log_ntp_stops_w1"
+      },
+      {
+        "source": "log_other",
+        "target": "log_ntp_stops_w2"
+      },
+      {
+        "source": "log_other",
+        "target": "log_ntp_stops_w3"
+      },
+      {
+        "source": "log_ntp_stops_w1",
+        "target": "log_ntp_stops"
+      },
+      {
+        "source": "log_ntp_stops_w2",
+        "target": "log_ntp_stops"
+      },
+      {
+        "source": "log_ntp_stops_w3",
+        "target": "log_ntp_stops"
+      },
+      {
+        "source": "history",
+        "target": "hist_hits"
+      },
+      {
+        "source": "logs",
+        "target": "log_cmd"
+      },
+      {
+        "source": "logs",
+        "target": "log_timedated"
+      },
+      {
+        "source": "logs",
+        "target": "log_backjump"
+      },
+      {
+        "source": "log_cmd",
+        "target": "log_strong"
+      },
+      {
+        "source": "log_timedated",
+        "target": "log_strong"
+      },
+      {
+        "source": "log_backjump",
+        "target": "log_strong"
+      },
+      {
+        "source": "logs",
+        "target": "log_other"
+      },
+      {
+        "source": "jumps",
+        "target": "big_jumps"
+      },
+      {
+        "source": "ntp_conf",
+        "target": "ntp_sources"
+      },
+      {
+        "source": "ntp_daemons",
+        "target": "ntp_running"
+      },
+      {
+        "source": "ntp_peers",
+        "target": "ntp_out"
+      },
+      {
+        "source": "ntp_out",
+        "target": "ntp_servers"
+      },
+      {
+        "source": "ntp_servers",
+        "target": "ntp_vt"
+      },
+      {
+        "source": "ntp_vt",
+        "target": "ntp_vt_bad"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "clock_set",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "clock_syscall",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ntp_config",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "time_admin",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "logs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "jumps",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ntp_conf",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ntp_daemons",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ntp_peers",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ntp_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

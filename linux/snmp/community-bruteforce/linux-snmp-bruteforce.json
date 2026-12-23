@@ -1,0 +1,3272 @@
+{
+  "schema_version": 1,
+  "slug": "linux-snmp-bruteforce",
+  "name": "SNMP community guessing and SNMP abuse (snmpd, write access, extend)",
+  "description": "Use it on an SNMP authentication failure or brute-force alert, or a change of the SNMP configuration, on a Linux host running Net-SNMP. It searches the host's Wazuh events for SNMP authentication failures (and a burst of them from outside), the firewall's SNMP lines, changes of `snmpd.conf` adding a write or default community or an extend command, and SNMP guessing tools run through sudo or seen by auditd; when the alert names a source address, its logins on every host and its VirusTotal verdict; reads the SNMP configuration and its persistent store (default and write communities reachable from the network, extend commands), the host's SNMP log lines, the shell histories, guessing tools running and whether snmpd listens on every address. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "snmp_failures",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(predecoder_program_name:(snmpd OR snmptrapd) OR decoder_name:*snmp* OR rule_groups:*snmp*) AND (rule_groups:*authentication_failed* OR full_log:(*authenticationFailure* OR *uthentication?fail* OR *bad?community* OR *nknown?community* OR *REFUSED* OR *nknown?user?name* OR *AUTHFAIL*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "public_burst",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(predecoder_program_name:(snmpd OR snmptrapd) OR decoder_name:*snmp* OR rule_groups:*snmp*) AND (rule_groups:*authentication_failed* OR full_log:(*authenticationFailure* OR *uthentication?fail* OR *bad?community* OR *nknown?community* OR *REFUSED* OR *nknown?user?name* OR *AUTHFAIL*)) AND NOT predecoder_program_name:snmptrapd AND (full_log:*P\\:?\\[* OR _exists_:data_srcip) AND NOT full_log:(*P\\:?\\[10.* OR *P\\:?\\[192.168.* OR *P\\:?\\[127.* OR *P\\:?\\[172.16.* OR *P\\:?\\[172.17.* OR *P\\:?\\[172.18.* OR *P\\:?\\[172.19.* OR *P\\:?\\[172.20.* OR *P\\:?\\[172.21.* OR *P\\:?\\[172.22.* OR *P\\:?\\[172.23.* OR *P\\:?\\[172.24.* OR *P\\:?\\[172.25.* OR *P\\:?\\[172.26.* OR *P\\:?\\[172.27.* OR *P\\:?\\[172.28.* OR *P\\:?\\[172.29.* OR *P\\:?\\[172.30.* OR *P\\:?\\[172.31.*) AND NOT data_srcip:(10.* OR 192.168.* OR 127.* OR 172.16.* OR 172.17.* OR 172.18.* OR 172.19.* OR 172.20.* OR 172.21.* OR 172.22.* OR 172.23.* OR 172.24.* OR 172.25.* OR 172.26.* OR 172.27.* OR 172.28.* OR 172.29.* OR 172.30.* OR 172.31.*)",
+          "timerange": "6h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "fw_snmp",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "full_log:(*DPT\\=161?* OR *DPT\\=162?*) AND full_log:*PROTO\\=UDP*",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "conf_changes",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*syscheck* AND syscheck_path:(*\\/snmp\\/snmpd.conf* OR *\\/snmp\\/snmpd.local.conf* OR *\\/snmp\\/snmpd.conf.d\\/* OR *\\/net\\-snmp\\/snmpd.conf*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "conf_write",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(rule_groups:*syscheck* AND syscheck_path:(*\\/snmp\\/snmpd.conf* OR *\\/snmp\\/snmpd.local.conf* OR *\\/snmp\\/snmpd.conf.d\\/* OR *\\/net\\-snmp\\/snmpd.conf*) AND ((syscheck_diff:(*\\>?rwcommunity* OR *\\>?rwuser* OR *\\>??rwcommunity* OR *\\>??rwuser*) AND NOT syscheck_diff:(*127.0.0.1* OR *localhost*)) OR (syscheck_diff:(*\\>?extend* OR *\\>?exec* OR *\\>?pass*) AND syscheck_diff:(*\\/tmp\\/* OR *\\/dev\\/shm\\/* OR *\\/var\\/tmp\\/* OR *\\/dev\\/tcp\\/* OR *curl* OR *wget* OR *base64* OR *ncat* OR *socat* OR *mkfifo* OR *bash?\\-i* OR *sh?\\-i* OR *python?\\-c* OR *python3?\\-c* OR *perl?\\-e*)))) OR (decoder_name:sudo AND data_command:*snmpd.conf* AND data_command:*\\>* AND NOT data_command:(*127.0.0.1* OR *localhost*) AND (data_command:(*rwcommunity* OR *rwuser*) OR (data_command:(*extend* OR *exec* OR *pass*) AND data_command:(*\\/tmp\\/* OR *\\/dev\\/shm\\/* OR *\\/var\\/tmp\\/* OR *\\/dev\\/tcp\\/* OR *curl* OR *wget* OR *base64* OR *ncat* OR *socat* OR *mkfifo* OR *bash?\\-i* OR *sh?\\-i* OR *python?\\-c* OR *python3?\\-c* OR *perl?\\-e*))))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "snmp_tools",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(decoder_name:sudo AND (data_command:(*onesixtyone* OR *snmp\\-brute* OR *snmpbrute* OR *snmp_login* OR *snmp\\-check* OR *snmpcheck* OR *\\/braa?* OR *nsExtend*) OR (data_command:*hydra* AND data_command:*snmp*))) OR data_audit_execve_a0:(onesixtyone OR *\\/onesixtyone OR braa OR *\\/braa OR snmp\\-check OR snmpcheck OR snmpbrute)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "has_source",
+        "type": "decision",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "src_logins",
+        "type": "event_search",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*authentication_success*",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "src_hit",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "src_logins",
+            "path": "total"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "src_public",
+        "type": "extract",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "kind": "external_ipv4"
+        }
+      },
+      {
+        "id": "src_is_public",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "src_public",
+            "path": "match"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "src_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "ioc": {
+            "node": "src_public",
+            "path": "match"
+          }
+        }
+      },
+      {
+        "id": "conf",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{etc/snmp/snmpd.conf,etc/snmp/snmpd.local.conf,etc/snmp/snmpd.conf.d/*,usr/local/etc/snmp/snmpd.conf,usr/local/share/snmp/snmpd.conf,var/lib/snmp/snmpd.conf,var/lib/net-snmp/snmpd.conf,var/net-snmp/snmpd.conf}\"}, {\"key\": \"GrepRegex\", \"value\": \"(?i)^\\\\s*(rocommunity6?|rwcommunity6?|com2sec6?|rouser|rwuser|createUser|extend(fix)?|exec(fix)?|pass(_persist)?|nsExtend\\\\S*|agentaddress)\\\\s\"}]}"
+        }
+      },
+      {
+        "id": "comm_lines_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "community"
+        }
+      },
+      {
+        "id": "comm_lines_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "com2sec"
+        }
+      },
+      {
+        "id": "comm_lines",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "comm_lines_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "comm_lines_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "default_comm_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "comm_lines",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": " public"
+        }
+      },
+      {
+        "id": "default_comm_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "comm_lines",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": " private"
+        }
+      },
+      {
+        "id": "default_comm_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "comm_lines",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\tpublic"
+        }
+      },
+      {
+        "id": "default_comm_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "comm_lines",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\tprivate"
+        }
+      },
+      {
+        "id": "default_comm",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "default_comm_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "default_comm_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "default_comm_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "default_comm_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "default_noloop",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "default_comm",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "127.0.0.1"
+        }
+      },
+      {
+        "id": "default_nolocal",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "default_noloop",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "localhost"
+        }
+      },
+      {
+        "id": "default_nodebian",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "default_nolocal",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "systemonly"
+        }
+      },
+      {
+        "id": "default_open",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "default_nodebian",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "notConfigUser"
+        }
+      },
+      {
+        "id": "write_lines_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "rwcommunity"
+        }
+      },
+      {
+        "id": "write_lines_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "rwuser"
+        }
+      },
+      {
+        "id": "write_lines",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "write_lines_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "write_lines_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "write_noloop",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "write_lines",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "127.0.0.1"
+        }
+      },
+      {
+        "id": "write_nov6loop",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "write_noloop",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "::1"
+        }
+      },
+      {
+        "id": "rw_open",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "write_nov6loop",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "localhost"
+        }
+      },
+      {
+        "id": "cmd_lines_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "extend"
+        }
+      },
+      {
+        "id": "cmd_lines_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "exec"
+        }
+      },
+      {
+        "id": "cmd_lines_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "pass"
+        }
+      },
+      {
+        "id": "cmd_lines_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "nsExtend"
+        }
+      },
+      {
+        "id": "cmd_lines",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "cmd_lines_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cmd_lines_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cmd_lines_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cmd_lines_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cmd_only",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_lines",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "createUser"
+        }
+      },
+      {
+        "id": "bad_extend_w1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/tmp/"
+        }
+      },
+      {
+        "id": "bad_extend_w2",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "bad_extend_w3",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/var/tmp/"
+        }
+      },
+      {
+        "id": "bad_extend_w4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/dev/tcp/"
+        }
+      },
+      {
+        "id": "bad_extend_w5",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/nc "
+        }
+      },
+      {
+        "id": "bad_extend_w6",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "ncat"
+        }
+      },
+      {
+        "id": "bad_extend_w7",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "socat"
+        }
+      },
+      {
+        "id": "bad_extend_w8",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "curl"
+        }
+      },
+      {
+        "id": "bad_extend_w9",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "wget"
+        }
+      },
+      {
+        "id": "bad_extend_w10",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "base64"
+        }
+      },
+      {
+        "id": "bad_extend_w11",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "python -c"
+        }
+      },
+      {
+        "id": "bad_extend_w12",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "python3 -c"
+        }
+      },
+      {
+        "id": "bad_extend_w13",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "perl -e"
+        }
+      },
+      {
+        "id": "bad_extend_w14",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "bash -i"
+        }
+      },
+      {
+        "id": "bad_extend_w15",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "sh -i"
+        }
+      },
+      {
+        "id": "bad_extend_w16",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "mkfifo"
+        }
+      },
+      {
+        "id": "bad_extend_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "bad_extend_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "bad_extend_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "bad_extend_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "bad_extend_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "bad_extend_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "bad_extend_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "bad_extend_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "bad_extend_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "bad_extend_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "bad_extend_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "bad_extend_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "bad_extend_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "bad_extend_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "bad_extend_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "bad_extend_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "bad_extend_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "bad_extend_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "bad_extend_w15",
+            "path": "items"
+          },
+          "source4": {
+            "node": "bad_extend_w16",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "bad_extend",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "bad_extend_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "bad_extend_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "bad_extend_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "bad_extend_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "persisted_extend",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "cmd_only",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "/var/"
+        }
+      },
+      {
+        "id": "snmp_logs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogHunter",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)(snmpd|snmptrapd|net-snmp).{0,400}(authenticationFailure|authentication fail|bad community|unknown community|unknown user name|REFUSED|AUTHFAIL|nsExtend)\"}]}"
+        }
+      },
+      {
+        "id": "log_fail_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "snmp_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "authenticationFailure"
+        }
+      },
+      {
+        "id": "log_fail_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "snmp_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "authentication fail"
+        }
+      },
+      {
+        "id": "log_fail_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "snmp_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "bad community"
+        }
+      },
+      {
+        "id": "log_fail_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "snmp_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "unknown community"
+        }
+      },
+      {
+        "id": "log_fail_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "snmp_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "unknown user name"
+        }
+      },
+      {
+        "id": "log_fail_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "snmp_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "REFUSED"
+        }
+      },
+      {
+        "id": "log_fail_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "snmp_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "AUTHFAIL"
+        }
+      },
+      {
+        "id": "log_fail_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_fail_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_fail_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_fail_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_fail_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_fail_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_fail_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_fail_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_fail_w7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_fail",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_fail_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_fail_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_sets",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "snmp_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "nsExtend"
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)(onesixtyone|snmp-brute|snmpbrute|snmp_login|snmp-check|snmpcheck|\\\\bbraa\\\\b|hydra.{0,120}snmp|patator.{0,60}snmp|nsExtend|snmpset)\"}]}"
+        }
+      },
+      {
+        "id": "hist_strong_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "onesixtyone"
+        }
+      },
+      {
+        "id": "hist_strong_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "snmp-brute"
+        }
+      },
+      {
+        "id": "hist_strong_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "snmpbrute"
+        }
+      },
+      {
+        "id": "hist_strong_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "snmp_login"
+        }
+      },
+      {
+        "id": "hist_strong_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "snmp-check"
+        }
+      },
+      {
+        "id": "hist_strong_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "snmpcheck"
+        }
+      },
+      {
+        "id": "hist_strong_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "braa"
+        }
+      },
+      {
+        "id": "hist_strong_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "hydra"
+        }
+      },
+      {
+        "id": "hist_strong_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "patator"
+        }
+      },
+      {
+        "id": "hist_strong_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_strong_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_strong_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_strong_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_strong_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_strong_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_strong_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_strong_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_strong_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_strong_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_strong_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_strong_w9",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_strong",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_strong_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_strong_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_strong_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_snmpset",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "snmpset"
+        }
+      },
+      {
+        "id": "hist_ext_set",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_snmpset",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "nsExtend"
+        }
+      },
+      {
+        "id": "procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"processRegex\", \"value\": \"^(onesixtyone|braa|snmpbrute|snmp-brute|snmp-check|snmpcheck)$\"}]}"
+        }
+      },
+      {
+        "id": "running_tools",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "snmp_net",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"ProcessNameRegex\", \"value\": \"^(snmpd|snmptrapd)$\"}, {\"key\": \"ConnectionStatusRegex\", \"value\": \"^(LISTEN|ESTAB|NONE|)$\"}]}"
+        }
+      },
+      {
+        "id": "listen_v4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "snmp_net",
+            "path": "results"
+          },
+          "field": "Laddr",
+          "operator": "equals",
+          "compare": "0.0.0.0"
+        }
+      },
+      {
+        "id": "listen_v6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "snmp_net",
+            "path": "results"
+          },
+          "field": "Laddr",
+          "operator": "equals",
+          "compare": "::"
+        }
+      },
+      {
+        "id": "listen_all",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "listen_v4",
+            "path": "items"
+          },
+          "source2": {
+            "node": "listen_v6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 5330
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "SNMP brute force review (community guessing, write access, SNMP SET abuse) on this host, in Wazuh:\n- SNMP authentication failures (wrong community or user, refused connections), last 24 hours: {{1}}\n- Of them, from addresses that aren't private (a burst of 20 or more in 6 hours is guessing from outside), last 6 hours: {{2}}\n- Firewall lines for SNMP (161 and 162 UDP), last 24 hours: {{3}}\n- Changes of the SNMP configuration files seen by file integrity monitoring, last 7 days: {{4}}\n- Of the changes, write access not bound to the host, or an extend, exec or pass command running a staging-folder program, a downloader, netcat or a shell, added (the diff, or sudo appending it), last 7 days: {{5}}\n- SNMP guessing tools (onesixtyone, braa, snmp-brute, snmp_login, hydra) or an snmpset of nsExtend run through sudo or seen by auditd, last 24 hours: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "snmp_failures",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "public_burst",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "fw_snmp",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "conf_changes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "conf_write",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "snmp_tools",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "SNMP brute force review, what the host itself shows (`snmpd.conf`, its drop-ins and Net-SNMP's persistent store, the logs under /var/log):\n- Default communities (public, private) not bound to the host itself (Debian's systemonly and Red Hat's notConfigUser defaults left out): {{1}}\n- Write access (rwcommunity, rwuser) not bound to the host itself: {{2}}\n- extend, exec or pass commands running a program from a staging folder, a downloader, netcat, socat or a shell one-liner: {{3}}\n- extend or exec rows in the persistent store under /var (rows created over SNMP SET are kept there): {{4}}\n- Log lines about a refused community or user (authenticationFailure traps, REFUSED, unknown user name): {{5}}\n- Log lines naming nsExtend (an SNMP SET of NET-SNMP-EXTEND-MIB): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "default_open",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "rw_open",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "bad_extend",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "persisted_extend",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "log_fail",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "log_sets",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 3460
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "SNMP brute force review, this host as a guesser, exposure, the source address and next steps:\n- SNMP guessing tools (onesixtyone, braa, snmp-brute, snmp_login, hydra or patator against SNMP) in the shell histories: {{1}}\n- snmpset commands of nsExtend in the shell histories (they make snmpd run a command): {{2}}\n- SNMP guessing tools running now: {{3}}\n- snmpd or snmptrapd sockets on every address (reachable from other hosts): {{4}}\n- Successful logins from the alert's public source address on any of this customer's hosts, last 24 hours: {{5}}\n- VirusTotal engines that flag the alert's source address as malicious: {{6}}\nIf SNMP was guessed or abused: (1) treat every community in `snmpd.conf` as known to the attacker: replace them with long random ones, remove public and private, drop rwcommunity and rwuser unless a tool truly writes, and move to SNMPv3 with authPriv users. (2) Remove every extend, exec or pass line nobody added on purpose from `snmpd.conf` and from the persistent store `/var/lib/snmp/snmpd.conf` (with snmpd stopped), restart snmpd, and read what the commands ran: the files they wrote, the processes and crontab of the snmp account (Debian-snmp) and new SSH keys. (3) Bind snmpd to the management network (`agentAddress`) and allow 161/udp only from the monitoring servers at the firewall. (4) A MIB dump exposes the process table, the software and the users: rotate any password or token that appears on a command line of this host and review logins since the first failure. (5) Block the source address and search the other hosts for SNMP failures and logins from it. A monitoring server polling with an old community, or an approved scanner, is closed as benign once its owner confirms it.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "hist_strong",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "hist_ext_set",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "running_tools",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "listen_all",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "src_logins",
+            "optional": true,
+            "default": "not read (no public source address on the alert)",
+            "path": "total"
+          },
+          "value6": {
+            "node": "src_vt",
+            "optional": true,
+            "default": "not looked up (no public source address on the alert)",
+            "path": "last_analysis_stats.malicious"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 1080
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 5500
+        },
+        "inputs": {
+          "source1": {
+            "node": "conf_write",
+            "path": "events"
+          },
+          "source2": {
+            "node": "snmp_tools",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "default_open",
+            "path": "items"
+          },
+          "source2": {
+            "node": "rw_open",
+            "path": "items"
+          },
+          "source3": {
+            "node": "bad_extend",
+            "path": "items"
+          },
+          "source4": {
+            "node": "persisted_extend",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 3630
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_strong",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_ext_set",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_sets",
+            "path": "items"
+          },
+          "source4": {
+            "node": "running_tools",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "snmp-bruteforce-or-abuse-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1110"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1602.001"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6480,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Evidence of SNMP community guessing or abuse (a burst of failures from outside, a default or write community reachable from the network, an extend command or SNMP SET, a guessing tool, a login from the guessing address) was found on this Linux host (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 7280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "snmp-bruteforce-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "burst",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 5670
+        },
+        "inputs": {
+          "value": {
+            "node": "public_burst",
+            "path": "total"
+          },
+          "operator": "greater_than",
+          "compare": "19"
+        }
+      },
+      {
+        "id": "burst_clear",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 5840
+        },
+        "inputs": {
+          "value": {
+            "node": "public_burst",
+            "path": "total"
+          },
+          "operator": "less_than",
+          "compare": "20"
+        }
+      },
+      {
+        "id": "src_clear",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 3800
+        },
+        "inputs": {
+          "value": {
+            "node": "src_logins",
+            "path": "total"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "src_settled",
+        "type": "join",
+        "position": {
+          "x": 3680,
+          "y": 1420
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 3280,
+          "y": 3970
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 1590
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "snmp_failures",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "public_burst",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "fw_snmp",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "conf_changes",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "conf_write",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "snmp_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "conf",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "snmp_logs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "snmp_net",
+        "branch": "true"
+      },
+      {
+        "source": "conf",
+        "target": "comm_lines_w1"
+      },
+      {
+        "source": "conf",
+        "target": "comm_lines_w2"
+      },
+      {
+        "source": "comm_lines_w1",
+        "target": "comm_lines"
+      },
+      {
+        "source": "comm_lines_w2",
+        "target": "comm_lines"
+      },
+      {
+        "source": "comm_lines",
+        "target": "default_comm_w1"
+      },
+      {
+        "source": "comm_lines",
+        "target": "default_comm_w2"
+      },
+      {
+        "source": "comm_lines",
+        "target": "default_comm_w3"
+      },
+      {
+        "source": "comm_lines",
+        "target": "default_comm_w4"
+      },
+      {
+        "source": "default_comm_w1",
+        "target": "default_comm"
+      },
+      {
+        "source": "default_comm_w2",
+        "target": "default_comm"
+      },
+      {
+        "source": "default_comm_w3",
+        "target": "default_comm"
+      },
+      {
+        "source": "default_comm_w4",
+        "target": "default_comm"
+      },
+      {
+        "source": "conf",
+        "target": "write_lines_w1"
+      },
+      {
+        "source": "conf",
+        "target": "write_lines_w2"
+      },
+      {
+        "source": "write_lines_w1",
+        "target": "write_lines"
+      },
+      {
+        "source": "write_lines_w2",
+        "target": "write_lines"
+      },
+      {
+        "source": "conf",
+        "target": "cmd_lines_w1"
+      },
+      {
+        "source": "conf",
+        "target": "cmd_lines_w2"
+      },
+      {
+        "source": "conf",
+        "target": "cmd_lines_w3"
+      },
+      {
+        "source": "conf",
+        "target": "cmd_lines_w4"
+      },
+      {
+        "source": "cmd_lines_w1",
+        "target": "cmd_lines"
+      },
+      {
+        "source": "cmd_lines_w2",
+        "target": "cmd_lines"
+      },
+      {
+        "source": "cmd_lines_w3",
+        "target": "cmd_lines"
+      },
+      {
+        "source": "cmd_lines_w4",
+        "target": "cmd_lines"
+      },
+      {
+        "source": "cmd_only",
+        "target": "bad_extend_w1"
+      },
+      {
+        "source": "cmd_only",
+        "target": "bad_extend_w2"
+      },
+      {
+        "source": "cmd_only",
+        "target": "bad_extend_w3"
+      },
+      {
+        "source": "cmd_only",
+        "target": "bad_extend_w4"
+      },
+      {
+        "source": "cmd_only",
+        "target": "bad_extend_w5"
+      },
+      {
+        "source": "cmd_only",
+        "target": "bad_extend_w6"
+      },
+      {
+        "source": "cmd_only",
+        "target": "bad_extend_w7"
+      },
+      {
+        "source": "cmd_only",
+        "target": "bad_extend_w8"
+      },
+      {
+        "source": "cmd_only",
+        "target": "bad_extend_w9"
+      },
+      {
+        "source": "cmd_only",
+        "target": "bad_extend_w10"
+      },
+      {
+        "source": "cmd_only",
+        "target": "bad_extend_w11"
+      },
+      {
+        "source": "cmd_only",
+        "target": "bad_extend_w12"
+      },
+      {
+        "source": "cmd_only",
+        "target": "bad_extend_w13"
+      },
+      {
+        "source": "cmd_only",
+        "target": "bad_extend_w14"
+      },
+      {
+        "source": "cmd_only",
+        "target": "bad_extend_w15"
+      },
+      {
+        "source": "cmd_only",
+        "target": "bad_extend_w16"
+      },
+      {
+        "source": "bad_extend_w1",
+        "target": "bad_extend_m1_1"
+      },
+      {
+        "source": "bad_extend_w2",
+        "target": "bad_extend_m1_1"
+      },
+      {
+        "source": "bad_extend_w3",
+        "target": "bad_extend_m1_1"
+      },
+      {
+        "source": "bad_extend_w4",
+        "target": "bad_extend_m1_1"
+      },
+      {
+        "source": "bad_extend_w5",
+        "target": "bad_extend_m1_2"
+      },
+      {
+        "source": "bad_extend_w6",
+        "target": "bad_extend_m1_2"
+      },
+      {
+        "source": "bad_extend_w7",
+        "target": "bad_extend_m1_2"
+      },
+      {
+        "source": "bad_extend_w8",
+        "target": "bad_extend_m1_2"
+      },
+      {
+        "source": "bad_extend_w9",
+        "target": "bad_extend_m1_3"
+      },
+      {
+        "source": "bad_extend_w10",
+        "target": "bad_extend_m1_3"
+      },
+      {
+        "source": "bad_extend_w11",
+        "target": "bad_extend_m1_3"
+      },
+      {
+        "source": "bad_extend_w12",
+        "target": "bad_extend_m1_3"
+      },
+      {
+        "source": "bad_extend_w13",
+        "target": "bad_extend_m1_4"
+      },
+      {
+        "source": "bad_extend_w14",
+        "target": "bad_extend_m1_4"
+      },
+      {
+        "source": "bad_extend_w15",
+        "target": "bad_extend_m1_4"
+      },
+      {
+        "source": "bad_extend_w16",
+        "target": "bad_extend_m1_4"
+      },
+      {
+        "source": "bad_extend_m1_1",
+        "target": "bad_extend"
+      },
+      {
+        "source": "bad_extend_m1_2",
+        "target": "bad_extend"
+      },
+      {
+        "source": "bad_extend_m1_3",
+        "target": "bad_extend"
+      },
+      {
+        "source": "bad_extend_m1_4",
+        "target": "bad_extend"
+      },
+      {
+        "source": "snmp_logs",
+        "target": "log_fail_w1"
+      },
+      {
+        "source": "snmp_logs",
+        "target": "log_fail_w2"
+      },
+      {
+        "source": "snmp_logs",
+        "target": "log_fail_w3"
+      },
+      {
+        "source": "snmp_logs",
+        "target": "log_fail_w4"
+      },
+      {
+        "source": "snmp_logs",
+        "target": "log_fail_w5"
+      },
+      {
+        "source": "snmp_logs",
+        "target": "log_fail_w6"
+      },
+      {
+        "source": "snmp_logs",
+        "target": "log_fail_w7"
+      },
+      {
+        "source": "log_fail_w1",
+        "target": "log_fail_m1_1"
+      },
+      {
+        "source": "log_fail_w2",
+        "target": "log_fail_m1_1"
+      },
+      {
+        "source": "log_fail_w3",
+        "target": "log_fail_m1_1"
+      },
+      {
+        "source": "log_fail_w4",
+        "target": "log_fail_m1_1"
+      },
+      {
+        "source": "log_fail_w5",
+        "target": "log_fail_m1_2"
+      },
+      {
+        "source": "log_fail_w6",
+        "target": "log_fail_m1_2"
+      },
+      {
+        "source": "log_fail_w7",
+        "target": "log_fail_m1_2"
+      },
+      {
+        "source": "log_fail_m1_1",
+        "target": "log_fail"
+      },
+      {
+        "source": "log_fail_m1_2",
+        "target": "log_fail"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w1"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w2"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w3"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w4"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w5"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w6"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w7"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w8"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w9"
+      },
+      {
+        "source": "hist_strong_w1",
+        "target": "hist_strong_m1_1"
+      },
+      {
+        "source": "hist_strong_w2",
+        "target": "hist_strong_m1_1"
+      },
+      {
+        "source": "hist_strong_w3",
+        "target": "hist_strong_m1_1"
+      },
+      {
+        "source": "hist_strong_w4",
+        "target": "hist_strong_m1_1"
+      },
+      {
+        "source": "hist_strong_w5",
+        "target": "hist_strong_m1_2"
+      },
+      {
+        "source": "hist_strong_w6",
+        "target": "hist_strong_m1_2"
+      },
+      {
+        "source": "hist_strong_w7",
+        "target": "hist_strong_m1_2"
+      },
+      {
+        "source": "hist_strong_w8",
+        "target": "hist_strong_m1_2"
+      },
+      {
+        "source": "hist_strong_w9",
+        "target": "hist_strong_m1_3"
+      },
+      {
+        "source": "hist_strong_m1_1",
+        "target": "hist_strong"
+      },
+      {
+        "source": "hist_strong_m1_2",
+        "target": "hist_strong"
+      },
+      {
+        "source": "hist_strong_m1_3",
+        "target": "hist_strong"
+      },
+      {
+        "source": "is_linux",
+        "target": "has_source",
+        "branch": "true"
+      },
+      {
+        "source": "src_is_public",
+        "target": "src_logins",
+        "branch": "true"
+      },
+      {
+        "source": "src_logins",
+        "target": "src_hit"
+      },
+      {
+        "source": "has_source",
+        "target": "src_public",
+        "branch": "true"
+      },
+      {
+        "source": "src_public",
+        "target": "src_is_public"
+      },
+      {
+        "source": "src_is_public",
+        "target": "src_vt",
+        "branch": "true"
+      },
+      {
+        "source": "default_comm",
+        "target": "default_noloop"
+      },
+      {
+        "source": "default_noloop",
+        "target": "default_nolocal"
+      },
+      {
+        "source": "default_nolocal",
+        "target": "default_nodebian"
+      },
+      {
+        "source": "default_nodebian",
+        "target": "default_open"
+      },
+      {
+        "source": "write_lines",
+        "target": "write_noloop"
+      },
+      {
+        "source": "write_noloop",
+        "target": "write_nov6loop"
+      },
+      {
+        "source": "write_nov6loop",
+        "target": "rw_open"
+      },
+      {
+        "source": "cmd_lines",
+        "target": "cmd_only"
+      },
+      {
+        "source": "cmd_only",
+        "target": "persisted_extend"
+      },
+      {
+        "source": "snmp_logs",
+        "target": "log_sets"
+      },
+      {
+        "source": "history",
+        "target": "hist_snmpset"
+      },
+      {
+        "source": "hist_snmpset",
+        "target": "hist_ext_set"
+      },
+      {
+        "source": "procs",
+        "target": "running_tools"
+      },
+      {
+        "source": "snmp_net",
+        "target": "listen_v4"
+      },
+      {
+        "source": "snmp_net",
+        "target": "listen_v6"
+      },
+      {
+        "source": "listen_v4",
+        "target": "listen_all"
+      },
+      {
+        "source": "listen_v6",
+        "target": "listen_all"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "public_burst",
+        "target": "burst"
+      },
+      {
+        "source": "public_burst",
+        "target": "burst_clear"
+      },
+      {
+        "source": "burst",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "burst_clear",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "src_logins",
+        "target": "src_clear"
+      },
+      {
+        "source": "has_source",
+        "target": "src_settled",
+        "branch": "false"
+      },
+      {
+        "source": "src_is_public",
+        "target": "src_settled",
+        "branch": "false"
+      },
+      {
+        "source": "src_clear",
+        "target": "src_settled",
+        "branch": "true"
+      },
+      {
+        "source": "src_settled",
+        "target": "v_clean_tag"
+      },
+      {
+        "source": "src_hit",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "snmp_failures",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "public_burst",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "fw_snmp",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "conf_changes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "conf_write",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "snmp_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "src_logins",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "src_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "conf",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "snmp_logs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "snmp_net",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}
