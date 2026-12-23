@@ -1,0 +1,2658 @@
+{
+  "schema_version": 1,
+  "slug": "windows-security-4769-delegation-abuse",
+  "name": "Security 4769: Kerberos delegation abuse (S4U tickets, RBCD)",
+  "description": "Use it on a Kerberos delegation alert: a service ticket requested through S4U2Proxy (Security 4769 with transited services), resource-based constrained delegation written on a computer (5136), or Rubeus s4u, getST or KrbRelayUp on a workstation. It reads the host's Wazuh events and its own Security log for S4U2Proxy tickets impersonating an administrative account, msDS-AllowedToActOnBehalfOfOtherIdentity being added, and computer accounts created in the last 7 days that then delegated a ticket; finds the tools on command lines, in PowerShell script blocks and running now (looked up in VirusTotal), and their tickets on disk; and notes the host's domain role. It posts the findings and how to undo the delegation, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. A web server's constrained delegation of ordinary users, domain joins and S4U scheduled tasks stay quiet. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "s4u_proxy",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4769 AND data_win_eventdata_transmittedServices:* AND NOT data_win_eventdata_transmittedServices:\\-",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "s4u_privileged",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4769 AND data_win_eventdata_transmittedServices:* AND NOT data_win_eventdata_transmittedServices:\\- AND data_win_eventdata_targetUserName:(*dmin* OR *DMIN* OR adm\\-* OR adm_* OR adm.* OR ADM\\-* OR ADM_* OR *\\-adm@* OR *_adm@* OR *.adm@* OR *\\-ADM@* OR *_ADM@*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "rbcd_write",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:5136 AND data_win_eventdata_attributeLDAPDisplayName:(msDS-AllowedToActOnBehalfOfOtherIdentity OR msds-allowedtoactonbehalfofotheridentity OR MSDS-ALLOWEDTOACTONBEHALFOFOTHERIDENTITY) AND NOT data_win_eventdata_operationType:%%14675",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "new_machines",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4741",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "deleg_tools",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:(1 OR 4688) AND (data_win_eventdata_commandLine:(*s4u?\\/* OR *S4U?\\/* OR *\\/impersonateuser\\:* OR *\\/ImpersonateUser\\:* OR *getST.py* OR *getst.py* OR *getST.exe* OR *getst.exe* OR *impacket\\-getST* OR *\\-impersonate?* OR *\\-Impersonate?* OR *rbcd.py* OR *rbcd.exe* OR *addcomputer.py* OR *addcomputer.exe* OR *New-MachineAccount* OR *new-machineaccount* OR *KrbRelayUp* OR *krbrelayup* OR *KRBRELAYUP* OR *StandIn.exe* OR *standin.exe* OR *Set-DomainRBCD* OR *set-domainrbcd*) OR (data_win_eventdata_commandLine:(*Set-DomainObject* OR *set-domainobject*) AND data_win_eventdata_commandLine:(*AllowedToActOnBehalfOfOtherIdentity* OR *allowedtoactonbehalfofotheridentity*)))) OR (data_win_system_eventID:4104 AND (data_win_eventdata_scriptBlockText:(*s4u?\\/* OR *S4U?\\/* OR *\\/impersonateuser\\:* OR *\\/ImpersonateUser\\:* OR *getST.py* OR *getst.py* OR *getST.exe* OR *getst.exe* OR *impacket\\-getST* OR *\\-impersonate?* OR *\\-Impersonate?* OR *rbcd.py* OR *rbcd.exe* OR *addcomputer.py* OR *addcomputer.exe* OR *New-MachineAccount* OR *new-machineaccount* OR *KrbRelayUp* OR *krbrelayup* OR *KRBRELAYUP* OR *StandIn.exe* OR *standin.exe* OR *Set-DomainRBCD* OR *set-domainrbcd*) OR (data_win_eventdata_scriptBlockText:(*Set-DomainObject* OR *set-domainobject*) AND data_win_eventdata_scriptBlockText:(*AllowedToActOnBehalfOfOtherIdentity* OR *allowedtoactonbehalfofotheridentity*))))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "s_priv_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "s4u_privileged",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_serviceName",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "s_priv_x",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "{{1}} to {{2}} through {{3}}",
+          "value1": {
+            "item": "data_win_eventdata_targetUserName"
+          },
+          "value2": {
+            "item": "data_win_eventdata_serviceName"
+          },
+          "value3": {
+            "item": "data_win_eventdata_transmittedServices"
+          },
+          "blank": "-"
+        },
+        "foreach": {
+          "node": "s_priv_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "s_rbcd_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "rbcd_write",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_attributeLDAPDisplayName",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "s_rbcd_x",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "by {{1}} on {{2}}",
+          "value1": {
+            "item": "data_win_eventdata_subjectUserName"
+          },
+          "value2": {
+            "item": "data_win_eventdata_objectDN"
+          },
+          "blank": "-"
+        },
+        "foreach": {
+          "node": "s_rbcd_rows",
+          "path": "items"
+        }
+      },
+      {
+        "id": "s_machines",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "new_machines",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_targetUserName",
+          "operator": "contains",
+          "compare": "$"
+        }
+      },
+      {
+        "id": "s_machine_s4u",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "s4u_proxy",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_transmittedServices",
+          "operator": "contains",
+          "compare": {
+            "item": "data_win_eventdata_targetUserName"
+          }
+        },
+        "foreach": {
+          "node": "s_machines",
+          "path": "items"
+        }
+      },
+      {
+        "id": "s_machines_used",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "s_machine_s4u",
+            "path": "items"
+          },
+          "field": "count",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "sec_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(4769|5136|4741)$\"}]}"
+        }
+      },
+      {
+        "id": "e_s4u",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.TransmittedServices",
+          "operator": "contains",
+          "compare": "@"
+        }
+      },
+      {
+        "id": "e_s4u_admin_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "e_s4u",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "admin"
+        }
+      },
+      {
+        "id": "e_s4u_admin_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "e_s4u",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "adm-"
+        }
+      },
+      {
+        "id": "e_s4u_admin_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "e_s4u",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "adm_"
+        }
+      },
+      {
+        "id": "e_s4u_admin_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "e_s4u",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "adm."
+        }
+      },
+      {
+        "id": "e_s4u_admin_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "e_s4u",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "-adm@"
+        }
+      },
+      {
+        "id": "e_s4u_admin_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "e_s4u",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "_adm@"
+        }
+      },
+      {
+        "id": "e_s4u_admin_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "e_s4u",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": ".adm@"
+        }
+      },
+      {
+        "id": "e_s4u_admin_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_s4u_admin_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_s4u_admin_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_s4u_admin_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "e_s4u_admin_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_s4u_admin_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_s4u_admin_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_s4u_admin_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_s4u_admin_w7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_s4u_admin",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_s4u_admin_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_s4u_admin_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_admin_x",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "{{1}} to {{2}} through {{3}}",
+          "value1": {
+            "item": "EventData.TargetUserName"
+          },
+          "value2": {
+            "item": "EventData.ServiceName"
+          },
+          "value3": {
+            "item": "EventData.TransmittedServices"
+          },
+          "blank": "-"
+        },
+        "foreach": {
+          "node": "e_s4u_admin",
+          "path": "items"
+        }
+      },
+      {
+        "id": "e_rbcd_attr",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.AttributeLDAPDisplayName",
+          "operator": "contains",
+          "compare": "allowedtoactonbehalfofotheridentity"
+        }
+      },
+      {
+        "id": "e_rbcd",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "e_rbcd_attr",
+            "path": "items"
+          },
+          "field": "EventData.OperationType",
+          "operator": "not_contains",
+          "compare": "14675"
+        }
+      },
+      {
+        "id": "e_rbcd_x",
+        "type": "format",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "by {{1}} on {{2}}",
+          "value1": {
+            "item": "EventData.SubjectUserName"
+          },
+          "value2": {
+            "item": "EventData.ObjectDN"
+          },
+          "blank": "-"
+        },
+        "foreach": {
+          "node": "e_rbcd",
+          "path": "items"
+        }
+      },
+      {
+        "id": "e_new",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "4741"
+        }
+      },
+      {
+        "id": "e_machines",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "e_new",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "$"
+        }
+      },
+      {
+        "id": "e_machine_s4u",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.TransmittedServices",
+          "operator": "contains",
+          "compare": {
+            "item": "EventData.TargetUserName"
+          }
+        },
+        "foreach": {
+          "node": "e_machines",
+          "path": "items"
+        }
+      },
+      {
+        "id": "e_machines_used",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "e_machine_s4u",
+            "path": "items"
+          },
+          "field": "count",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "scripts",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.PowershellScriptblock",
+          "parameters": "{\"env\": [{\"key\": \"SearchStrings\", \"value\": \"(?i)(s4u /|/impersonateuser:|getst\\\\.(py|exe)|rbcd\\\\.py|addcomputer\\\\.py|new-machineaccount|krbrelayup|standin\\\\.exe|set-domainrbcd|allowedtoactonbehalfofotheridentity)\"}, {\"key\": \"LogLevel\", \"value\": \"All\"}]}"
+        }
+      },
+      {
+        "id": "sb_words_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "s4u /"
+        }
+      },
+      {
+        "id": "sb_words_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "/impersonateuser:"
+        }
+      },
+      {
+        "id": "sb_words_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "getst.py"
+        }
+      },
+      {
+        "id": "sb_words_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "getst.exe"
+        }
+      },
+      {
+        "id": "sb_words_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "rbcd.py"
+        }
+      },
+      {
+        "id": "sb_words_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "addcomputer.py"
+        }
+      },
+      {
+        "id": "sb_words_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "new-machineaccount"
+        }
+      },
+      {
+        "id": "sb_words_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "krbrelayup"
+        }
+      },
+      {
+        "id": "sb_words_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "standin.exe"
+        }
+      },
+      {
+        "id": "sb_words_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "set-domainrbcd"
+        }
+      },
+      {
+        "id": "sb_words_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "sb_words_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sb_words_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sb_words_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sb_words_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sb_words_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "sb_words_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sb_words_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sb_words_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sb_words_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sb_words_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source1": {
+            "node": "sb_words_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sb_words_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sb_words",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "sb_words_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sb_words_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sb_words_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sb_attr",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "scripts",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "allowedtoactonbehalfofotheridentity"
+        }
+      },
+      {
+        "id": "sb_pv_write",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sb_attr",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "set-domainobject"
+        }
+      },
+      {
+        "id": "sb_hits",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "sb_words",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sb_pv_write",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "processes",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "tools_now_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "s4u /"
+        }
+      },
+      {
+        "id": "tools_now_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "/impersonateuser:"
+        }
+      },
+      {
+        "id": "tools_now_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "getst.py"
+        }
+      },
+      {
+        "id": "tools_now_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "getst.exe"
+        }
+      },
+      {
+        "id": "tools_now_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "rbcd.py"
+        }
+      },
+      {
+        "id": "tools_now_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "addcomputer.py"
+        }
+      },
+      {
+        "id": "tools_now_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "new-machineaccount"
+        }
+      },
+      {
+        "id": "tools_now_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "krbrelayup"
+        }
+      },
+      {
+        "id": "tools_now_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "standin.exe"
+        }
+      },
+      {
+        "id": "tools_now_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "processes",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "set-domainrbcd"
+        }
+      },
+      {
+        "id": "tools_now_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_now_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_now_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_now_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_now_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_now_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_now_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_now_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_now_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "tools_now_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_now_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_now_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_now_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_now",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_now_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_now_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "tools_now_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "tools_hashed",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_now",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "tools_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "tools_hashed",
+          "path": "items"
+        }
+      },
+      {
+        "id": "tools_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "tool_files",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Usn",
+          "parameters": "{\"env\": [{\"key\": \"FileNameRegex\", \"value\": \"(?i)(^rubeus|^krbrelayup|^standin(\\\\.|_v)|^powermad\\\\.ps1$|^getst\\\\.(py|exe)$|^rbcd\\\\.py$|^addcomputer\\\\.py$|\\\\.kirbi$|\\\\.ccache$)\"}]}"
+        }
+      },
+      {
+        "id": "files_named",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "tool_files",
+            "path": "results"
+          },
+          "field": "Filename",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "files_written",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "files_named",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "not_contains",
+          "compare": "\\INetCache\\"
+        }
+      },
+      {
+        "id": "file_path_x",
+        "type": "format",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "{{1}}",
+          "value1": {
+            "item": "OSPath"
+          },
+          "blank": "-"
+        },
+        "foreach": {
+          "node": "files_written",
+          "path": "items"
+        }
+      },
+      {
+        "id": "file_paths",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "file_path_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "domain_role",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.DomainRole",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Kerberos delegation abuse review (Security 4769 S4U2Proxy, 5136, 4741) of this host in Wazuh:\n- S4U2Proxy service tickets (a service asking for a ticket as a user, transited services set), last 24 hours: {{1}}. A web server delegating its users to SQL Server does this all day: context\n- Of them impersonating an administrative account (Administrator, *admin*, adm- or -adm): {{2}}. Delegation as an administrator is what Rubeus s4u, getST and KrbRelayUp are run for. The first (user, service, delegating account): {{3}}\n- Resource-based constrained delegation written on a computer (5136, msDS-AllowedToActOnBehalfOfOtherIdentity added), last 7 days: {{4}}; the latest {{5}}\n- Computer accounts created in the last 7 days that then delegated an S4U2Proxy ticket (the MachineAccountQuota RBCD chain: addcomputer.py or New-MachineAccount, then rbcd.py and getST): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "s4u_proxy",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "s4u_privileged",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "s_priv_x",
+            "optional": true,
+            "default": "",
+            "path": "items.0.text"
+          },
+          "value4": {
+            "node": "rbcd_write",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "s_rbcd_x",
+            "optional": true,
+            "default": "",
+            "path": "items.0.text"
+          },
+          "value6": {
+            "node": "s_machines_used",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "The same review in this host's own Security log (a domain controller keeps what Wazuh may not have received):\n- S4U2Proxy service tickets: {{1}}\n- Of them impersonating an administrative account: {{2}}; the first (user, service, delegating account): {{3}}\n- msDS-AllowedToActOnBehalfOfOtherIdentity added (5136): {{4}}; the latest {{5}}\n- Computer accounts created (4741) that then delegated an S4U2Proxy ticket: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "e_s4u",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "e_s4u_admin",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "e_admin_x",
+            "optional": true,
+            "default": "",
+            "path": "items.0.text"
+          },
+          "value4": {
+            "node": "e_rbcd",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "e_rbcd_x",
+            "optional": true,
+            "default": "",
+            "path": "items.-1.text"
+          },
+          "value6": {
+            "node": "e_machines_used",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Context and next steps for the Kerberos delegation abuse review:\n- This host's domain role: {{1}}. A domain controller issued the tickets: don't contain it (that takes the domain down); contain the workstation the tools ran on, from its own alert\n- Delegation abuse tools (Rubeus s4u, getST, rbcd.py, addcomputer.py, New-MachineAccount, KrbRelayUp, StandIn, PowerView writing RBCD) on a command line or in a script block in Wazuh, last 7 days: {{3}}; in this host's PowerShell log: {{4}}\n- Those tools running on this host now: {{5}}, of which VirusTotal engines flag as malicious: {{6}}\n- Files of the tools or Kerberos tickets written to disk (Rubeus, KrbRelayUp, StandIn, Powermad, getST, `.kirbi` or `.ccache`), in the NTFS change journal: {{2}}\nIf delegation abuse is confirmed: clear msDS-AllowedToActOnBehalfOfOtherIdentity on the target computer (Set-ADComputer <target> -PrincipalsAllowedToDelegateToAccount $null), disable and delete the computer account that delegated, reset the password of the account that created it or wrote the attribute, and treat the target computer as compromised by the impersonated user (look for its logons, 4624 with that user, since the ticket). Set ms-DS-MachineAccountQuota to 0, mark administrative accounts 'Account is sensitive and cannot be delegated' or put them in Protected Users, and review every account trusted for delegation.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "domain_role",
+            "optional": true,
+            "default": "",
+            "path": "results.0.DomainRole"
+          },
+          "value2": {
+            "node": "file_paths",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "deleg_tools",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "sb_hits",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "tools_now",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "tools_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "s4u_privileged",
+            "path": "events"
+          },
+          "source2": {
+            "node": "rbcd_write",
+            "path": "events"
+          },
+          "source3": {
+            "node": "s_machines_used",
+            "path": "items"
+          },
+          "source4": {
+            "node": "deleg_tools",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_s4u_admin",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_rbcd",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_machines_used",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "sb_hits",
+            "path": "items"
+          },
+          "source2": {
+            "node": "tools_now",
+            "path": "items"
+          },
+          "source3": {
+            "node": "files_written",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "kerberos-delegation-abuse-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1558"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1134.001"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 4480,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Kerberos delegation abuse evidence was found (S4U tickets as an administrator, RBCD written, or the tools: see the findings comments). If this host is the domain controller that issued the tickets, don't contain it: contain the workstation the tools ran on from its own alert and open a case here. What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 910
+        },
+        "inputs": {
+          "tag": "kerberos-delegation-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "s4u_proxy",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "s4u_privileged",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "rbcd_write",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "new_machines",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "deleg_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sec_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "scripts",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "processes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tool_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "domain_role",
+        "branch": "true"
+      },
+      {
+        "source": "s4u_privileged",
+        "target": "s_priv_rows"
+      },
+      {
+        "source": "s_priv_rows",
+        "target": "s_priv_x"
+      },
+      {
+        "source": "rbcd_write",
+        "target": "s_rbcd_rows"
+      },
+      {
+        "source": "s_rbcd_rows",
+        "target": "s_rbcd_x"
+      },
+      {
+        "source": "new_machines",
+        "target": "s_machines"
+      },
+      {
+        "source": "s4u_proxy",
+        "target": "s_machine_s4u"
+      },
+      {
+        "source": "s_machines",
+        "target": "s_machine_s4u"
+      },
+      {
+        "source": "s_machine_s4u",
+        "target": "s_machines_used"
+      },
+      {
+        "source": "sec_log",
+        "target": "e_s4u"
+      },
+      {
+        "source": "e_s4u",
+        "target": "e_s4u_admin_w1"
+      },
+      {
+        "source": "e_s4u",
+        "target": "e_s4u_admin_w2"
+      },
+      {
+        "source": "e_s4u",
+        "target": "e_s4u_admin_w3"
+      },
+      {
+        "source": "e_s4u",
+        "target": "e_s4u_admin_w4"
+      },
+      {
+        "source": "e_s4u",
+        "target": "e_s4u_admin_w5"
+      },
+      {
+        "source": "e_s4u",
+        "target": "e_s4u_admin_w6"
+      },
+      {
+        "source": "e_s4u",
+        "target": "e_s4u_admin_w7"
+      },
+      {
+        "source": "e_s4u_admin_w1",
+        "target": "e_s4u_admin_m1_1"
+      },
+      {
+        "source": "e_s4u_admin_w2",
+        "target": "e_s4u_admin_m1_1"
+      },
+      {
+        "source": "e_s4u_admin_w3",
+        "target": "e_s4u_admin_m1_1"
+      },
+      {
+        "source": "e_s4u_admin_w4",
+        "target": "e_s4u_admin_m1_1"
+      },
+      {
+        "source": "e_s4u_admin_w5",
+        "target": "e_s4u_admin_m1_2"
+      },
+      {
+        "source": "e_s4u_admin_w6",
+        "target": "e_s4u_admin_m1_2"
+      },
+      {
+        "source": "e_s4u_admin_w7",
+        "target": "e_s4u_admin_m1_2"
+      },
+      {
+        "source": "e_s4u_admin_m1_1",
+        "target": "e_s4u_admin"
+      },
+      {
+        "source": "e_s4u_admin_m1_2",
+        "target": "e_s4u_admin"
+      },
+      {
+        "source": "e_s4u_admin",
+        "target": "e_admin_x"
+      },
+      {
+        "source": "sec_log",
+        "target": "e_rbcd_attr"
+      },
+      {
+        "source": "e_rbcd_attr",
+        "target": "e_rbcd"
+      },
+      {
+        "source": "e_rbcd",
+        "target": "e_rbcd_x"
+      },
+      {
+        "source": "sec_log",
+        "target": "e_new"
+      },
+      {
+        "source": "e_new",
+        "target": "e_machines"
+      },
+      {
+        "source": "sec_log",
+        "target": "e_machine_s4u"
+      },
+      {
+        "source": "e_machines",
+        "target": "e_machine_s4u"
+      },
+      {
+        "source": "e_machine_s4u",
+        "target": "e_machines_used"
+      },
+      {
+        "source": "scripts",
+        "target": "sb_words_w1"
+      },
+      {
+        "source": "scripts",
+        "target": "sb_words_w2"
+      },
+      {
+        "source": "scripts",
+        "target": "sb_words_w3"
+      },
+      {
+        "source": "scripts",
+        "target": "sb_words_w4"
+      },
+      {
+        "source": "scripts",
+        "target": "sb_words_w5"
+      },
+      {
+        "source": "scripts",
+        "target": "sb_words_w6"
+      },
+      {
+        "source": "scripts",
+        "target": "sb_words_w7"
+      },
+      {
+        "source": "scripts",
+        "target": "sb_words_w8"
+      },
+      {
+        "source": "scripts",
+        "target": "sb_words_w9"
+      },
+      {
+        "source": "scripts",
+        "target": "sb_words_w10"
+      },
+      {
+        "source": "sb_words_w1",
+        "target": "sb_words_m1_1"
+      },
+      {
+        "source": "sb_words_w2",
+        "target": "sb_words_m1_1"
+      },
+      {
+        "source": "sb_words_w3",
+        "target": "sb_words_m1_1"
+      },
+      {
+        "source": "sb_words_w4",
+        "target": "sb_words_m1_1"
+      },
+      {
+        "source": "sb_words_w5",
+        "target": "sb_words_m1_2"
+      },
+      {
+        "source": "sb_words_w6",
+        "target": "sb_words_m1_2"
+      },
+      {
+        "source": "sb_words_w7",
+        "target": "sb_words_m1_2"
+      },
+      {
+        "source": "sb_words_w8",
+        "target": "sb_words_m1_2"
+      },
+      {
+        "source": "sb_words_w9",
+        "target": "sb_words_m1_3"
+      },
+      {
+        "source": "sb_words_w10",
+        "target": "sb_words_m1_3"
+      },
+      {
+        "source": "sb_words_m1_1",
+        "target": "sb_words"
+      },
+      {
+        "source": "sb_words_m1_2",
+        "target": "sb_words"
+      },
+      {
+        "source": "sb_words_m1_3",
+        "target": "sb_words"
+      },
+      {
+        "source": "scripts",
+        "target": "sb_attr"
+      },
+      {
+        "source": "sb_attr",
+        "target": "sb_pv_write"
+      },
+      {
+        "source": "sb_words",
+        "target": "sb_hits"
+      },
+      {
+        "source": "sb_pv_write",
+        "target": "sb_hits"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w1"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w2"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w3"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w4"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w5"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w6"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w7"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w8"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w9"
+      },
+      {
+        "source": "processes",
+        "target": "tools_now_w10"
+      },
+      {
+        "source": "tools_now_w1",
+        "target": "tools_now_m1_1"
+      },
+      {
+        "source": "tools_now_w2",
+        "target": "tools_now_m1_1"
+      },
+      {
+        "source": "tools_now_w3",
+        "target": "tools_now_m1_1"
+      },
+      {
+        "source": "tools_now_w4",
+        "target": "tools_now_m1_1"
+      },
+      {
+        "source": "tools_now_w5",
+        "target": "tools_now_m1_2"
+      },
+      {
+        "source": "tools_now_w6",
+        "target": "tools_now_m1_2"
+      },
+      {
+        "source": "tools_now_w7",
+        "target": "tools_now_m1_2"
+      },
+      {
+        "source": "tools_now_w8",
+        "target": "tools_now_m1_2"
+      },
+      {
+        "source": "tools_now_w9",
+        "target": "tools_now_m1_3"
+      },
+      {
+        "source": "tools_now_w10",
+        "target": "tools_now_m1_3"
+      },
+      {
+        "source": "tools_now_m1_1",
+        "target": "tools_now"
+      },
+      {
+        "source": "tools_now_m1_2",
+        "target": "tools_now"
+      },
+      {
+        "source": "tools_now_m1_3",
+        "target": "tools_now"
+      },
+      {
+        "source": "tools_now",
+        "target": "tools_hashed"
+      },
+      {
+        "source": "tools_hashed",
+        "target": "tools_vt"
+      },
+      {
+        "source": "tools_vt",
+        "target": "tools_malicious"
+      },
+      {
+        "source": "tool_files",
+        "target": "files_named"
+      },
+      {
+        "source": "files_named",
+        "target": "files_written"
+      },
+      {
+        "source": "files_written",
+        "target": "file_path_x"
+      },
+      {
+        "source": "file_path_x",
+        "target": "file_paths"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "s4u_proxy",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "s4u_privileged",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "rbcd_write",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "new_machines",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "deleg_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sec_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "scripts",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "processes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tool_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "domain_role",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

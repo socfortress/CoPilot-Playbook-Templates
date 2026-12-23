@@ -1,0 +1,2388 @@
+{
+  "schema_version": 1,
+  "slug": "linux-wazuh-syscheck-auth-files",
+  "name": "Wazuh FIM: authentication and access files changed (passwd, sudoers, PAM, SSH)",
+  "description": "Use it on a Wazuh file integrity alert for /etc/passwd, /etc/shadow, /etc/group, sudoers, /etc/pam.d, sshd_config or an authorized_keys file, or a new account, on a Linux host without Tetragon. It searches the host's last 7 days in Wazuh for accounts given UID 0 and rootcheck's trojaned binaries, the auth file changes, who ran account commands and sudo on them, and package runs; reads the host's accounts, the dangerous lines of sudoers, PAM and sshd_config, the authorized_keys of root, people and services, auth files made immutable, the account and configuration management lines of the host's logs and its shell history; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "rogue_root",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(decoder_name:useradd AND data_uid:0) OR (predecoder_program_name:usermod AND full_log:*UID?from* AND full_log:*to?'0'*) OR (decoder_name:rootcheck AND data_title:(Trojaned* OR Rootkit*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "account_files",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*syscheck* AND syscheck_path:(\\/etc\\/passwd OR \\/etc\\/shadow OR \\/etc\\/group OR \\/etc\\/gshadow)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "access_files",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*syscheck* AND syscheck_path:(\\/etc\\/sudoers OR \\/etc\\/sudoers.d\\/* OR \\/etc\\/pam.d\\/* OR \\/etc\\/ssh\\/sshd_config OR \\/etc\\/ssh\\/sshd_config.d\\/* OR \\/etc\\/security\\/* OR *\\/.ssh\\/authorized_keys*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "account_commands",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "predecoder_program_name:(useradd OR usermod OR userdel OR groupadd OR groupmod OR groupdel OR gpasswd OR passwd OR chpasswd OR chfn OR chsh OR chage) OR rule_id:5555 OR (decoder_name:sudo AND data_command:(*visudo* OR *sudoers* OR *pam.d* OR *sshd_config* OR *authorized_keys* OR *\\/etc\\/shadow* OR *\\/etc\\/passwd* OR *\\/etc\\/group* OR *useradd* OR *usermod* OR *userdel* OR *passwd*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "package_runs",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "decoder_name:dpkg-decoder OR rule_groups:(*dpkg* OR *yum* OR *rpm*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "users",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Users",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "uid0_all",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "users",
+            "path": "results"
+          },
+          "field": "Uid",
+          "operator": "equals",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "uid0_extra",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "uid0_all",
+            "path": "items"
+          },
+          "field": "User",
+          "operator": "not_equals",
+          "compare": "root"
+        }
+      },
+      {
+        "id": "auth_config",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/etc/{sudoers,sudoers.d/*,pam.d/*,ssh/sshd_config,ssh/sshd_config.d/*}\"}, {\"key\": \"GrepRegex\", \"value\": \"(?i)(^\\\\s*%?(ALL|www-data|apache|nginx|httpd|lighttpd|nobody|nogroup|daemon|tomcat[0-9]*|mysql|postgres|redis|users)\\\\s+\\\\S+\\\\s*=.*(NOPASSWD|!authenticate)|^\\\\s*-?(auth|account|password|session)\\\\s+sufficient\\\\s+pam_permit\\\\.so|pam_exec\\\\.so.*expose_authtok|\\\\s/(tmp|dev/shm|var/tmp|home|root|run/user|var/www)/\\\\S+\\\\.so|^\\\\s*PermitEmptyPasswords\\\\s+yes|^\\\\s*AuthorizedKeys(File|Command)\\\\s.*/(tmp|dev/shm|var/tmp)/)\"}, {\"key\": \"WhitelistRegex\", \"value\": \"^\\\\s*#\"}]}"
+        }
+      },
+      {
+        "id": "pam_backdoor",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "auth_config",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "/etc/pam.d/"
+        }
+      },
+      {
+        "id": "sudo_backdoor",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "auth_config",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "sudoers"
+        }
+      },
+      {
+        "id": "sshd_backdoor",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "auth_config",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "/etc/ssh/"
+        }
+      },
+      {
+        "id": "ssh_keys",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{root,home/*,var/www,srv/www,var/lib/postgresql,var/lib/mysql,var/lib/redis,usr/share/nginx,tmp,var/tmp,dev/shm}/.ssh/authorized_keys*\"}, {\"key\": \"GrepRegex\", \"value\": \"^\\\\s*[^#\\\\s]\"}, {\"key\": \"WhitelistRegex\", \"value\": \"^\\\\s*#\"}]}"
+        }
+      },
+      {
+        "id": "root_keys",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ssh_keys",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "/root/.ssh/"
+        }
+      },
+      {
+        "id": "keys_not_root",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "ssh_keys",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "not_contains",
+          "compare": "/root/"
+        }
+      },
+      {
+        "id": "service_keys",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "keys_not_root",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "not_contains",
+          "compare": "/home/"
+        }
+      },
+      {
+        "id": "immutable",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Forensics.ImmutableFiles",
+          "parameters": "{\"env\": [{\"key\": \"SearchFilesGlob\", \"value\": \"/{etc/passwd,etc/shadow,etc/group,etc/gshadow,etc/sudoers,etc/sudoers.d/*,etc/pam.d/*,etc/ssh/sshd_config,root/.ssh/authorized_keys*,home/*/.ssh/authorized_keys*,var/www/.ssh/authorized_keys*}\"}]}"
+        }
+      },
+      {
+        "id": "immutable_files",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "immutable",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "account_logs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogHunter",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(new user: name=|UID from '|to (shadow )?group '(sudo|wheel|admin|root)'|added by \\\\S+ to group (sudo|wheel|admin)|ansible-|puppet-agent|puppet\\\\[|chef-client|salt-minion|COMMAND=.*(visudo|/etc/sudoers|/etc/pam\\\\.d/|sshd_config|authorized_keys|usermod|useradd|chpasswd))\"}]}"
+        }
+      },
+      {
+        "id": "log_new_users",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "account_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "new user: name="
+        }
+      },
+      {
+        "id": "log_uid0_new",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "log_new_users",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "UID=0,"
+        }
+      },
+      {
+        "id": "log_uid_change",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "account_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "UID from '"
+        }
+      },
+      {
+        "id": "log_uid0_change",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "log_uid_change",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "to '0'"
+        }
+      },
+      {
+        "id": "log_uid0",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_uid0_new",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_uid0_change",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_grants_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "account_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "to group"
+        }
+      },
+      {
+        "id": "log_grants_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "account_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "to shadow group"
+        }
+      },
+      {
+        "id": "log_grants",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_grants_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_grants_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_sudo_edits",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "account_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "COMMAND="
+        }
+      },
+      {
+        "id": "log_cm_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "account_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "ansible-"
+        }
+      },
+      {
+        "id": "log_cm_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "account_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "puppet"
+        }
+      },
+      {
+        "id": "log_cm_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "account_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "chef-client"
+        }
+      },
+      {
+        "id": "log_cm_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "account_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "salt-minion"
+        }
+      },
+      {
+        "id": "log_cm",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_cm_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_cm_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_cm_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_cm_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{root,home/*,var/www,tmp,var/tmp,dev/shm}/.*_history\"}, {\"key\": \"SearchRegex\", \"value\": \"(authorized_keys|sudoers|visudo|pam\\\\.d|pam_exec|sshd_config|/etc/shadow|/etc/passwd|useradd|usermod|chpasswd|chattr)\"}]}"
+        }
+      },
+      {
+        "id": "hist_keys",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "authorized_keys"
+        }
+      },
+      {
+        "id": "hist_keys_dl_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_keys",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "curl"
+        }
+      },
+      {
+        "id": "hist_keys_dl_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_keys",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "wget"
+        }
+      },
+      {
+        "id": "hist_keys_dl_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_keys",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "base64"
+        }
+      },
+      {
+        "id": "hist_keys_dl",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_keys_dl_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_keys_dl_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_keys_dl_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_keys_remote_1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_keys_dl",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "github.com/"
+        }
+      },
+      {
+        "id": "hist_keys_remote_2",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_keys_remote_1",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "gitlab.com/"
+        }
+      },
+      {
+        "id": "hist_keys_remote",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_keys_remote_2",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "launchpad.net"
+        }
+      },
+      {
+        "id": "hist_chattr",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "chattr"
+        }
+      },
+      {
+        "id": "hist_chattr_i",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_chattr",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "+i"
+        }
+      },
+      {
+        "id": "hist_chattr_auth_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_chattr_i",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "authorized_keys"
+        }
+      },
+      {
+        "id": "hist_chattr_auth_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_chattr_i",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/etc/passwd"
+        }
+      },
+      {
+        "id": "hist_chattr_auth_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_chattr_i",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/etc/shadow"
+        }
+      },
+      {
+        "id": "hist_chattr_auth_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_chattr_i",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "sudoers"
+        }
+      },
+      {
+        "id": "hist_chattr_auth_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_chattr_i",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "sshd_config"
+        }
+      },
+      {
+        "id": "hist_chattr_auth_w6",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_chattr_i",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "pam.d"
+        }
+      },
+      {
+        "id": "hist_chattr_auth_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_chattr_auth_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_chattr_auth_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_chattr_auth_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_chattr_auth_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_chattr_auth_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_chattr_auth_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_chattr_auth_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_chattr_auth",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_chattr_auth_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_chattr_auth_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_u0_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "-u 0"
+        }
+      },
+      {
+        "id": "hist_u0_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "-ou 0"
+        }
+      },
+      {
+        "id": "hist_u0_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "--uid 0"
+        }
+      },
+      {
+        "id": "hist_u0_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "--uid=0"
+        }
+      },
+      {
+        "id": "hist_u0",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_u0_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_u0_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_u0_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_u0_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_uid0_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_u0",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "useradd"
+        }
+      },
+      {
+        "id": "hist_uid0_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_u0",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "usermod"
+        }
+      },
+      {
+        "id": "hist_uid0",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_uid0_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_uid0_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_strong",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_keys_remote",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_chattr_auth",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_uid0",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 2880,
+          "y": 1760
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Authentication and access files review (accounts, sudoers, PAM, sshd, authorized_keys) on this host, Wazuh over the last 7 days and the host now:\n- Accounts created or changed to UID 0, or rootcheck naming a trojaned binary or a rootkit, in Wazuh: {{1}}\n- Accounts other than root with UID 0 in /etc/passwd now: {{2}}\n- PAM lines letting any password in (sufficient pam_permit), handing passwords to a script (pam_exec with expose_authtok) or loading a module from a staging, home or web folder: {{3}}\n- sudoers rules without a password (NOPASSWD or !authenticate) for every user, the users group or a service account (www-data, apache, nginx, nobody, tomcat, mysql, postgres, redis): {{4}}\n- sshd_config lines allowing empty passwords or reading keys from /tmp, /dev/shm or /var/tmp: {{5}}\n- Keys in an authorized_keys of a web server, database or service account, or in a staging folder: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "rogue_root",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "uid0_extra",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "pam_backdoor",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "sudo_backdoor",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "sshd_backdoor",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "service_keys",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Authentication and access files review, the host's logs and what changed:\n- Auth files made immutable (chattr +i) so they can't be cleaned: {{1}}\n- Log lines on the host of useradd or usermod giving UID 0: {{2}}\n- Shell history lines fetching keys into authorized_keys (not from GitHub, GitLab or Launchpad), making an auth file immutable or creating a UID 0 account: {{3}}\n- Changes of /etc/passwd, /etc/shadow, /etc/group or /etc/gshadow in Wazuh (every useradd and password change makes them): {{4}}\n- Changes of sudoers, PAM, sshd_config, /etc/security or an authorized_keys in Wazuh: {{5}}\n- Keys in root's authorized_keys now (confirm each with its owner): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "immutable_files",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "log_uid0",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "hist_strong",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "account_files",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "access_files",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "root_keys",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 2880,
+          "y": 1930
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Who changed them, and what explains it: account commands and sudo edits of auth files in Wazuh: {{1}}. Package installs and upgrades in Wazuh: {{2}}. Ansible, Puppet, Chef or Salt runs in the host's logs: {{3}}. Grants of sudo, wheel or admin in the host's logs: {{4}}. sudo running an editor or account tool on an auth file in the host's logs: {{5}}. Earlier cases involving this host: {{6}}.\nA change made by a package upgrade or a configuration management run, with nothing dangerous in the files, is routine: confirm it with the change's owner and close the alert. If a backdoor is found: (1) keep copies of the changed files (sudoers, the PAM file and the module or script it names, sshd_config, the authorized_keys) with their hashes before changing anything. (2) Remove the UID 0 account, the sudo and PAM lines and the unknown keys, run `chattr -i` first on an immutable file, then check with `visudo -c` and `sshd -t` before restarting sshd. (3) A PAM logger saw every password typed on this host since it was added: rotate those accounts' passwords, and root's, and rotate the SSH keys of every account used here. (4) Read how the attacker got in (the sshd and sudo log lines above, web server logs for a www-data key) and search every host for the same key, account name, module and script.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "account_commands",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "package_runs",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "log_cm",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "log_grants",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "log_sudo_edits",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source1": {
+            "node": "rogue_root",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "uid0_extra",
+            "path": "items"
+          },
+          "source2": {
+            "node": "auth_config",
+            "path": "results"
+          },
+          "source3": {
+            "node": "service_keys",
+            "path": "items"
+          },
+          "source4": {
+            "node": "immutable_files",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 1080
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_uid0",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_strong",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "auth-file-backdoor-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1098.004"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1556.003"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1548.003"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6080,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Authentication or access files on this Linux host hold a backdoor (a second root, a PAM or sudo backdoor, a planted SSH key; see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "auth-file-change-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "rogue_root",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "account_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "access_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "account_commands",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "package_runs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "users",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "auth_config",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "ssh_keys",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "immutable",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "account_logs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "hist_keys",
+        "target": "hist_keys_dl_w1"
+      },
+      {
+        "source": "hist_keys",
+        "target": "hist_keys_dl_w2"
+      },
+      {
+        "source": "hist_keys",
+        "target": "hist_keys_dl_w3"
+      },
+      {
+        "source": "hist_keys_dl_w1",
+        "target": "hist_keys_dl"
+      },
+      {
+        "source": "hist_keys_dl_w2",
+        "target": "hist_keys_dl"
+      },
+      {
+        "source": "hist_keys_dl_w3",
+        "target": "hist_keys_dl"
+      },
+      {
+        "source": "hist_chattr_i",
+        "target": "hist_chattr_auth_w1"
+      },
+      {
+        "source": "hist_chattr_i",
+        "target": "hist_chattr_auth_w2"
+      },
+      {
+        "source": "hist_chattr_i",
+        "target": "hist_chattr_auth_w3"
+      },
+      {
+        "source": "hist_chattr_i",
+        "target": "hist_chattr_auth_w4"
+      },
+      {
+        "source": "hist_chattr_i",
+        "target": "hist_chattr_auth_w5"
+      },
+      {
+        "source": "hist_chattr_i",
+        "target": "hist_chattr_auth_w6"
+      },
+      {
+        "source": "hist_chattr_auth_w1",
+        "target": "hist_chattr_auth_m1_1"
+      },
+      {
+        "source": "hist_chattr_auth_w2",
+        "target": "hist_chattr_auth_m1_1"
+      },
+      {
+        "source": "hist_chattr_auth_w3",
+        "target": "hist_chattr_auth_m1_1"
+      },
+      {
+        "source": "hist_chattr_auth_w4",
+        "target": "hist_chattr_auth_m1_1"
+      },
+      {
+        "source": "hist_chattr_auth_w5",
+        "target": "hist_chattr_auth_m1_2"
+      },
+      {
+        "source": "hist_chattr_auth_w6",
+        "target": "hist_chattr_auth_m1_2"
+      },
+      {
+        "source": "hist_chattr_auth_m1_1",
+        "target": "hist_chattr_auth"
+      },
+      {
+        "source": "hist_chattr_auth_m1_2",
+        "target": "hist_chattr_auth"
+      },
+      {
+        "source": "history",
+        "target": "hist_u0_w1"
+      },
+      {
+        "source": "history",
+        "target": "hist_u0_w2"
+      },
+      {
+        "source": "history",
+        "target": "hist_u0_w3"
+      },
+      {
+        "source": "history",
+        "target": "hist_u0_w4"
+      },
+      {
+        "source": "hist_u0_w1",
+        "target": "hist_u0"
+      },
+      {
+        "source": "hist_u0_w2",
+        "target": "hist_u0"
+      },
+      {
+        "source": "hist_u0_w3",
+        "target": "hist_u0"
+      },
+      {
+        "source": "hist_u0_w4",
+        "target": "hist_u0"
+      },
+      {
+        "source": "hist_u0",
+        "target": "hist_uid0_w1"
+      },
+      {
+        "source": "hist_u0",
+        "target": "hist_uid0_w2"
+      },
+      {
+        "source": "hist_uid0_w1",
+        "target": "hist_uid0"
+      },
+      {
+        "source": "hist_uid0_w2",
+        "target": "hist_uid0"
+      },
+      {
+        "source": "account_logs",
+        "target": "log_grants_w1"
+      },
+      {
+        "source": "account_logs",
+        "target": "log_grants_w2"
+      },
+      {
+        "source": "log_grants_w1",
+        "target": "log_grants"
+      },
+      {
+        "source": "log_grants_w2",
+        "target": "log_grants"
+      },
+      {
+        "source": "account_logs",
+        "target": "log_cm_w1"
+      },
+      {
+        "source": "account_logs",
+        "target": "log_cm_w2"
+      },
+      {
+        "source": "account_logs",
+        "target": "log_cm_w3"
+      },
+      {
+        "source": "account_logs",
+        "target": "log_cm_w4"
+      },
+      {
+        "source": "log_cm_w1",
+        "target": "log_cm"
+      },
+      {
+        "source": "log_cm_w2",
+        "target": "log_cm"
+      },
+      {
+        "source": "log_cm_w3",
+        "target": "log_cm"
+      },
+      {
+        "source": "log_cm_w4",
+        "target": "log_cm"
+      },
+      {
+        "source": "users",
+        "target": "uid0_all"
+      },
+      {
+        "source": "uid0_all",
+        "target": "uid0_extra"
+      },
+      {
+        "source": "auth_config",
+        "target": "pam_backdoor"
+      },
+      {
+        "source": "auth_config",
+        "target": "sudo_backdoor"
+      },
+      {
+        "source": "auth_config",
+        "target": "sshd_backdoor"
+      },
+      {
+        "source": "ssh_keys",
+        "target": "root_keys"
+      },
+      {
+        "source": "ssh_keys",
+        "target": "keys_not_root"
+      },
+      {
+        "source": "keys_not_root",
+        "target": "service_keys"
+      },
+      {
+        "source": "immutable",
+        "target": "immutable_files"
+      },
+      {
+        "source": "account_logs",
+        "target": "log_new_users"
+      },
+      {
+        "source": "log_new_users",
+        "target": "log_uid0_new"
+      },
+      {
+        "source": "account_logs",
+        "target": "log_uid_change"
+      },
+      {
+        "source": "log_uid_change",
+        "target": "log_uid0_change"
+      },
+      {
+        "source": "log_uid0_new",
+        "target": "log_uid0"
+      },
+      {
+        "source": "log_uid0_change",
+        "target": "log_uid0"
+      },
+      {
+        "source": "account_logs",
+        "target": "log_sudo_edits"
+      },
+      {
+        "source": "history",
+        "target": "hist_keys"
+      },
+      {
+        "source": "hist_keys_dl",
+        "target": "hist_keys_remote_1"
+      },
+      {
+        "source": "hist_keys_remote_1",
+        "target": "hist_keys_remote_2"
+      },
+      {
+        "source": "hist_keys_remote_2",
+        "target": "hist_keys_remote"
+      },
+      {
+        "source": "history",
+        "target": "hist_chattr"
+      },
+      {
+        "source": "hist_chattr",
+        "target": "hist_chattr_i"
+      },
+      {
+        "source": "hist_keys_remote",
+        "target": "hist_strong"
+      },
+      {
+        "source": "hist_chattr_auth",
+        "target": "hist_strong"
+      },
+      {
+        "source": "hist_uid0",
+        "target": "hist_strong"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "rogue_root",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "account_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "access_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "account_commands",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "package_runs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "users",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "auth_config",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ssh_keys",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "immutable",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "account_logs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

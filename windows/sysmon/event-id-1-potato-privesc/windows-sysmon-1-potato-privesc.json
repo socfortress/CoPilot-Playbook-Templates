@@ -1,0 +1,1822 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-1-potato-privesc",
+  "name": "Sysmon 1: Potato privilege escalation from a service account to SYSTEM",
+  "description": "Use it on a Sysmon process creation alert (event 1) for JuicyPotato, RoguePotato, GodPotato, PrintSpoofer or a SYSTEM process started by a service account. It searches the host's last 24 hours in Wazuh for Potato tools, processes running as SYSTEM under an IIS application pool, SQL Server, NETWORK SERVICE or LOCAL SERVICE parent, and Windows RPC pipes impersonated from a sub-folder; reads the host's own Sysmon log for the same and the Potato tools running now, looked up in VirusTotal; and reports the loopback NTLM logons, the accounts and services created afterwards and Prefetch. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "potato_tools",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND (data_win_eventdata_image:(*otato* OR *OTATO* OR *rintSpoofer* OR *rintspoofer* OR *RINTSPOOFER*) OR data_win_eventdata_originalFileName:(*otato* OR *OTATO* OR *rintSpoofer* OR *rintspoofer* OR *RINTSPOOFER*) OR data_win_eventdata_commandLine:(*otato*.exe* OR *otato*.EXE* OR *OTATO*.EXE* OR *nvoke?*otato* OR *rintSpoofer* OR *rintspoofer* OR *RINTSPOOFER*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "service_to_system",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_user:(*SYSTEM OR *System OR *system) AND data_win_eventdata_parentUser:(IIS?APPPOOL* OR *NETWORK?SERVICE OR *Network?Service OR *LOCAL?SERVICE OR *Local?Service OR *MSSQL* OR *SQLSERVERAGENT OR *SQLAgent*) AND NOT data_win_eventdata_parentImage:(*\\\\WmiPrvSE.exe OR *\\\\wmiprvse.exe OR *\\\\WMIPRVSE.EXE) AND NOT data_win_eventdata_commandLine:(*DavSetCookie* OR *davsetcookie*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "pipe_impersonation",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(17 OR 18) AND data_win_eventdata_pipeName:(*pipe*spoolss OR *pipe*epmapper OR *pipe*srvsvc OR *pipe*lsarpc OR *pipe*samr OR *pipe*netlogon OR *pipe*efsrpc OR *PIPE*SPOOLSS OR *PIPE*EPMAPPER OR *PIPE*SRVSVC OR *PIPE*LSARPC OR *PIPE*SAMR OR *PIPE*NETLOGON OR *PIPE*EFSRPC OR *otato* OR *OTATO*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "loopback_ntlm",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4624 AND data_win_eventdata_logonType:3 AND data_win_eventdata_targetUserName:ANONYMOUS?LOGON AND data_win_eventdata_ipAddress:(127.0.0.1 OR \\:\\:1)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "follow_ups",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(4720 OR 4728 OR 4732 OR 4697 OR 7045)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sysmon_rows",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(1|17|18)$\"}]}"
+        }
+      },
+      {
+        "id": "ep_tools_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "potato.exe"
+        }
+      },
+      {
+        "id": "ep_tools_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "potatong"
+        }
+      },
+      {
+        "id": "ep_tools_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "potato-net"
+        }
+      },
+      {
+        "id": "ep_tools_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "printspoofer"
+        }
+      },
+      {
+        "id": "ep_tools",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_tools_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_tools_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_tools_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_tools_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_service_parent_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.ParentUser",
+          "operator": "contains",
+          "compare": "IIS APPPOOL\\"
+        }
+      },
+      {
+        "id": "ep_service_parent_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.ParentUser",
+          "operator": "contains",
+          "compare": "NETWORK SERVICE"
+        }
+      },
+      {
+        "id": "ep_service_parent_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.ParentUser",
+          "operator": "contains",
+          "compare": "LOCAL SERVICE"
+        }
+      },
+      {
+        "id": "ep_service_parent_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.ParentUser",
+          "operator": "contains",
+          "compare": "NT SERVICE\\MSSQL"
+        }
+      },
+      {
+        "id": "ep_service_parent_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.ParentUser",
+          "operator": "contains",
+          "compare": "NT SERVICE\\SQL"
+        }
+      },
+      {
+        "id": "ep_service_parent_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_service_parent_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_service_parent_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_service_parent_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_service_parent_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_service_parent_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_service_parent_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_service_parent",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_service_parent_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_service_parent_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_service_system_child",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_service_parent",
+            "path": "items"
+          },
+          "field": "EventData.User",
+          "operator": "contains",
+          "compare": "SYSTEM"
+        }
+      },
+      {
+        "id": "ep_service_not_wmi",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_service_system_child",
+            "path": "items"
+          },
+          "field": "EventData.ParentImage",
+          "operator": "not_contains",
+          "compare": "\\wmiprvse.exe"
+        }
+      },
+      {
+        "id": "ep_service_to_system",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_service_not_wmi",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "davsetcookie"
+        }
+      },
+      {
+        "id": "ep_pipes_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\pipe\\spoolss"
+        }
+      },
+      {
+        "id": "ep_pipes_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\pipe\\epmapper"
+        }
+      },
+      {
+        "id": "ep_pipes_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\pipe\\srvsvc"
+        }
+      },
+      {
+        "id": "ep_pipes_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\pipe\\lsarpc"
+        }
+      },
+      {
+        "id": "ep_pipes_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\pipe\\samr"
+        }
+      },
+      {
+        "id": "ep_pipes_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\pipe\\netlogon"
+        }
+      },
+      {
+        "id": "ep_pipes_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.PipeName",
+          "operator": "contains",
+          "compare": "\\pipe\\efsrpc"
+        }
+      },
+      {
+        "id": "ep_pipes_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_pipes_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_pipes_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_pipes_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_pipes_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_pipes_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_pipes_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_pipes_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_pipes_w7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_pipes",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_pipes_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_pipes_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "endpoint_potato",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_tools",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_service_to_system",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_pipes",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "running",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"ProcessRegex\", \"value\": \"(?i)(potato|printspoofer)\"}]}"
+        }
+      },
+      {
+        "id": "running_tools",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "running",
+            "path": "results"
+          },
+          "field": "Pid",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "running_hashes",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "running_tools",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "running_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "running_hashes",
+          "path": "items"
+        }
+      },
+      {
+        "id": "tools_malicious",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "running_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prefetch",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Prefetch",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "prefetch_tools_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "POTATO"
+        }
+      },
+      {
+        "id": "prefetch_tools_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "PRINTSPOOFER"
+        }
+      },
+      {
+        "id": "prefetch_tools",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "prefetch_tools_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "prefetch_tools_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Potato privilege escalation review (Sysmon 1: a service account's SeImpersonatePrivilege turned into SYSTEM) on this host, last 24 hours:\n- Processes naming a Potato tool or PrintSpoofer (image, original file name or command line), in Wazuh: {{1}}\n- Processes running as SYSTEM whose parent runs as a service account (IIS AppPool, SQL Server, NETWORK SERVICE, LOCAL SERVICE): a token impersonated, whatever the tool is called, in Wazuh: {{2}}\n- Named pipes impersonating a Windows RPC pipe from a sub-folder (\\x\\pipe\\spoolss, \\x\\pipe\\epmapper...), in Wazuh: {{3}}\n- The same tools, SYSTEM processes under service accounts and impersonated pipes in the host's own Sysmon log: {{4}}\n- Potato tools or PrintSpoofer running now: {{5}}\n- Of them, programs VirusTotal engines flag as malicious: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "potato_tools",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "service_to_system",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "pipe_impersonation",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "endpoint_potato",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "running_tools",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "tools_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Potato privilege escalation, how it got there and what it did next:\n- Anonymous network logons from the loopback address (4624 type 3, ANONYMOUS LOGON from 127.0.0.1 or ::1: the local NTLM relay JuicyPotato-style tools use), in Wazuh: {{1}}\n- Accounts created, added to a privileged group, or services installed (4720, 4728, 4732, 4697, 7045), in Wazuh: {{2}}\n- SYSTEM processes under a service account's process in the host's own Sysmon log: {{3}}\n- Potato tools or PrintSpoofer runs in Prefetch (it outlives the event logs; it may be an old test): {{4}}\n- Earlier cases involving this host: {{5}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "loopback_ntlm",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "follow_ups",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "ep_service_to_system",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "prefetch_tools",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "If the escalation is confirmed, the attacker ran code as a service account first: (1) Find that foothold from the parent process in the search results: w3wp.exe means a web shell or an exploited web application (list files written under the site's folders, inetpub, in the last days, and read the IIS logs for the requests that ran them); sqlservr.exe means xp_cmdshell or a SQL injection (check who enabled xp_cmdshell, the SQL logins, the application in front). Patch or take that application offline. (2) Treat the host as fully compromised: SYSTEM can read LSASS and the SAM, so reset the passwords of every account that logged on to it, its service accounts and the local administrator (LAPS). (3) Remove what SYSTEM created: the accounts (4720, and the group additions 4728/4732), the services (7045/4697), scheduled tasks, and the tool itself; read the search results for their names. (4) Search every other web and SQL server for the same tool name, hash and parent account. (5) Reduce the exposure: application pools as ApplicationPoolIdentity with no write access to the site, xp_cmdshell off, the Print Spooler disabled where nothing prints.\n(Posted via a playbook.)",
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source1": {
+            "node": "potato_tools",
+            "path": "events"
+          },
+          "source2": {
+            "node": "service_to_system",
+            "path": "events"
+          },
+          "source3": {
+            "node": "pipe_impersonation",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "endpoint_potato",
+            "path": "items"
+          },
+          "source2": {
+            "node": "running_tools",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "potato-privesc-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1134.001"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1068"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5680,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Potato privilege escalation evidence (a service account's token turned into SYSTEM: a Potato tool or PrintSpoofer, a SYSTEM process under a service account, an impersonated RPC pipe) was found on this host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "potato-privesc-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "potato_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "service_to_system",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "pipe_impersonation",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "loopback_ntlm",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "follow_ups",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_rows",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "running",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prefetch",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_tools_w1"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_tools_w2"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_tools_w3"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_tools_w4"
+      },
+      {
+        "source": "ep_tools_w1",
+        "target": "ep_tools"
+      },
+      {
+        "source": "ep_tools_w2",
+        "target": "ep_tools"
+      },
+      {
+        "source": "ep_tools_w3",
+        "target": "ep_tools"
+      },
+      {
+        "source": "ep_tools_w4",
+        "target": "ep_tools"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_service_parent_w1"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_service_parent_w2"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_service_parent_w3"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_service_parent_w4"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_service_parent_w5"
+      },
+      {
+        "source": "ep_service_parent_w1",
+        "target": "ep_service_parent_m1_1"
+      },
+      {
+        "source": "ep_service_parent_w2",
+        "target": "ep_service_parent_m1_1"
+      },
+      {
+        "source": "ep_service_parent_w3",
+        "target": "ep_service_parent_m1_1"
+      },
+      {
+        "source": "ep_service_parent_w4",
+        "target": "ep_service_parent_m1_1"
+      },
+      {
+        "source": "ep_service_parent_w5",
+        "target": "ep_service_parent_m1_2"
+      },
+      {
+        "source": "ep_service_parent_m1_1",
+        "target": "ep_service_parent"
+      },
+      {
+        "source": "ep_service_parent_m1_2",
+        "target": "ep_service_parent"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_pipes_w1"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_pipes_w2"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_pipes_w3"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_pipes_w4"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_pipes_w5"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_pipes_w6"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_pipes_w7"
+      },
+      {
+        "source": "ep_pipes_w1",
+        "target": "ep_pipes_m1_1"
+      },
+      {
+        "source": "ep_pipes_w2",
+        "target": "ep_pipes_m1_1"
+      },
+      {
+        "source": "ep_pipes_w3",
+        "target": "ep_pipes_m1_1"
+      },
+      {
+        "source": "ep_pipes_w4",
+        "target": "ep_pipes_m1_1"
+      },
+      {
+        "source": "ep_pipes_w5",
+        "target": "ep_pipes_m1_2"
+      },
+      {
+        "source": "ep_pipes_w6",
+        "target": "ep_pipes_m1_2"
+      },
+      {
+        "source": "ep_pipes_w7",
+        "target": "ep_pipes_m1_2"
+      },
+      {
+        "source": "ep_pipes_m1_1",
+        "target": "ep_pipes"
+      },
+      {
+        "source": "ep_pipes_m1_2",
+        "target": "ep_pipes"
+      },
+      {
+        "source": "prefetch",
+        "target": "prefetch_tools_w1"
+      },
+      {
+        "source": "prefetch",
+        "target": "prefetch_tools_w2"
+      },
+      {
+        "source": "prefetch_tools_w1",
+        "target": "prefetch_tools"
+      },
+      {
+        "source": "prefetch_tools_w2",
+        "target": "prefetch_tools"
+      },
+      {
+        "source": "ep_service_parent",
+        "target": "ep_service_system_child"
+      },
+      {
+        "source": "ep_service_system_child",
+        "target": "ep_service_not_wmi"
+      },
+      {
+        "source": "ep_service_not_wmi",
+        "target": "ep_service_to_system"
+      },
+      {
+        "source": "ep_tools",
+        "target": "endpoint_potato"
+      },
+      {
+        "source": "ep_service_to_system",
+        "target": "endpoint_potato"
+      },
+      {
+        "source": "ep_pipes",
+        "target": "endpoint_potato"
+      },
+      {
+        "source": "running",
+        "target": "running_tools"
+      },
+      {
+        "source": "running_tools",
+        "target": "running_hashes"
+      },
+      {
+        "source": "running_hashes",
+        "target": "running_vt"
+      },
+      {
+        "source": "running_vt",
+        "target": "tools_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "potato_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "service_to_system",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "pipe_impersonation",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "loopback_ntlm",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "follow_ups",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "running",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "prefetch",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

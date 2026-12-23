@@ -1,0 +1,2391 @@
+{
+  "schema_version": 1,
+  "slug": "linux-tetragon-k8s-token-theft",
+  "name": "Tetragon: Kubernetes token and credential theft (service account, kubelet, API)",
+  "description": "Use it on a Tetragon alert for Kubernetes credentials stolen on a Linux node or pod: a service account token read by hand or through kubectl exec, the kubelet's certificate, admin.conf or the control plane's keys read or copied off, the API server or the kubelet called with a stolen token, secrets dumped across every namespace, kubectl auth can-i --list, or Peirates and kubeletctl (rules 700283 to 700285). It searches the host's last 7 days in Wazuh for each of those, leaving out applications using their own token, kubeadm's copy of admin.conf, certificate expiry checks, health checks, one namespace's secrets listed and the Wazuh agent's own checks; reads the running processes, the connections to the API server, the kubelet and etcd, the shell history of the host's users and of every container layer, and the host's logs (the API server's audit log and sudo); looks up the attack tools' programs in VirusTotal; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "token_access",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_kprobe_process_cwd:\\/var\\/ossec* AND ((data_process_exec_process_binary:(*\\/cat OR *\\/head OR *\\/tail OR *\\/less OR *\\/more OR *\\/base64 OR *\\/strings OR *\\/xxd OR *busybox OR *python* OR *\\/perl) AND ((data_process_exec_process_arguments:*serviceaccount\\/token* AND (data_process_exec_parent_binary:(*containerd\\-shim* OR *\\/runc OR *\\/conmon OR *\\/crun) OR data_process_exec_parent_binary:(*\\/php OR *\\/php?.? OR *\\/php\\-cgi* OR *\\/php\\-fpm* OR *\\/java OR *\\/node) OR (data_process_exec_parent_binary:(*\\/sh OR *\\/bash OR *\\/ash OR *\\/dash OR *\\/zsh OR *busybox) AND NOT data_process_exec_parent_arguments:?*))) OR (data_process_exec_process_arguments:*kubelet\\/pods\\/* AND data_process_exec_process_arguments:(*token* OR *io\\~secret*)) OR data_process_exec_process_arguments:(*kubelet\\/pki\\/* OR *kubelet\\/kubeconfig* OR *\\/etc\\/kubernetes\\/*.conf* OR *kubernetes\\/pki\\/*.key* OR *rancher\\/k3s\\/server\\/*))) OR (data_process_exec_process_arguments:(*kubelet\\/pki\\/* OR *kubelet\\/kubeconfig* OR *\\/etc\\/kubernetes\\/*.conf* OR *kubernetes\\/pki\\/*.key* OR *rancher\\/k3s\\/* OR *rancher\\/rke2\\/* OR *serviceaccount\\/token* OR *kubelet\\/pods\\/*) AND (data_process_exec_process_binary:(*\\/scp OR *\\/rsync OR *\\/curl OR *\\/wget OR *\\/nc OR *\\/ncat OR *\\/socat) OR data_process_exec_process_binary:(*\\/base64 OR *\\/xxd OR *\\/od) OR (data_process_exec_process_binary:(*\\/cp OR *\\/mv OR *\\/tar OR *\\/zip OR *\\/dd) AND data_process_exec_process_arguments:(*\\/tmp\\/* OR *\\/dev\\/shm\\/* OR *\\/var\\/tmp\\/*)))) OR (data_process_kprobe_args:(*serviceaccount\\/token* OR *kubelet\\/pki\\/* OR *kubernetes\\/pki\\/*.key*) AND data_process_kprobe_process_binary:(*\\/cat OR *\\/head OR *\\/tail OR *\\/less OR *\\/more OR *\\/base64 OR *\\/strings OR *\\/xxd OR *busybox OR *python* OR *\\/perl)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "api_abuse",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_kprobe_process_cwd:\\/var\\/ossec* AND ((data_process_exec_process_binary:(*\\/curl OR *\\/wget OR *python* OR *\\/perl OR *\\/busybox OR *\\/openssl OR *\\/nc OR *\\/ncat OR *\\/socat) AND data_process_exec_process_arguments:(*\\:6443* OR *kubernetes.default* OR *.eks.amazonaws.com* OR *.azmk8s.io* OR *\\/api\\/v1\\/namespaces\\/* OR *\\/api\\/v1\\/secrets* OR *\\/apis\\/authorization.k8s.io* OR *\\/apis\\/rbac.authorization.k8s.io*) AND data_process_exec_process_arguments:(*Bearer* OR *serviceaccount\\/token* OR *\\-\\-cert* OR *\\-\\-key* OR *client\\-key* OR *kubelet\\-client*) AND (data_process_exec_process_arguments:(*\\/api\\/v1\\/secrets* OR *\\/namespaces\\/*\\/secrets OR *\\/namespaces\\/*\\/secrets\\?* OR *selfsubject* OR *\\/exec* OR *\\/attach* OR *rolebindings* OR *\\/serviceaccounts\\/*) OR (data_process_exec_parent_binary:(*containerd\\-shim* OR *\\/runc OR *\\/conmon OR *\\/crun) OR data_process_exec_parent_binary:(*\\/php OR *\\/php?.? OR *\\/php\\-cgi* OR *\\/php\\-fpm* OR *\\/java OR *\\/node) OR (data_process_exec_parent_binary:(*\\/sh OR *\\/bash OR *\\/ash OR *\\/dash OR *\\/zsh OR *busybox) AND NOT data_process_exec_parent_arguments:?*)))) OR (data_process_exec_process_binary:(*\\/curl OR *\\/wget OR *python* OR *\\/perl OR *\\/busybox OR *\\/openssl OR *\\/nc OR *\\/ncat OR *\\/socat) AND data_process_exec_process_arguments:(*\\:10250\\/* OR *\\:10255\\/*)) OR (data_process_exec_process_binary:*kubectl AND data_process_exec_process_arguments:(*\\-\\-token\\=* OR *\\-\\-token?*)) OR (data_process_exec_process_binary:*kubectl AND data_process_exec_process_arguments:*\\-\\-kubeconfig* AND data_process_exec_process_arguments:(*\\/tmp\\/* OR *\\/dev\\/shm\\/* OR *\\/var\\/tmp\\/*))) AND NOT data_process_exec_process_arguments:(*\\/healthz* OR *\\/livez* OR *\\/readyz* OR *\\/version* OR *\\/metrics*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "secret_enum",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_kprobe_process_cwd:\\/var\\/ossec* AND data_process_exec_process_binary:*kubectl AND ((data_process_exec_process_arguments:*secret* AND data_process_exec_process_arguments:(*\\-\\-all\\-namespaces* OR *\\ \\-A OR *\\ \\-A\\ *) AND (data_process_exec_process_arguments:(*\\-o?yaml* OR *\\-o?json* OR *\\-oyaml* OR *\\-ojson* OR *\\-\\-output?yaml* OR *\\-\\-output?json* OR *go\\-template*) OR data_process_exec_process_auid:4294967295*)) OR (data_process_exec_process_arguments:*auth?can\\-i* AND data_process_exec_process_arguments:(*\\-\\-list* OR *\\-\\-token*)) OR (data_process_exec_process_arguments:*create?token* AND data_process_exec_process_auid:4294967295*) OR (data_process_exec_process_arguments:*exec?* AND data_process_exec_process_arguments:(*serviceaccount\\/token* OR *\\/var\\/lib\\/kubelet\\/pki* OR *\\/etc\\/kubernetes\\/admin.conf*)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "k8s_tools",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_kprobe_process_cwd:\\/var\\/ossec* AND (data_process_exec_process_binary:(*\\/peirates OR *\\/kubeletctl OR *\\/kdigger OR *\\/kubesploit* OR *\\/kubiscan* OR *\\/KubiScan* OR *\\/kube\\-hunter) OR data_process_exec_process_arguments:(*peirates* OR *kubeletctl* OR *kdigger* OR *kubesploit* OR *KubiScan* OR *kubiscan* OR *kube\\-hunter* OR *kube_hunter*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "cluster_cli",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_kprobe_process_cwd:\\/var\\/ossec* AND data_process_exec_process_binary:(*\\/kubectl OR *\\/crictl OR *\\/ctr OR *\\/helm OR *\\/kubeadm OR *\\/k9s) AND NOT data_process_exec_process_auid:4294967295*",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "proc_theft_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "peirates"
+        }
+      },
+      {
+        "id": "proc_theft_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "kubeletctl"
+        }
+      },
+      {
+        "id": "proc_theft_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "kdigger"
+        }
+      },
+      {
+        "id": "proc_theft_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "kubesploit"
+        }
+      },
+      {
+        "id": "proc_theft_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "kubiscan"
+        }
+      },
+      {
+        "id": "proc_theft_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "kube-hunter"
+        }
+      },
+      {
+        "id": "proc_theft_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "cat /var/run/secrets/kubernetes.io"
+        }
+      },
+      {
+        "id": "proc_theft_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "cat /run/secrets/kubernetes.io"
+        }
+      },
+      {
+        "id": "proc_theft_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "auth can-i --list"
+        }
+      },
+      {
+        "id": "proc_theft_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": ":10250/run"
+        }
+      },
+      {
+        "id": "proc_theft_w11",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": ":10250/exec"
+        }
+      },
+      {
+        "id": "proc_theft_w12",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": ":10250/pods"
+        }
+      },
+      {
+        "id": "proc_theft_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "proc_theft_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "proc_theft_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "proc_theft_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "proc_theft_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "proc_theft_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "proc_theft_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "proc_theft_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "proc_theft_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "proc_theft_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "proc_theft_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "proc_theft_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "proc_theft_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "proc_theft_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "proc_theft_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "proc_theft",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "proc_theft_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "proc_theft_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "proc_theft_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "proc_hits",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "proc_theft",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "$("
+        }
+      },
+      {
+        "id": "tool_procs",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "proc_hits",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "/usr/bin/"
+        }
+      },
+      {
+        "id": "tool_procs_own",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "tool_procs",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "/usr/sbin/"
+        }
+      },
+      {
+        "id": "tool_hashes",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "tool_procs_own",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "tool_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "tool_hashes",
+          "path": "items"
+        }
+      },
+      {
+        "id": "tool_malicious",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "tool_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "net",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"ConnectionStatusRegex\", \"value\": \"ESTAB\"}, {\"key\": \"PortRegex\", \"value\": \"^(6443|10250|10255|2379|2380)$\"}, {\"key\": \"ProcessNameRegex\", \"value\": \"^(curl|wget|python[0-9.]*|perl|nc|ncat|socat|busybox|sh|bash|dash|ash|peirates|kubeletctl|kdigger)$\"}]}"
+        }
+      },
+      {
+        "id": "api_conns",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "Status",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{root,home/*,var/lib/docker/overlay2/*/diff/root,var/lib/docker/overlay2/*/diff/home/*,var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/*/fs/root,var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/*/fs/home/*}/.*_history\"}, {\"key\": \"SearchRegex\", \"value\": \"(?i)(serviceaccount/token|kubernetes\\\\.io~(projected|secret)|kubelet/pki|kubelet\\\\.conf|admin\\\\.conf|/etc/kubernetes/pki|/etc/rancher/|bearer|auth\\\\s+can-i|get\\\\s+secrets?\\\\b|/api/v1/|:6443|:1025[05]|kubernetes\\\\.default|create\\\\s+token|peirates|kubeletctl|kdigger|kubesploit|kubiscan|kube-hunter)\"}]}"
+        }
+      },
+      {
+        "id": "hist_all",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "hist_theft_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "serviceaccount/token"
+        }
+      },
+      {
+        "id": "hist_theft_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "kubernetes.io~secret"
+        }
+      },
+      {
+        "id": "hist_theft_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "cat /var/lib/kubelet/pki"
+        }
+      },
+      {
+        "id": "hist_theft_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "cat /etc/kubernetes/pki"
+        }
+      },
+      {
+        "id": "hist_theft_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "base64 /etc/kubernetes"
+        }
+      },
+      {
+        "id": "hist_theft_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "base64 /var/lib/kubelet"
+        }
+      },
+      {
+        "id": "hist_theft_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "admin.conf /tmp"
+        }
+      },
+      {
+        "id": "hist_theft_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "admin.conf /dev/shm"
+        }
+      },
+      {
+        "id": "hist_theft_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ":10250/run"
+        }
+      },
+      {
+        "id": "hist_theft_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ":10250/pods"
+        }
+      },
+      {
+        "id": "hist_theft_w11",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/api/v1/secrets"
+        }
+      },
+      {
+        "id": "hist_theft_w12",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "auth can-i --list"
+        }
+      },
+      {
+        "id": "hist_theft_w13",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "peirates"
+        }
+      },
+      {
+        "id": "hist_theft_w14",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "kubeletctl"
+        }
+      },
+      {
+        "id": "hist_theft_w15",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "kdigger"
+        }
+      },
+      {
+        "id": "hist_theft_w16",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "kubesploit"
+        }
+      },
+      {
+        "id": "hist_theft_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_theft_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_theft_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_theft_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_theft_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_theft_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_theft_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_theft_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_theft_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_theft_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_theft_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_theft_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_theft_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_theft_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_theft_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_theft_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_theft_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_theft_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_theft_w15",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_theft_w16",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_theft",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_theft_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_theft_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_theft_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_theft_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "logs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogHunter",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(selfsubjectrulesreviews|\\\"resource\\\":\\\"secrets\\\"|COMMAND=\\\\S*/(cat|head|tail|less|more|base64|xxd|cp|mv|scp|rsync|tar|curl|nc)\\\\s.*(kubelet\\\\.conf|kubelet/pki/|/etc/kubernetes/pki/\\\\S*\\\\.key|serviceaccount/token)|COMMAND=\\\\S*/(cp|mv|scp|rsync|base64|xxd|tar|curl|nc)\\\\s.*(admin\\\\.conf|k3s\\\\.yaml|rke2\\\\.yaml))\"}, {\"key\": \"FilterRegex\", \"value\": \"\\\"resource\\\":\\\"secrets\\\".*\\\"code\\\":(20[0-9]|404)\"}, {\"key\": \"ExcludeDirectoryRegex\", \"value\": \"^/(proc|snap|shared)|^/var/log/(pods|containers|journal)\"}]}"
+        }
+      },
+      {
+        "id": "rules_review",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "selfsubjectrulesreviews"
+        }
+      },
+      {
+        "id": "rules_review_sa",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "rules_review",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "system:serviceaccount:"
+        }
+      },
+      {
+        "id": "secret_req",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"resource\":\"secrets\""
+        }
+      },
+      {
+        "id": "secret_denied",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "secret_req",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"code\":403"
+        }
+      },
+      {
+        "id": "sudo_lines",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "COMMAND="
+        }
+      },
+      {
+        "id": "sudo_creds",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sudo_lines",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "/.kube/config"
+        }
+      },
+      {
+        "id": "audit_strong",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "rules_review_sa",
+            "path": "items"
+          },
+          "source2": {
+            "node": "secret_denied",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_strong",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "audit_strong",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sudo_creds",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Kubernetes credential theft review (service account tokens, the kubelet's and the control plane's credentials, kubeconfigs, the API server) on this host, Tetragon over the last 7 days and the host now:\n- Service account tokens, mounted secrets, kubelet or control-plane keys and kubeconfigs read by hand, encoded, copied to a staging folder or sent off the host, in Wazuh: {{1}}\n- The API server or the kubelet called with a token or client certificate (curl, wget or Python with a bearer token, kubectl given a token on its command line or a kubeconfig in a staging folder, the kubelet's /pods, /run or /exec), in Wazuh: {{2}}\n- Secrets dumped across every namespace, permissions enumerated (kubectl auth can-i --list, or with a token on its command line), a token minted from inside a pod, or a token read through kubectl exec, in Wazuh: {{3}}\n- Kubernetes attack tools run (Peirates, kubeletctl, kdigger, Kubesploit, KubiScan, kube-hunter), in Wazuh: {{4}}\n- Processes running now that read a token by hand, enumerate permissions, call the kubelet or are such a tool: {{5}}\n- Open connections from curl, wget, Python, a shell, netcat or such a tool to the API server (6443), the kubelet (10250, 10255) or etcd (2379, 2380): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "token_access",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "api_abuse",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "secret_enum",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "k8s_tools",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "proc_hits",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "api_conns",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Kubernetes credential theft review, the host's history and logs:\n- Shell history lines (the host's users' and every container layer's) reading a service account token or a mounted secret, dumping the kubelet's or the control plane's keys, copying admin.conf to a staging folder, calling the kubelet or /api/v1/secrets, or running an attack tool: {{1}}\n- Log lines on the host: a service account listing its own permissions (selfsubjectrulesreviews), a request for secrets refused (403), or sudo reading, copying or encoding the node's Kubernetes credentials (kubeadm's copy of admin.conf into `.kube/config` left out): {{2}}\n- All shell history lines about the cluster's credentials or its API (the lines above included): {{3}}\n- kubectl, crictl, ctr, helm, kubeadm or k9s commands a logged-in person ran, in Wazuh: {{4}}\n- Of the attack tools' programs running now, the ones VirusTotal engines flag as malicious: {{5}}. Earlier cases involving this host: {{6}}.\nIf a credential was taken, it stays valid after the attacker leaves. (1) Rotate what was read: recreate the service account's token secrets and restart its pods (a token minted with kubectl create token lives its whole duration), renew the kubelet's client certificate, and if admin.conf, a control-plane key or etcd's keys were read, renew the cluster's certificates (kubeadm certs renew) and rotate the secrets that were dumped. (2) Read the API server's audit log for what the identity did next (secrets read, pods created or exec'd into, new role bindings) and from which addresses. (3) Find how the attacker got in (a web shell or an exploited application in the pod, an SSH login on the node) and search the other nodes for the same commands. (4) Narrow what a token can do: no automounted token where a pod doesn't need one (automountServiceAccountToken false), no secrets list or watch for application accounts, the kubelet's API not anonymous. An administrator copying admin.conf into their own kubeconfig, a CI job checking one permission or a sanctioned kube-hunter scan is the same activity: confirm it with its owner and close it as benign.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "hist_theft",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "log_strong",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "hist_all",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "cluster_cli",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "tool_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 5840
+        },
+        "inputs": {
+          "source1": {
+            "node": "token_access",
+            "path": "events"
+          },
+          "source2": {
+            "node": "api_abuse",
+            "path": "events"
+          },
+          "source3": {
+            "node": "secret_enum",
+            "path": "events"
+          },
+          "source4": {
+            "node": "k8s_tools",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "proc_hits",
+            "path": "items"
+          },
+          "source2": {
+            "node": "api_conns",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_theft",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_strong",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "k8s-credential-theft-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1528"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1552.007"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "attack.t1613"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 4880,
+          "y": 910
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "question": "Kubernetes credential theft evidence (a service account token or the kubelet's keys read by hand, the API server or the kubelet called with a stolen token, secrets dumped, an attack tool) was found on this Linux host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 1080
+        },
+        "inputs": {
+          "tag": "k8s-credential-theft-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 2080,
+          "y": 6010
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "token_access",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "api_abuse",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "secret_enum",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "k8s_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "cluster_cli",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "net",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "logs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "procs",
+        "target": "proc_theft_w1"
+      },
+      {
+        "source": "procs",
+        "target": "proc_theft_w2"
+      },
+      {
+        "source": "procs",
+        "target": "proc_theft_w3"
+      },
+      {
+        "source": "procs",
+        "target": "proc_theft_w4"
+      },
+      {
+        "source": "procs",
+        "target": "proc_theft_w5"
+      },
+      {
+        "source": "procs",
+        "target": "proc_theft_w6"
+      },
+      {
+        "source": "procs",
+        "target": "proc_theft_w7"
+      },
+      {
+        "source": "procs",
+        "target": "proc_theft_w8"
+      },
+      {
+        "source": "procs",
+        "target": "proc_theft_w9"
+      },
+      {
+        "source": "procs",
+        "target": "proc_theft_w10"
+      },
+      {
+        "source": "procs",
+        "target": "proc_theft_w11"
+      },
+      {
+        "source": "procs",
+        "target": "proc_theft_w12"
+      },
+      {
+        "source": "proc_theft_w1",
+        "target": "proc_theft_m1_1"
+      },
+      {
+        "source": "proc_theft_w2",
+        "target": "proc_theft_m1_1"
+      },
+      {
+        "source": "proc_theft_w3",
+        "target": "proc_theft_m1_1"
+      },
+      {
+        "source": "proc_theft_w4",
+        "target": "proc_theft_m1_1"
+      },
+      {
+        "source": "proc_theft_w5",
+        "target": "proc_theft_m1_2"
+      },
+      {
+        "source": "proc_theft_w6",
+        "target": "proc_theft_m1_2"
+      },
+      {
+        "source": "proc_theft_w7",
+        "target": "proc_theft_m1_2"
+      },
+      {
+        "source": "proc_theft_w8",
+        "target": "proc_theft_m1_2"
+      },
+      {
+        "source": "proc_theft_w9",
+        "target": "proc_theft_m1_3"
+      },
+      {
+        "source": "proc_theft_w10",
+        "target": "proc_theft_m1_3"
+      },
+      {
+        "source": "proc_theft_w11",
+        "target": "proc_theft_m1_3"
+      },
+      {
+        "source": "proc_theft_w12",
+        "target": "proc_theft_m1_3"
+      },
+      {
+        "source": "proc_theft_m1_1",
+        "target": "proc_theft"
+      },
+      {
+        "source": "proc_theft_m1_2",
+        "target": "proc_theft"
+      },
+      {
+        "source": "proc_theft_m1_3",
+        "target": "proc_theft"
+      },
+      {
+        "source": "history",
+        "target": "hist_theft_w1"
+      },
+      {
+        "source": "history",
+        "target": "hist_theft_w2"
+      },
+      {
+        "source": "history",
+        "target": "hist_theft_w3"
+      },
+      {
+        "source": "history",
+        "target": "hist_theft_w4"
+      },
+      {
+        "source": "history",
+        "target": "hist_theft_w5"
+      },
+      {
+        "source": "history",
+        "target": "hist_theft_w6"
+      },
+      {
+        "source": "history",
+        "target": "hist_theft_w7"
+      },
+      {
+        "source": "history",
+        "target": "hist_theft_w8"
+      },
+      {
+        "source": "history",
+        "target": "hist_theft_w9"
+      },
+      {
+        "source": "history",
+        "target": "hist_theft_w10"
+      },
+      {
+        "source": "history",
+        "target": "hist_theft_w11"
+      },
+      {
+        "source": "history",
+        "target": "hist_theft_w12"
+      },
+      {
+        "source": "history",
+        "target": "hist_theft_w13"
+      },
+      {
+        "source": "history",
+        "target": "hist_theft_w14"
+      },
+      {
+        "source": "history",
+        "target": "hist_theft_w15"
+      },
+      {
+        "source": "history",
+        "target": "hist_theft_w16"
+      },
+      {
+        "source": "hist_theft_w1",
+        "target": "hist_theft_m1_1"
+      },
+      {
+        "source": "hist_theft_w2",
+        "target": "hist_theft_m1_1"
+      },
+      {
+        "source": "hist_theft_w3",
+        "target": "hist_theft_m1_1"
+      },
+      {
+        "source": "hist_theft_w4",
+        "target": "hist_theft_m1_1"
+      },
+      {
+        "source": "hist_theft_w5",
+        "target": "hist_theft_m1_2"
+      },
+      {
+        "source": "hist_theft_w6",
+        "target": "hist_theft_m1_2"
+      },
+      {
+        "source": "hist_theft_w7",
+        "target": "hist_theft_m1_2"
+      },
+      {
+        "source": "hist_theft_w8",
+        "target": "hist_theft_m1_2"
+      },
+      {
+        "source": "hist_theft_w9",
+        "target": "hist_theft_m1_3"
+      },
+      {
+        "source": "hist_theft_w10",
+        "target": "hist_theft_m1_3"
+      },
+      {
+        "source": "hist_theft_w11",
+        "target": "hist_theft_m1_3"
+      },
+      {
+        "source": "hist_theft_w12",
+        "target": "hist_theft_m1_3"
+      },
+      {
+        "source": "hist_theft_w13",
+        "target": "hist_theft_m1_4"
+      },
+      {
+        "source": "hist_theft_w14",
+        "target": "hist_theft_m1_4"
+      },
+      {
+        "source": "hist_theft_w15",
+        "target": "hist_theft_m1_4"
+      },
+      {
+        "source": "hist_theft_w16",
+        "target": "hist_theft_m1_4"
+      },
+      {
+        "source": "hist_theft_m1_1",
+        "target": "hist_theft"
+      },
+      {
+        "source": "hist_theft_m1_2",
+        "target": "hist_theft"
+      },
+      {
+        "source": "hist_theft_m1_3",
+        "target": "hist_theft"
+      },
+      {
+        "source": "hist_theft_m1_4",
+        "target": "hist_theft"
+      },
+      {
+        "source": "proc_theft",
+        "target": "proc_hits"
+      },
+      {
+        "source": "proc_hits",
+        "target": "tool_procs"
+      },
+      {
+        "source": "tool_procs",
+        "target": "tool_procs_own"
+      },
+      {
+        "source": "tool_procs_own",
+        "target": "tool_hashes"
+      },
+      {
+        "source": "tool_hashes",
+        "target": "tool_vt"
+      },
+      {
+        "source": "tool_vt",
+        "target": "tool_malicious"
+      },
+      {
+        "source": "net",
+        "target": "api_conns"
+      },
+      {
+        "source": "history",
+        "target": "hist_all"
+      },
+      {
+        "source": "logs",
+        "target": "rules_review"
+      },
+      {
+        "source": "rules_review",
+        "target": "rules_review_sa"
+      },
+      {
+        "source": "logs",
+        "target": "secret_req"
+      },
+      {
+        "source": "secret_req",
+        "target": "secret_denied"
+      },
+      {
+        "source": "logs",
+        "target": "sudo_lines"
+      },
+      {
+        "source": "sudo_lines",
+        "target": "sudo_creds"
+      },
+      {
+        "source": "rules_review_sa",
+        "target": "audit_strong"
+      },
+      {
+        "source": "secret_denied",
+        "target": "audit_strong"
+      },
+      {
+        "source": "audit_strong",
+        "target": "log_strong"
+      },
+      {
+        "source": "sudo_creds",
+        "target": "log_strong"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "token_access",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "api_abuse",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "secret_enum",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "k8s_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "cluster_cli",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "net",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "logs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

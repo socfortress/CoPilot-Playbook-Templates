@@ -1,0 +1,3027 @@
+{
+  "schema_version": 1,
+  "slug": "linux-tetragon-ssh-lateral-movement",
+  "name": "Tetragon: SSH lateral movement (stolen keys, agent hijack, sshpass, port 22)",
+  "description": "Use it on an alert for SSH lateral movement from a Linux host: a private key from a staging folder used with ssh -i, another user's ssh-agent socket hijacked, sshpass spraying a password, known_hosts read for targets or port 22 swept. It searches the host's last 24 hours in Wazuh (Tetragon) for stolen keys, SSH_AUTH_SOCK pointed at another session's socket, sshpass with a password, connections to port 22 from programs that aren't SSH clients and known_hosts reads, leaving out Ansible, SSH monitors and the Wazuh agent's own checks; reads the host's connections to port 22, its shell histories, the SSH clients running, the known_hosts files and the private keys without a passphrase; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "stolen_key",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND (((data_process_exec_process_binary:(*\\/ssh OR *\\/scp OR *\\/sftp) OR data_process_exec_process_binary:*\\/sshpass OR (data_process_exec_process_binary:*\\/rsync AND data_process_exec_process_arguments:*ssh*)) AND data_process_exec_process_arguments:(*\\-i?\\/tmp\\/* OR *\\-i\\/tmp\\/* OR *\\-i?\\/dev\\/shm\\/* OR *\\-i\\/dev\\/shm\\/* OR *\\-i?\\/var\\/tmp\\/* OR *\\-i\\/var\\/tmp\\/* OR *IdentityFile\\=\\/tmp\\/* OR *IdentityFile\\=\\/dev\\/shm\\/* OR *IdentityFile\\=\\/var\\/tmp\\/* OR *identityfile\\=\\/tmp\\/*)) OR ((data_process_exec_process_binary:(*\\/ssh OR *\\/scp OR *\\/sftp) OR (data_process_exec_process_binary:*\\/rsync AND data_process_exec_process_arguments:*ssh*)) AND data_process_exec_process_uid:0 AND data_process_exec_process_arguments:(*\\-i?\\/home\\/* OR *\\-i\\/home\\/* OR *IdentityFile\\=\\/home\\/* OR *identityfile\\=\\/home\\/*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "agent_hijack",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND ((data_process_exec_process_arguments:*SSH_AUTH_SOCK\\=* AND data_process_exec_process_arguments:*\\/tmp\\/ssh\\-*) OR (data_process_exec_process_binary:*\\/find AND data_process_exec_process_arguments:*\\-type?s*) OR (data_process_exec_process_binary:(*\\/ls OR *\\/stat OR *\\/find) AND data_process_exec_process_arguments:*\\/tmp\\/ssh\\-*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sshpass_spray",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND ((data_process_exec_process_binary:*\\/sshpass AND data_process_exec_process_arguments:(\\-p* OR \\-e* OR \\-f*)) OR (data_process_exec_process_binary:(*\\/bash OR *\\/sh OR *\\/dash OR *\\/zsh) AND data_process_exec_process_arguments:(*sshpass?\\-p* OR *sshpass?\\-e* OR *sshpass?\\-f*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ssh_scan",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND data_process_kprobe_function_name:tcp_connect AND data_process_kprobe_args:*dport\\=22,* AND NOT data_process_kprobe_process_cwd:\\/var\\/ossec* AND NOT data_process_kprobe_process_binary:(*\\/ssh OR *\\/scp OR *\\/sftp OR *\\/rsync OR *\\/sshpass OR *\\/autossh OR *\\/git OR *\\/git\\-remote\\-* OR *\\/ssh\\-keyscan OR *\\/check_ssh OR *\\/blackbox_exporter OR *\\/zabbix_agentd OR *\\/zabbix_agent2 OR *\\/telegraf)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ssh_recon",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND ((data_process_exec_process_binary:(*\\/cat OR *\\/awk OR *\\/gawk OR *\\/mawk OR *\\/cut OR *\\/grep OR *\\/sed OR *\\/head OR *\\/tail OR *\\/less OR *\\/more OR *\\/sort OR *\\/strings) AND data_process_exec_process_arguments:*known_hosts*) OR data_process_exec_process_binary:*\\/ssh\\-keyscan OR (data_process_exec_process_binary:(*\\/bash OR *\\/sh OR *\\/dash OR *\\/zsh) AND data_process_exec_process_arguments:*for?*in?*do?* AND data_process_exec_process_arguments:(*ssh?* OR *scp?* OR *rsync?* OR *sshpass?*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "conns",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"PortRegex\", \"value\": \"^22$\"}, {\"key\": \"ConnectionStatusRegex\", \"value\": \"ESTAB|SYN_SENT\"}]}"
+        }
+      },
+      {
+        "id": "out22",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "conns",
+            "path": "results"
+          },
+          "field": "Rport",
+          "operator": "equals",
+          "compare": "22"
+        }
+      },
+      {
+        "id": "out22_syn",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "Status",
+          "operator": "equals",
+          "compare": "SYN_SENT"
+        }
+      },
+      {
+        "id": "odd_exe_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Exe",
+          "operator": "contains",
+          "compare": "/tmp/"
+        }
+      },
+      {
+        "id": "odd_exe_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Exe",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "odd_exe_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Exe",
+          "operator": "contains",
+          "compare": "/var/tmp/"
+        }
+      },
+      {
+        "id": "odd_exe",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "odd_exe_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "odd_exe_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "odd_exe_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "odd_name_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "python"
+        }
+      },
+      {
+        "id": "odd_name_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "perl"
+        }
+      },
+      {
+        "id": "odd_name_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "ruby"
+        }
+      },
+      {
+        "id": "odd_name_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "php"
+        }
+      },
+      {
+        "id": "odd_name_w5",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "bash"
+        }
+      },
+      {
+        "id": "odd_name_w6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "socat"
+        }
+      },
+      {
+        "id": "odd_name_w7",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "ncat"
+        }
+      },
+      {
+        "id": "odd_name_w8",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "netcat"
+        }
+      },
+      {
+        "id": "odd_name_w9",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "nc.openbsd"
+        }
+      },
+      {
+        "id": "odd_name_w10",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "nc.traditional"
+        }
+      },
+      {
+        "id": "odd_name_w11",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "nmap"
+        }
+      },
+      {
+        "id": "odd_name_w12",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "masscan"
+        }
+      },
+      {
+        "id": "odd_name_w13",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "hydra"
+        }
+      },
+      {
+        "id": "odd_name_w14",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "medusa"
+        }
+      },
+      {
+        "id": "odd_name_w15",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "ncrack"
+        }
+      },
+      {
+        "id": "odd_name_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "odd_name_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "odd_name_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "odd_name_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "odd_name_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "odd_name_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "odd_name_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "odd_name_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "odd_name_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "odd_name_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "odd_name_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "odd_name_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "odd_name_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "odd_name_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "odd_name_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "odd_name_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "odd_name_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "odd_name_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "odd_name_w15",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "odd_name",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "odd_name_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "odd_name_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "odd_name_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "odd_name_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "odd_nc",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "out22",
+            "path": "items"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "equals",
+          "compare": "nc"
+        }
+      },
+      {
+        "id": "odd_ssh_conns",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "odd_exe",
+            "path": "items"
+          },
+          "source2": {
+            "node": "odd_name",
+            "path": "items"
+          },
+          "source3": {
+            "node": "odd_nc",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)(\\\\b(ssh|scp|sftp|rsync)\\\\b[^|;]*\\\\s-i\\\\s?\\\\S|identityfile=|ssh_auth_sock=|sshpass|known_hosts|ssh-keyscan|-type\\\\s+s\\\\b|/tmp/ssh-|\\\\bfor\\\\b.*\\\\b(ssh|scp|rsync|sftp)\\\\b)\"}, {\"key\": \"WhitelistRegex\", \"value\": \"(?i)^\\\\s*(#|ssh-keygen\\\\s)\"}]}"
+        }
+      },
+      {
+        "id": "hist_staged_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "-i /tmp/"
+        }
+      },
+      {
+        "id": "hist_staged_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "-i /dev/shm/"
+        }
+      },
+      {
+        "id": "hist_staged_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "-i /var/tmp/"
+        }
+      },
+      {
+        "id": "hist_staged_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "-i/tmp/"
+        }
+      },
+      {
+        "id": "hist_staged_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "identityfile=/tmp/"
+        }
+      },
+      {
+        "id": "hist_staged_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "identityfile=/dev/shm/"
+        }
+      },
+      {
+        "id": "hist_staged_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "identityfile=/var/tmp/"
+        }
+      },
+      {
+        "id": "hist_staged_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 3460
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_staged_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_staged_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_staged_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_staged_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_staged_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 3630
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_staged_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_staged_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_staged_w7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_staged",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_staged_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_staged_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_root",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "/root/"
+        }
+      },
+      {
+        "id": "hist_root_home",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_root",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "-i /home/"
+        }
+      },
+      {
+        "id": "hist_keys",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_staged",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_root_home",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_sock",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "ssh_auth_sock="
+        }
+      },
+      {
+        "id": "hist_sock_tmp",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_sock",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/tmp/ssh-"
+        }
+      },
+      {
+        "id": "hist_types",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "-type s"
+        }
+      },
+      {
+        "id": "hist_agent",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_sock_tmp",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_types",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_sshpass_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "sshpass -p"
+        }
+      },
+      {
+        "id": "hist_sshpass_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "sshpass -e"
+        }
+      },
+      {
+        "id": "hist_sshpass_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "sshpass -f"
+        }
+      },
+      {
+        "id": "hist_sshpass",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 4140
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_sshpass_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_sshpass_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_sshpass_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_for",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "for "
+        }
+      },
+      {
+        "id": "hist_loops_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_for",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "ssh "
+        }
+      },
+      {
+        "id": "hist_loops_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_for",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "scp "
+        }
+      },
+      {
+        "id": "hist_loops_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_for",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "rsync "
+        }
+      },
+      {
+        "id": "hist_loops_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_for",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "sshpass "
+        }
+      },
+      {
+        "id": "hist_loops",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_loops_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_loops_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_loops_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_loops_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_known",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "known_hosts"
+        }
+      },
+      {
+        "id": "procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"processRegex\", \"value\": \"^(ssh|scp|sftp|rsync|sshpass)$\"}]}"
+        }
+      },
+      {
+        "id": "ssh_running",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "procs_sshpass_all",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "equals",
+          "compare": "sshpass"
+        }
+      },
+      {
+        "id": "procs_sshpass",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_sshpass_all",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "sshpass -d"
+        }
+      },
+      {
+        "id": "procs_clients",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "not_equals",
+          "compare": "rsync"
+        }
+      },
+      {
+        "id": "procs_keys_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_clients",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-i /tmp/"
+        }
+      },
+      {
+        "id": "procs_keys_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_clients",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-i /dev/shm/"
+        }
+      },
+      {
+        "id": "procs_keys_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_clients",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-i /var/tmp/"
+        }
+      },
+      {
+        "id": "procs_keys_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_clients",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-i/tmp/"
+        }
+      },
+      {
+        "id": "procs_keys_w5",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_clients",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "identityfile=/tmp/"
+        }
+      },
+      {
+        "id": "procs_keys_w6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_clients",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "identityfile=/dev/shm/"
+        }
+      },
+      {
+        "id": "procs_keys_w7",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_clients",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "identityfile=/var/tmp/"
+        }
+      },
+      {
+        "id": "procs_keys_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_keys_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_keys_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_keys_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_keys_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_keys_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_keys_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_keys_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_keys_w7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_keys",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_keys_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_keys_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_root",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_clients",
+            "path": "items"
+          },
+          "field": "Username",
+          "operator": "equals",
+          "compare": "root"
+        }
+      },
+      {
+        "id": "procs_root_home",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_root",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-i /home/"
+        }
+      },
+      {
+        "id": "procs_bad",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_sshpass",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_keys",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_root_home",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "known_hosts",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Ssh.KnownHosts",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "known_entries",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "known_hosts",
+            "path": "results"
+          },
+          "field": "Hostname",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "priv_keys",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Ssh.PrivateKeys",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "open_keys",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "priv_keys",
+            "path": "results"
+          },
+          "field": "Cipher",
+          "operator": "equals",
+          "compare": "none"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "SSH lateral movement review on this host, Tetragon over the last 24 hours and the host now:\n- ssh, scp, sftp or rsync run with a private key from /tmp, /dev/shm or /var/tmp, or by root with a key from a home folder, in Wazuh: {{1}}\n- SSH_AUTH_SOCK pointed at another session's agent socket in /tmp/ssh-*, or a search for agent sockets (find -type s, ls /tmp/ssh-*), in Wazuh: {{2}}\n- sshpass with a password on the command line, in the environment or in a file (Ansible's sshpass -d left out), in Wazuh: {{3}}\n- Connections to port 22 opened by a program that is not an SSH client (a scanner, a script, netcat; git and SSH monitors left out), in Wazuh: {{4}}\n- Connections to port 22 now held by a program in /tmp, /dev/shm or /var/tmp, a scripting language, a shell, netcat or a scanner: {{5}}\n- sshpass running now with a password (Ansible's sshpass -d left out), or an SSH client running with a key from a staging folder (or root's with a key from a home folder): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "stolen_key",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "agent_hijack",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "sshpass_spray",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "ssh_scan",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "odd_ssh_conns",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "procs_bad",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "history_and_connections_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "SSH lateral movement review, shell histories and connections:\n- Shell history lines using a private key from a staging folder, or root using a key from a home folder: {{1}}\n- Shell history lines setting SSH_AUTH_SOCK to an agent socket in /tmp/ssh-*, or searching for sockets with find -type s: {{2}}\n- Shell history lines running sshpass with -p, -e or -f: {{3}}\n- Shell history lines looping over hosts with ssh, scp, rsync or sshpass (an admin's loop looks the same: context): {{4}}\n- Shell history lines naming known_hosts (ssh-keygen lines left out): {{5}}\n- Outbound SSH connections from this host now: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "hist_keys",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "hist_agent",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "hist_sshpass",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "hist_loops",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "hist_known",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "out22",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "history_and_connections",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "history_and_connections_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 2880,
+          "y": 1930
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Outbound SSH connections still half-open (SYN_SENT: hosts that didn't answer, what a sweep leaves): {{1}}. known_hosts reads, ssh-keyscan and shell loops running an SSH client, in Wazuh: {{2}}. Hosts listed in the users' known_hosts files (the targets an attacker reads first; hashed entries included): {{3}}. Private keys without a passphrase in home folders (id_rsa, id_dsa and `.pem` files; ed25519 keys and root's aren't read): {{4}}. SSH clients and sshpass running now: {{5}}. Earlier cases involving this host: {{6}}.\nIf SSH lateral movement is confirmed: (1) treat every host this one reached as compromised: on each, review the sshd logins from this host's address (Accepted publickey or password) since the first finding and run this playbook there. (2) Rotate what was used: remove the stolen public keys from every `authorized_keys` that trusts them and issue new key pairs, change the passwords given to sshpass, and end the sessions of the users whose agent sockets were used (their forwarded agent opened every host their key opens). (3) Remove the copies of keys in /tmp, /dev/shm and /var/tmp and the host lists the attacker wrote. (4) Turn off agent forwarding to this host (AllowAgentForwarding no) and require a passphrase on the keys left. A jump host, an admin's loop over servers or a CI job deploying with its own key is the same shape: confirm it with its owner and close it as benign.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "out22_syn",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "ssh_recon",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "known_entries",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "open_keys",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "ssh_running",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source1": {
+            "node": "stolen_key",
+            "path": "events"
+          },
+          "source2": {
+            "node": "agent_hijack",
+            "path": "events"
+          },
+          "source3": {
+            "node": "sshpass_spray",
+            "path": "events"
+          },
+          "source4": {
+            "node": "ssh_scan",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 6520
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 6690
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "odd_ssh_conns",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_bad",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_keys",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_agent",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_sshpass",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "ssh-lateral-movement-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1021.004"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1563.001"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1552.004"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5280,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "question": "SSH lateral movement evidence (a stolen key or a hijacked ssh-agent used, sshpass spraying a password, port 22 swept) was found on this Linux host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 910
+        },
+        "inputs": {
+          "tag": "ssh-lateral-movement-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 6860
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "stolen_key",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "agent_hijack",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "sshpass_spray",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "ssh_scan",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "ssh_recon",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "conns",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "known_hosts",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "priv_keys",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "out22",
+        "target": "odd_exe_w1"
+      },
+      {
+        "source": "out22",
+        "target": "odd_exe_w2"
+      },
+      {
+        "source": "out22",
+        "target": "odd_exe_w3"
+      },
+      {
+        "source": "odd_exe_w1",
+        "target": "odd_exe"
+      },
+      {
+        "source": "odd_exe_w2",
+        "target": "odd_exe"
+      },
+      {
+        "source": "odd_exe_w3",
+        "target": "odd_exe"
+      },
+      {
+        "source": "out22",
+        "target": "odd_name_w1"
+      },
+      {
+        "source": "out22",
+        "target": "odd_name_w2"
+      },
+      {
+        "source": "out22",
+        "target": "odd_name_w3"
+      },
+      {
+        "source": "out22",
+        "target": "odd_name_w4"
+      },
+      {
+        "source": "out22",
+        "target": "odd_name_w5"
+      },
+      {
+        "source": "out22",
+        "target": "odd_name_w6"
+      },
+      {
+        "source": "out22",
+        "target": "odd_name_w7"
+      },
+      {
+        "source": "out22",
+        "target": "odd_name_w8"
+      },
+      {
+        "source": "out22",
+        "target": "odd_name_w9"
+      },
+      {
+        "source": "out22",
+        "target": "odd_name_w10"
+      },
+      {
+        "source": "out22",
+        "target": "odd_name_w11"
+      },
+      {
+        "source": "out22",
+        "target": "odd_name_w12"
+      },
+      {
+        "source": "out22",
+        "target": "odd_name_w13"
+      },
+      {
+        "source": "out22",
+        "target": "odd_name_w14"
+      },
+      {
+        "source": "out22",
+        "target": "odd_name_w15"
+      },
+      {
+        "source": "odd_name_w1",
+        "target": "odd_name_m1_1"
+      },
+      {
+        "source": "odd_name_w2",
+        "target": "odd_name_m1_1"
+      },
+      {
+        "source": "odd_name_w3",
+        "target": "odd_name_m1_1"
+      },
+      {
+        "source": "odd_name_w4",
+        "target": "odd_name_m1_1"
+      },
+      {
+        "source": "odd_name_w5",
+        "target": "odd_name_m1_2"
+      },
+      {
+        "source": "odd_name_w6",
+        "target": "odd_name_m1_2"
+      },
+      {
+        "source": "odd_name_w7",
+        "target": "odd_name_m1_2"
+      },
+      {
+        "source": "odd_name_w8",
+        "target": "odd_name_m1_2"
+      },
+      {
+        "source": "odd_name_w9",
+        "target": "odd_name_m1_3"
+      },
+      {
+        "source": "odd_name_w10",
+        "target": "odd_name_m1_3"
+      },
+      {
+        "source": "odd_name_w11",
+        "target": "odd_name_m1_3"
+      },
+      {
+        "source": "odd_name_w12",
+        "target": "odd_name_m1_3"
+      },
+      {
+        "source": "odd_name_w13",
+        "target": "odd_name_m1_4"
+      },
+      {
+        "source": "odd_name_w14",
+        "target": "odd_name_m1_4"
+      },
+      {
+        "source": "odd_name_w15",
+        "target": "odd_name_m1_4"
+      },
+      {
+        "source": "odd_name_m1_1",
+        "target": "odd_name"
+      },
+      {
+        "source": "odd_name_m1_2",
+        "target": "odd_name"
+      },
+      {
+        "source": "odd_name_m1_3",
+        "target": "odd_name"
+      },
+      {
+        "source": "odd_name_m1_4",
+        "target": "odd_name"
+      },
+      {
+        "source": "history",
+        "target": "hist_staged_w1"
+      },
+      {
+        "source": "history",
+        "target": "hist_staged_w2"
+      },
+      {
+        "source": "history",
+        "target": "hist_staged_w3"
+      },
+      {
+        "source": "history",
+        "target": "hist_staged_w4"
+      },
+      {
+        "source": "history",
+        "target": "hist_staged_w5"
+      },
+      {
+        "source": "history",
+        "target": "hist_staged_w6"
+      },
+      {
+        "source": "history",
+        "target": "hist_staged_w7"
+      },
+      {
+        "source": "hist_staged_w1",
+        "target": "hist_staged_m1_1"
+      },
+      {
+        "source": "hist_staged_w2",
+        "target": "hist_staged_m1_1"
+      },
+      {
+        "source": "hist_staged_w3",
+        "target": "hist_staged_m1_1"
+      },
+      {
+        "source": "hist_staged_w4",
+        "target": "hist_staged_m1_1"
+      },
+      {
+        "source": "hist_staged_w5",
+        "target": "hist_staged_m1_2"
+      },
+      {
+        "source": "hist_staged_w6",
+        "target": "hist_staged_m1_2"
+      },
+      {
+        "source": "hist_staged_w7",
+        "target": "hist_staged_m1_2"
+      },
+      {
+        "source": "hist_staged_m1_1",
+        "target": "hist_staged"
+      },
+      {
+        "source": "hist_staged_m1_2",
+        "target": "hist_staged"
+      },
+      {
+        "source": "history",
+        "target": "hist_sshpass_w1"
+      },
+      {
+        "source": "history",
+        "target": "hist_sshpass_w2"
+      },
+      {
+        "source": "history",
+        "target": "hist_sshpass_w3"
+      },
+      {
+        "source": "hist_sshpass_w1",
+        "target": "hist_sshpass"
+      },
+      {
+        "source": "hist_sshpass_w2",
+        "target": "hist_sshpass"
+      },
+      {
+        "source": "hist_sshpass_w3",
+        "target": "hist_sshpass"
+      },
+      {
+        "source": "hist_for",
+        "target": "hist_loops_w1"
+      },
+      {
+        "source": "hist_for",
+        "target": "hist_loops_w2"
+      },
+      {
+        "source": "hist_for",
+        "target": "hist_loops_w3"
+      },
+      {
+        "source": "hist_for",
+        "target": "hist_loops_w4"
+      },
+      {
+        "source": "hist_loops_w1",
+        "target": "hist_loops"
+      },
+      {
+        "source": "hist_loops_w2",
+        "target": "hist_loops"
+      },
+      {
+        "source": "hist_loops_w3",
+        "target": "hist_loops"
+      },
+      {
+        "source": "hist_loops_w4",
+        "target": "hist_loops"
+      },
+      {
+        "source": "procs_clients",
+        "target": "procs_keys_w1"
+      },
+      {
+        "source": "procs_clients",
+        "target": "procs_keys_w2"
+      },
+      {
+        "source": "procs_clients",
+        "target": "procs_keys_w3"
+      },
+      {
+        "source": "procs_clients",
+        "target": "procs_keys_w4"
+      },
+      {
+        "source": "procs_clients",
+        "target": "procs_keys_w5"
+      },
+      {
+        "source": "procs_clients",
+        "target": "procs_keys_w6"
+      },
+      {
+        "source": "procs_clients",
+        "target": "procs_keys_w7"
+      },
+      {
+        "source": "procs_keys_w1",
+        "target": "procs_keys_m1_1"
+      },
+      {
+        "source": "procs_keys_w2",
+        "target": "procs_keys_m1_1"
+      },
+      {
+        "source": "procs_keys_w3",
+        "target": "procs_keys_m1_1"
+      },
+      {
+        "source": "procs_keys_w4",
+        "target": "procs_keys_m1_1"
+      },
+      {
+        "source": "procs_keys_w5",
+        "target": "procs_keys_m1_2"
+      },
+      {
+        "source": "procs_keys_w6",
+        "target": "procs_keys_m1_2"
+      },
+      {
+        "source": "procs_keys_w7",
+        "target": "procs_keys_m1_2"
+      },
+      {
+        "source": "procs_keys_m1_1",
+        "target": "procs_keys"
+      },
+      {
+        "source": "procs_keys_m1_2",
+        "target": "procs_keys"
+      },
+      {
+        "source": "conns",
+        "target": "out22"
+      },
+      {
+        "source": "out22",
+        "target": "out22_syn"
+      },
+      {
+        "source": "out22",
+        "target": "odd_nc"
+      },
+      {
+        "source": "odd_exe",
+        "target": "odd_ssh_conns"
+      },
+      {
+        "source": "odd_name",
+        "target": "odd_ssh_conns"
+      },
+      {
+        "source": "odd_nc",
+        "target": "odd_ssh_conns"
+      },
+      {
+        "source": "history",
+        "target": "hist_root"
+      },
+      {
+        "source": "hist_root",
+        "target": "hist_root_home"
+      },
+      {
+        "source": "hist_staged",
+        "target": "hist_keys"
+      },
+      {
+        "source": "hist_root_home",
+        "target": "hist_keys"
+      },
+      {
+        "source": "history",
+        "target": "hist_sock"
+      },
+      {
+        "source": "hist_sock",
+        "target": "hist_sock_tmp"
+      },
+      {
+        "source": "history",
+        "target": "hist_types"
+      },
+      {
+        "source": "hist_sock_tmp",
+        "target": "hist_agent"
+      },
+      {
+        "source": "hist_types",
+        "target": "hist_agent"
+      },
+      {
+        "source": "history",
+        "target": "hist_for"
+      },
+      {
+        "source": "history",
+        "target": "hist_known"
+      },
+      {
+        "source": "procs",
+        "target": "ssh_running"
+      },
+      {
+        "source": "procs",
+        "target": "procs_sshpass_all"
+      },
+      {
+        "source": "procs_sshpass_all",
+        "target": "procs_sshpass"
+      },
+      {
+        "source": "procs",
+        "target": "procs_clients"
+      },
+      {
+        "source": "procs_clients",
+        "target": "procs_root"
+      },
+      {
+        "source": "procs_root",
+        "target": "procs_root_home"
+      },
+      {
+        "source": "procs_sshpass",
+        "target": "procs_bad"
+      },
+      {
+        "source": "procs_keys",
+        "target": "procs_bad"
+      },
+      {
+        "source": "procs_root_home",
+        "target": "procs_bad"
+      },
+      {
+        "source": "known_hosts",
+        "target": "known_entries"
+      },
+      {
+        "source": "priv_keys",
+        "target": "open_keys"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "history_and_connections_text",
+        "branch": "true"
+      },
+      {
+        "source": "history_and_connections_text",
+        "target": "history_and_connections"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "stolen_key",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "agent_hijack",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sshpass_spray",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ssh_scan",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ssh_recon",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "conns",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "known_hosts",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "priv_keys",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

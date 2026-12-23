@@ -98,7 +98,7 @@ Sub-playbook blocks may name only templates (`"playbook": "template:<slug>"`), n
 <!-- windows-attack-playbooks:start -->
 ## Windows attack playbooks
 
-176 playbooks, one per attack as a Windows event ID reveals it:
+200 playbooks, one per attack as a Windows event ID reveals it:
 
 - [`windows/applocker/event-id-8004-execution-blocked`](windows/applocker/event-id-8004-execution-blocked/): AppLocker 8004: blocked execution, bypasses and what got through
 - [`windows/bits-client/event-id-59-60-bits-jobs`](windows/bits-client/event-id-59-60-bits-jobs/): BITS-Client 59/60: BITS jobs abused to download or persist
@@ -152,10 +152,32 @@ Sub-playbook blocks may name only templates (`"playbook": "template:<slug>"`), n
 - [`windows/security-log/event-id-4886-4887-certificate-services`](windows/security-log/event-id-4886-4887-certificate-services/): Security 4887: AD CS certificate abuse (ESC1, ESC4, ESC6, PKINIT)
 - [`windows/security-log/event-id-5136-directory-object-modified`](windows/security-log/event-id-5136-directory-object-modified/): Security 5136: GPO abuse, shadow credentials, RBCD and AdminSDHolder
 - [`windows/security-log/event-id-5140-5145-share-access`](windows/security-log/event-id-5140-5145-share-access/): Security 5140/5145: admin share lateral movement (ADMIN$, C$, PsExec, Impacket)
+- [`windows/security/event-id-4662-laps-password-read`](windows/security/event-id-4662-laps-password-read/): Security 4662: LAPS passwords read in bulk
+- [`windows/security/event-id-4768-user-enumeration`](windows/security/event-id-4768-user-enumeration/): Security 4768: Kerberos user enumeration and password spraying
+- [`windows/security/event-id-4769-delegation-abuse`](windows/security/event-id-4769-delegation-abuse/): Security 4769: Kerberos delegation abuse (S4U tickets, RBCD)
+- [`windows/security/event-id-4769-forged-tickets`](windows/security/event-id-4769-forged-tickets/): Security 4769: forged Kerberos tickets (golden and silver tickets)
+- [`windows/security/event-id-5136-adminsdholder-acl-abuse`](windows/security/event-id-5136-adminsdholder-acl-abuse/): Security 5136: AdminSDHolder and domain ACL abuse (DCSync rights granted)
+- [`windows/security/event-id-5136-shadow-credentials`](windows/security/event-id-5136-shadow-credentials/): Security 5136: Shadow Credentials (msDS-KeyCredentialLink written, then PKINIT)
+- [`windows/sysmon/event-id-1-audio-video-capture`](windows/sysmon/event-id-1-audio-video-capture/): Sysmon 1: microphone and webcam capture with ffmpeg, recorders or capture APIs
+- [`windows/sysmon/event-id-1-backup-credential-theft`](windows/sysmon/event-id-1-backup-credential-theft/): Sysmon 1: backup software credentials stolen (Veeam, Backup Exec, Commvault)
+- [`windows/sysmon/event-id-1-browser-extension-install`](windows/sysmon/event-id-1-browser-extension-install/): Sysmon 1: malicious browser extension side-loaded or force-installed
+- [`windows/sysmon/event-id-1-credential-manager-vault`](windows/sysmon/event-id-1-credential-manager-vault/): Sysmon 1: Windows Credential Manager and vault theft
+- [`windows/sysmon/event-id-1-dcom-lateral-movement`](windows/sysmon/event-id-1-dcom-lateral-movement/): Sysmon 1: lateral movement over DCOM (MMC20, ShellWindows, Excel, Outlook)
+- [`windows/sysmon/event-id-1-email-collection`](windows/sysmon/event-id-1-email-collection/): Sysmon 1: email collection (MailSniper, mailbox export, Outlook COM, PST theft)
+- [`windows/sysmon/event-id-1-hyperv-shutdown-before-encryption`](windows/sysmon/event-id-1-hyperv-shutdown-before-encryption/): Sysmon 1: Hyper-V VMs stopped before ransomware encryption
+- [`windows/sysmon/event-id-1-keylogger`](windows/sysmon/event-id-1-keylogger/): Sysmon 1: keystroke logging with PowerShell keyboard APIs or keylogger programs
+- [`windows/sysmon/event-id-1-local-privesc-enumeration`](windows/sysmon/event-id-1-local-privesc-enumeration/): Sysmon 1: local privilege escalation enumeration (winPEAS, PowerUp, SharpUp)
+- [`windows/sysmon/event-id-1-packet-capture`](windows/sysmon/event-id-1-packet-capture/): Sysmon 1: packet capture with netsh trace, pktmon, tshark, dumpcap or RawCap
+- [`windows/sysmon/event-id-1-potato-privesc`](windows/sysmon/event-id-1-potato-privesc/): Sysmon 1: Potato privilege escalation from a service account to SYSTEM
 - [`windows/sysmon/event-id-1-process-creation`](windows/sysmon/event-id-1-process-creation/): Sysmon 1: Active Directory and host discovery; Sysmon 1: BitLocker turned against its owner (ransomware encrypting volumes); Sysmon 1: Defender, firewall and event log tampering; Sysmon 1: Kerberos attack tools (Rubeus, Kekeo, Impacket, pass-the-ticket); Sysmon 1: Mimikatz and credential tool execution; Sysmon 1: NTDS.dit theft (Active Directory database copied); Sysmon 1: Office application spawning a shell, script or payload; Sysmon 1: SAM / SECURITY / SYSTEM registry hive dump (credential theft); Sysmon 1: SQL Server command execution (xp_cmdshell, CLR, Agent jobs); Sysmon 1: UAC bypass through an auto-elevating binary; Sysmon 1: Wi-Fi passwords dumped with netsh wlan key=clear; Sysmon 1: accessibility backdoor used (Sticky Keys, Utilman shell); Sysmon 1: admin share mapping, tool copy and remote execution (C$, ADMIN$); Sysmon 1: beacon sacrificial process (spawnto); Sysmon 1: browser credential and cookie theft; Sysmon 1: compile after delivery (csc, MSBuild inline tasks, Add-Type); Sysmon 1: credentials in files and GPP passwords; Sysmon 1: cryptocurrency miner (XMRig and look-alikes); Sysmon 1: data staging and exfiltration (7-Zip/RAR, rclone, MEGA, curl uploads); Sysmon 1: encoded or obfuscated PowerShell; Sysmon 1: execution from a suspicious location or a double extension; Sysmon 1: exploited Java application (Log4Shell-style); Sysmon 1: impossible process lineage (injection, PPID spoofing, masquerading); Sysmon 1: indirect command execution through forfiles, pcalua, conhost and more; Sysmon 1: masquerading binary (wrong folder or renamed); Sysmon 1: mavinject injection, CHM help files, XBAP and AppVLP proxy execution; Sysmon 1: payload decoding with certutil, PowerShell base64 or expand; Sysmon 1: port proxy and tunnel pivoting (netsh, plink, chisel, ligolo); Sysmon 1: print spooler exploitation (PrintNightmare) and rogue print processors; Sysmon 1: ransomware detonation (icacls, net stop, taskkill, wevtutil, cipher); Sysmon 1: remote execution from this host (wmic /node, WMI/CIM, sc, schtasks /s); Sysmon 1: remote execution received (PsExec, WMI, WinRM); Sysmon 1: safe-mode boot abuse (ransomware evading EDR); Sysmon 1: scheduled task created from a command line; Sysmon 1: screen capture with Steps Recorder, NirCmd or PowerShell; Sysmon 1: script host (wscript/cscript) running a delivered script; Sysmon 1: shadow copy deletion and recovery disabled (ransomware precursor); Sysmon 1: signed binary proxy execution (rundll32, regsvr32, mshta, MSBuild); Sysmon 1: unauthorised remote access tool (AnyDesk, ScreenConnect, TeamViewer); Sysmon 1: web shell (a web server starting shells and reconnaissance); Sysmon 1: wiping tools and data destruction (SDelete, cipher, format, diskpart)
+- [`windows/sysmon/event-id-1-share-hunting`](windows/sysmon/event-id-1-share-hunting/): Sysmon 1: file share hunting for secrets (Snaffler, SharpShares, ShareFinder)
+- [`windows/sysmon/event-id-1-signed-script-proxy`](windows/sysmon/event-id-1-signed-script-proxy/): Sysmon 1: signed Microsoft scripts used to run code (SyncAppv, pubprn, winrm)
+- [`windows/sysmon/event-id-1-wsl-abuse`](windows/sysmon/event-id-1-wsl-abuse/): Sysmon 1: Linux tools run through WSL (wsl.exe, bash.exe) to evade Windows
 - [`windows/sysmon/event-id-10-process-access`](windows/sysmon/event-id-10-process-access/): Sysmon 10: LSASS access and credential dumping; Sysmon 10: browser and password manager memory access; Sysmon 10: process injection and hollowing (write access to another process)
 - [`windows/sysmon/event-id-11-file-create`](windows/sysmon/event-id-11-file-create/): Sysmon 11: Office template, start-up folder and add-in persistence; Sysmon 11: credential dump files (ntds.dit, hives, LSASS dumps, kirbi tickets); Sysmon 11: executable or script dropped by Office, an archive or a download tool; Sysmon 11: mass file encryption (documents rewritten under a new extension); Sysmon 11: persistence through a PowerShell profile; Sysmon 11: persistence through a Startup folder; Sysmon 11: phishing payload containers (ISO, LNK, HTA, JS, OneNote, CHM); Sysmon 11: ransom notes and files encrypted (ransomware at work); Sysmon 11: script payload dropped in a user folder; Sysmon 11: web shell page written (IIS, Exchange, Tomcat, PHP)
 - [`windows/sysmon/event-id-12-13-14-registry`](windows/sysmon/event-id-12-13-14-registry/): Sysmon 12/13/14: COM hijacking (user-hive CLSID servers); Sysmon 12/13/14: IFEO debugger, SilentProcessExit and accessibility backdoors; Sysmon 12/13/14: Registry Run key and Winlogon persistence; Sysmon 12/13/14: service registry tampering (ImagePath, ServiceDll); Sysmon 13: AppInit_DLLs, AppCertDlls, netsh helper and print monitor persistence; Sysmon 13: BootExecute, time provider and LSA package autostarts; Sysmon 13: LSA tampering for credential theft (WDigest, PPL, LSA packages); Sysmon 13: Office macro and trust settings weakened; Sysmon 13: Proxy settings hijack (ProxyServer, PAC, WinHTTP); Sysmon 13: Remote Desktop enabled or weakened through the registry; Sysmon 13: Screensaver persistence (SCRNSAVE.EXE); Sysmon 13: Task Manager, regedit, cmd or drives disabled by policy; Sysmon 13: WDigest clear-text credential caching and LSA protection turned off; Sysmon 13: Winlogon helper persistence (Userinit, Shell, AppSetup, Notify)
+- [`windows/sysmon/event-id-13-hidden-accounts`](windows/sysmon/event-id-13-hidden-accounts/): Sysmon 13: hidden local accounts (UserList, $ names, RID hijacking)
+- [`windows/sysmon/event-id-13-rogue-root-certificate`](windows/sysmon/event-id-13-rogue-root-certificate/): Sysmon 13: Rogue root certificate installed (ROOT, AuthRoot stores)
 - [`windows/sysmon/event-id-15-file-stream`](windows/sysmon/event-id-15-file-stream/): Sysmon 15: executable or script downloaded from the internet; Sysmon 15: payload hidden in an alternate data stream
 - [`windows/sysmon/event-id-17-18-named-pipes`](windows/sysmon/event-id-17-18-named-pipes/): Sysmon 17/18: C2 named pipes (Cobalt Strike, Metasploit, Covenant, Empire); Sysmon 17/18: PsExec-style remote execution pipes (PSEXESVC, RemCom, PAExec)
 - [`windows/sysmon/event-id-19-20-21-wmi`](windows/sysmon/event-id-19-20-21-wmi/): Sysmon 19/20/21: WMI event subscription persistence
@@ -175,37 +197,69 @@ Sub-playbook blocks may name only templates (`"playbook": "template:<slug>"`), n
 - [`windows/system-log/event-id-104-log-cleared`](windows/system-log/event-id-104-log-cleared/): System 104 / 7040: logs cleared or the Event Log service switched off
 - [`windows/system-log/event-id-7036-7040-service-state`](windows/system-log/event-id-7036-7040-service-state/): System 7036 / 7040: security, logging or backup service stopped or disabled
 - [`windows/system-log/event-id-7040-start-type-changed`](windows/system-log/event-id-7040-start-type-changed/): System 7040: security, logging or backup service set to Disabled
+- [`windows/system/event-id-5829-zerologon`](windows/system/event-id-5829-zerologon/): System 5829: Zerologon (CVE-2020-1472) and Netlogon abuse on a DC
 - [`windows/task-scheduler/event-id-106-task-registered`](windows/task-scheduler/event-id-106-task-registered/): Task Scheduler 106: suspicious, hidden or SYSTEM scheduled task registered
 - [`windows/terminal-services/event-id-1149-rdp-authentication`](windows/terminal-services/event-id-1149-rdp-authentication/): TerminalServices 1149: RDP authentication from a public or tunnelled address
 - [`windows/usb/event-id-2003-1006-usb-storage`](windows/usb/event-id-2003-1006-usb-storage/): USB storage connected: mass copy or autorun execution
+- [`windows/winrm/event-id-91-remote-shell`](windows/winrm/event-id-91-remote-shell/): WinRM 91: remote shell and lateral movement (PowerShell remoting, Evil-WinRM)
 - [`windows/wmi-activity/event-id-5861-permanent-consumer`](windows/wmi-activity/event-id-5861-permanent-consumer/): WMI-Activity 5861: permanent WMI event consumer persistence
 <!-- windows-attack-playbooks:end -->
 
 <!-- linux-attack-playbooks:start -->
 ## Linux attack playbooks
 
-22 playbooks, one per attack as Tetragon or the Linux logs reveal it:
+52 playbooks, one per attack as Tetragon or the Linux logs reveal it:
 
+- [`linux/auth/account-changes`](linux/auth/account-changes/): Linux accounts and groups changed (useradd, usermod, passwd, sudo, FIM)
+- [`linux/auth/sudo-su-abuse`](linux/auth/sudo-su-abuse/): Unusual sudo or su elevation to root on Linux (auth.log, sudo and PAM)
 - [`linux/sshd/compromise-after-bruteforce`](linux/sshd/compromise-after-bruteforce/): SSH account takeover after brute force (sshd, PAM and Tetragon)
+- [`linux/tetragon/collection-data-staging`](linux/tetragon/collection-data-staging/): Tetragon: data staged for theft (archives into /tmp, database dumps, split)
 - [`linux/tetragon/collection-input-screen-capture`](linux/tetragon/collection-input-screen-capture/): Tetragon: keylogger, screen and clipboard capture, browser stores
+- [`linux/tetragon/collection-remote-share-mount`](linux/tetragon/collection-remote-share-mount/): Tetragon: remote file share mounted or pulled (cifs, nfs, sshfs, smbclient)
+- [`linux/tetragon/command-and-control-remote-access-tools`](linux/tetragon/command-and-control-remote-access-tools/): Tetragon: remote access tools (AnyDesk, TeamViewer, RustDesk, VNC, xrdp)
+- [`linux/tetragon/credential-access-cloud-metadata`](linux/tetragon/credential-access-cloud-metadata/): Tetragon: cloud credentials stolen from the instance metadata service
+- [`linux/tetragon/credential-access-developer-secrets`](linux/tetragon/credential-access-developer-secrets/): Tetragon: developer and application secret theft (git, npm, Vault, dotenv)
+- [`linux/tetragon/credential-access-kubernetes-tokens`](linux/tetragon/credential-access-kubernetes-tokens/): Tetragon: Kubernetes token and credential theft (service account, kubelet, API)
+- [`linux/tetragon/credential-access-memory-dumping`](linux/tetragon/credential-access-memory-dumping/): Tetragon: credentials dumped from process memory (mimipenguin, LaZagne, gcore)
+- [`linux/tetragon/credential-access-network-sniffing`](linux/tetragon/credential-access-network-sniffing/): Tetragon: network sniffing and man-in-the-middle (tcpdump, Responder, ettercap)
 - [`linux/tetragon/credential-access-ssh-keys-secrets`](linux/tetragon/credential-access-ssh-keys-secrets/): Tetragon: SSH key and credential theft (keys copied, cloud secrets, LaZagne)
+- [`linux/tetragon/defense-evasion-file-hiding-timestomp`](linux/tetragon/defense-evasion-file-hiding-timestomp/): Tetragon: hidden files and timestomping (touch -r, chattr +i, dot folders)
+- [`linux/tetragon/defense-evasion-hosts-dns-tampering`](linux/tetragon/defense-evasion-hosts-dns-tampering/): Tetragon: /etc/hosts and DNS resolver tampering (hosts, resolv.conf, nsswitch)
 - [`linux/tetragon/defense-evasion-impair-defenses`](linux/tetragon/defense-evasion-impair-defenses/): Tetragon: security controls switched off (firewall, SELinux, EDR, audit agents)
+- [`linux/tetragon/defense-evasion-kernel-parameters`](linux/tetragon/defense-evasion-kernel-parameters/): Tetragon: kernel parameters weakened (ASLR off, address leaks, IP forwarding)
 - [`linux/tetragon/defense-evasion-log-tampering`](linux/tetragon/defense-evasion-log-tampering/): Tetragon: covering tracks (shell history wiped, logs deleted, logging stopped)
 - [`linux/tetragon/defense-evasion-masquerading-obfuscation`](linux/tetragon/defense-evasion-masquerading-obfuscation/): Tetragon: masquerading and obfuscation (copied shells, hidden folders, padding)
+- [`linux/tetragon/defense-evasion-ptrace-injection`](linux/tetragon/defense-evasion-ptrace-injection/): Tetragon: ptrace process injection (gdb, injectors, /proc/PID/mem, LD_PRELOAD)
 - [`linux/tetragon/defense-evasion-rogue-ca`](linux/tetragon/defense-evasion-rogue-ca/): Tetragon: rogue root CA certificate trusted (openssl, update-ca-certificates)
 - [`linux/tetragon/discovery-active-directory`](linux/tetragon/discovery-active-directory/): Tetragon: Active Directory recon and Kerberos attacks from a Linux host
 - [`linux/tetragon/discovery-burst`](linux/tetragon/discovery-burst/): Tetragon: hands-on-keyboard discovery burst on a Linux host
 - [`linux/tetragon/download-and-execute`](linux/tetragon/download-and-execute/): Tetragon: download and execute (curl or wget to a shell, payloads run from /tmp)
+- [`linux/tetragon/execution-ci-runner-abuse`](linux/tetragon/execution-ci-runner-abuse/): Tetragon: CI runner abuse (reverse shell, runner token theft, persistence)
+- [`linux/tetragon/execution-database-command-exec`](linux/tetragon/execution-database-command-exec/): Tetragon: database server running commands (PostgreSQL, MySQL, Redis)
+- [`linux/tetragon/execution-package-manager-abuse`](linux/tetragon/execution-package-manager-abuse/): Tetragon: package manager abuse (pip, npm, dpkg, rpm, untrusted repos)
 - [`linux/tetragon/exfiltration-tunneling`](linux/tetragon/exfiltration-tunneling/): Tetragon: tunnels and exfiltration (cloudflared, ngrok, Tor, uploads, DNS)
+- [`linux/tetragon/impact-botnet-ddos-agent`](linux/tetragon/impact-botnet-ddos-agent/): Tetragon: botnet and DDoS agent (Mirai, Gafgyt, XorDDoS, Kaiji)
 - [`linux/tetragon/impact-cryptomining`](linux/tetragon/impact-cryptomining/): Tetragon: cryptominer (XMRig from /tmp, mining-pool connections, rivals killed)
+- [`linux/tetragon/impact-disk-wiper`](linux/tetragon/impact-disk-wiper/): Tetragon: destructive disk wiper (dd, shred, wipefs, rm -rf, backups deleted)
 - [`linux/tetragon/impact-encryption-ransomware`](linux/tetragon/impact-encryption-ransomware/): Tetragon: ransomware (files encrypted with gpg or openssl, data wiped, reboot)
+- [`linux/tetragon/initial-access-app-server-exploit`](linux/tetragon/initial-access-app-server-exploit/): Tetragon: exploited app server running commands (Java, Node.js, Python, PHP)
+- [`linux/tetragon/lateral-movement-ssh`](linux/tetragon/lateral-movement-ssh/): Tetragon: SSH lateral movement (stolen keys, agent hijack, sshpass, port 22)
 - [`linux/tetragon/offensive-tooling`](linux/tetragon/offensive-tooling/): Tetragon: offensive tools (hydra, gobuster, chisel, Impacket) on a Linux host
 - [`linux/tetragon/persistence-accounts-pam-backdoor`](linux/tetragon/persistence-accounts-pam-backdoor/): Tetragon: rogue accounts and PAM backdoors (UID 0 users, PAM changes, SSH keys)
+- [`linux/tetragon/persistence-autostart-other`](linux/tetragon/persistence-autostart-other/): Tetragon: autostart persistence (udev, MOTD, XDG autostart, rc.local, hooks)
 - [`linux/tetragon/persistence-cron-systemd`](linux/tetragon/persistence-cron-systemd/): Tetragon: scheduled persistence (cron, systemd timers and services, at jobs)
+- [`linux/tetragon/persistence-ebpf-backdoor`](linux/tetragon/persistence-ebpf-backdoor/): Tetragon: eBPF and raw-socket backdoors (bpftool, tc and XDP, BPFDoor)
 - [`linux/tetragon/persistence-shell-init`](linux/tetragon/persistence-shell-init/): Tetragon: persistence in shell start-up files (.bashrc, /etc/profile, traps)
+- [`linux/tetragon/persistence-sshd-config`](linux/tetragon/persistence-sshd-config/): Tetragon: sshd configured as a backdoor (sshd_config tampering, a second sshd)
 - [`linux/tetragon/persistence-web-shell`](linux/tetragon/persistence-web-shell/): Tetragon: web shell on a Linux web server (Apache, nginx, PHP, Tomcat)
+- [`linux/tetragon/privilege-escalation-capabilities`](linux/tetragon/privilege-escalation-capabilities/): Tetragon: Linux capabilities abuse (setcap cap_setuid, capsh, setuid(0))
 - [`linux/tetragon/privilege-escalation-container-escape`](linux/tetragon/privilege-escalation-container-escape/): Tetragon: container escape (nsenter, release_agent, docker.sock, pod tokens)
+- [`linux/tetragon/privilege-escalation-kernel-exploit`](linux/tetragon/privilege-escalation-kernel-exploit/): Tetragon: local privilege escalation by exploit (PwnKit, Dirty Pipe, kernel bug)
 - [`linux/tetragon/privilege-escalation-sudo-suid`](linux/tetragon/privilege-escalation-sudo-suid/): Tetragon: sudo and setuid privilege escalation (sudoers, chmod +s, linpeas)
 - [`linux/tetragon/reverse-shell`](linux/tetragon/reverse-shell/): Tetragon: reverse shell or interactive shell upgrade on a Linux host
 - [`linux/tetragon/rootkit-kernel-module-ld-preload`](linux/tetragon/rootkit-kernel-module-ld-preload/): Tetragon: kernel and user-space rootkit (insmod, ld.so.preload, process hiding)
+- [`linux/wazuh/package-install-tools`](linux/wazuh/package-install-tools/): Linux: attack tools or remote access software installed (dpkg, yum, sudo)
+- [`linux/wazuh/rootcheck-anomalies`](linux/wazuh/rootcheck-anomalies/): Wazuh rootcheck: trojaned binaries, rootkit files, hidden processes (Linux)
+- [`linux/wazuh/syscheck-auth-files`](linux/wazuh/syscheck-auth-files/): Wazuh FIM: authentication and access files changed (passwd, sudoers, PAM, SSH)
+- [`linux/wazuh/syscheck-system-binaries`](linux/wazuh/syscheck-system-binaries/): Wazuh file integrity: Linux system binaries replaced (trojaned tools, ld.so)
 <!-- linux-attack-playbooks:end -->

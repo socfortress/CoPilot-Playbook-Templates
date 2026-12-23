@@ -1,0 +1,1934 @@
+{
+  "schema_version": 1,
+  "slug": "linux-tetragon-ebpf-abuse",
+  "name": "Tetragon: eBPF and raw-socket backdoors (bpftool, tc and XDP, BPFDoor)",
+  "description": "Use it on an alert for an eBPF program loaded with bpftool, a tc or XDP program attached to an interface, a BPFDoor-style packet-socket backdoor or an ICMP shell on a Linux host. It searches the host's last 7 days in Wazuh for bpftool loads and attaches, tc and XDP attaches, programs run from /dev/shm or a memfd and raw-socket shells, leaving out Tetragon, Falco, Cilium and the other eBPF agents and the Wazuh agent's own checks; reads the running processes, the shell history, the packet sockets open now and the host's logs; looks up the suspicious programs in VirusTotal; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "bpf_load",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_exec_parent_binary:(*cilium* OR *tetragon* OR *falco* OR *calico* OR *kube\\-router* OR *system\\-probe* OR *suricata* OR *pixie*) AND NOT data_process_exec_process_arguments:*cilium* AND data_process_exec_process_binary:*\\/bpftool AND data_process_exec_process_arguments:(*prog?load* OR *prog?attach* OR *net?attach* OR *cgroup?attach* OR *struct_ops?register*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "tc_xdp",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_exec_parent_binary:(*cilium* OR *tetragon* OR *falco* OR *calico* OR *kube\\-router* OR *system\\-probe* OR *suricata* OR *pixie*) AND NOT data_process_exec_process_arguments:*cilium* AND ((data_process_exec_process_binary:*\\/tc AND data_process_exec_process_arguments:(*?bpf?* OR *?bpf)) OR (data_process_exec_process_binary:*\\/ip AND data_process_exec_process_arguments:(*xdp*obj* OR *xdp*pinned*)) OR (data_process_exec_process_binary:*\\/xdp\\-loader AND data_process_exec_process_arguments:*load*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "bpfdoor",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND ((data_process_exec_process_binary:(\\/dev\\/shm\\/* OR \\/run\\/shm\\/* OR \\/memfd\\:*) AND NOT data_process_exec_process_binary:*runc*) OR data_process_exec_parent_binary:(\\/dev\\/shm\\/* OR \\/run\\/shm\\/*) OR data_process_kprobe_args:(*string_arg\\=\\/dev\\/shm\\/* OR *string_arg\\=\\/run\\/shm\\/*) OR data_process_exec_process_arguments:(*haldrund* OR *kdevrund* OR *kdmtmpflush*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "raw_backdoor",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND (data_process_exec_process_binary:(*icmpdoor* OR *icmpsh* OR *ptunnel* OR *pingtunnel* OR *bpfdoor* OR *\\/hans) OR (data_process_exec_process_binary:(*python* OR *\\/perl) AND data_process_exec_process_arguments:(*icmpdoor* OR *icmpsh* OR *ptunnel* OR *pingtunnel* OR *bpfdoor*)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "bpf_tools",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_exec_parent_binary:(*cilium* OR *tetragon* OR *falco* OR *calico* OR *kube\\-router* OR *system\\-probe* OR *suricata* OR *pixie*) AND NOT data_process_exec_process_arguments:*cilium* AND (data_process_exec_process_binary:(*\\/bpftool OR *\\/bpftrace OR *bpfcc OR *\\/bcc\\/tools\\/* OR *\\/xdp\\-loader) OR (data_process_exec_process_binary:*\\/tc AND data_process_exec_process_arguments:*clsact*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "procs_shm_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "procs_shm_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/run/shm/"
+        }
+      },
+      {
+        "id": "procs_shm_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/memfd:"
+        }
+      },
+      {
+        "id": "procs_shm",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_shm_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_shm_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_shm_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_shm_real",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_shm",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "runc"
+        }
+      },
+      {
+        "id": "procs_staged_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/tmp/"
+        }
+      },
+      {
+        "id": "procs_staged_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/var/tmp/"
+        }
+      },
+      {
+        "id": "procs_staged",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_staged_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_staged_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_staged_real",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_staged",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "/tmp/go-build"
+        }
+      },
+      {
+        "id": "procs_masq_w1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_staged_real",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "udevd"
+        }
+      },
+      {
+        "id": "procs_masq_w2",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_staged_real",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "mingetty"
+        }
+      },
+      {
+        "id": "procs_masq_w3",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_staged_real",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "console-kit"
+        }
+      },
+      {
+        "id": "procs_masq_w4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_staged_real",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "hald-"
+        }
+      },
+      {
+        "id": "procs_masq_w5",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_staged_real",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "dbus-daemon"
+        }
+      },
+      {
+        "id": "procs_masq_w6",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_staged_real",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "pickup -l"
+        }
+      },
+      {
+        "id": "procs_masq_w7",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_staged_real",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "qmgr -l"
+        }
+      },
+      {
+        "id": "procs_masq_w8",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_staged_real",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "avahi-daemon"
+        }
+      },
+      {
+        "id": "procs_masq_w9",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_staged_real",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "auditd"
+        }
+      },
+      {
+        "id": "procs_masq_w10",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_staged_real",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "systemd-journald"
+        }
+      },
+      {
+        "id": "procs_masq_w11",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_staged_real",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "postfix/master"
+        }
+      },
+      {
+        "id": "procs_masq_w12",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "procs_staged_real",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "sshd"
+        }
+      },
+      {
+        "id": "procs_masq_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_masq_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_masq_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_masq_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_masq_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_masq_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_masq_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_masq_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_masq_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_masq_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_masq_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_masq_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_masq_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_masq_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "procs_masq_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs_masq",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_masq_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_masq_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "procs_masq_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "bad_procs",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_shm_real",
+            "path": "items"
+          },
+          "source2": {
+            "node": "procs_masq",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "bad_hashes",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "bad_procs",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "bad_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "bad_hashes",
+          "path": "items"
+        }
+      },
+      {
+        "id": "bad_malicious",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "bad_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)(bpftool\\\\s.*\\\\b(prog\\\\s+(load|loadall|attach)|net\\\\s+attach|cgroup\\\\s+attach)\\\\b|\\\\btc\\\\s.*\\\\bfilter\\\\s.*\\\\sbpf(\\\\s|$)|\\\\bip\\\\s.*\\\\bxdp\\\\S*\\\\s+(obj|pinned)\\\\b|xdp-loader\\\\s+load|(^|[;&|(]\\\\s*|sudo\\\\s+|nohup\\\\s+|exec\\\\s+)/(dev|run)/shm/\\\\S+|chmod\\\\s+\\\\S*x\\\\S*\\\\s+/(dev|run)/shm/|haldrund|kdevrund|kdmtmpflush|icmpdoor|icmpsh|ptunnel|pingtunnel|bpfdoor)\"}, {\"key\": \"WhitelistRegex\", \"value\": \"(?i)(cilium|calico|falco)\"}]}"
+        }
+      },
+      {
+        "id": "history_lines",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "packet",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/proc/net/packet\"}, {\"key\": \"GrepRegex\", \"value\": \"^[0-9a-f]+\\\\s+[0-9]+\\\\s+[0-9]+\\\\s\"}]}"
+        }
+      },
+      {
+        "id": "packet_sockets",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "packet",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "packet"
+        }
+      },
+      {
+        "id": "klog",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogHunter",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)(is installing a program with bpf_probe_write_user helper|COMMAND=\\\\S*/bpftool\\\\s.*\\\\b(prog\\\\s+(load|loadall|attach)|net\\\\s+attach|cgroup\\\\s+attach)\\\\b|COMMAND=\\\\S*/tc\\\\s.*\\\\sbpf(\\\\s|$)|COMMAND=\\\\S*/ip\\\\s.*\\\\bxdp\\\\S*\\\\s+(obj|pinned)\\\\b|COMMAND=\\\\S*/xdp-loader\\\\s+load)\"}, {\"key\": \"FilterRegex\", \"value\": \"^\\\\s*\\\\{\"}, {\"key\": \"ExcludeDirectoryRegex\", \"value\": \"^/(shared|proc|snap)|^/var/log/tetragon\"}]}"
+        }
+      },
+      {
+        "id": "log_write_user",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "klog",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "installing a program with bpf_probe_write_user"
+        }
+      },
+      {
+        "id": "log_sudo",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "klog",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "COMMAND="
+        }
+      },
+      {
+        "id": "log_strong",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_write_user",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_sudo",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "eBPF and raw-socket backdoor review (bpftool, tc and XDP programs, BPFDoor-style packet-socket backdoors) on this host, Tetragon over the last 7 days and the host now:\n- eBPF programs loaded or attached with bpftool (prog load, loadall or attach, net or cgroup attach) by a person or a script, not by Tetragon, Falco, Cilium or another eBPF agent, in Wazuh: {{1}}\n- tc or XDP programs attached to a network interface (tc filter with a BPF object, ip link set with an XDP object, xdp-loader), in Wazuh: {{2}}\n- Programs run from /dev/shm or a memfd (or killed by Tetragon trying to), their children, or commands naming BPFDoor's files (kdmtmpflush, haldrund.pid, kdevrund.pid), in Wazuh: {{3}}\n- ICMP or raw-socket shells run (icmpdoor, icmpsh, ptunnel, pingtunnel, hans), in Wazuh: {{4}}\n- Programs running now from /dev/shm or a memfd, or from /tmp or /var/tmp under a system daemon's name (udevd, dbus-daemon, hald-addon-acpi, pickup, sshd and others): {{5}}\n- Shell history lines loading or attaching eBPF, tc or XDP programs, running a program from /dev/shm or naming a raw-socket backdoor: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "bpf_load",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "tc_xdp",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "bpfdoor",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "raw_backdoor",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "bad_procs",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "history_lines",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "eBPF and raw-socket backdoor review, the logs and context:\n- Kernel warnings that a BPF program writes into a process's memory (bpf_probe_write_user, which eBPF rootkits use and monitoring agents don't): {{1}}\n- sudo running bpftool, tc, ip or xdp-loader to load or attach a program, in the host's logs: {{2}}\n- Packet sockets open now (/proc/net/packet; DHCP clients, NetworkManager, tcpdump, lldpd and keepalived hold them too): {{3}}\n- Every bpftool, bpftrace, BCC or xdp-loader run and clsact qdisc outside the eBPF agents, inspection included, in Wazuh: {{4}}\n- Of the programs running from /dev/shm, a memfd or under a daemon's name, the ones VirusTotal engines flag as malicious: {{5}}\n- Earlier cases involving this host: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "log_write_user",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "log_sudo",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "packet_sockets",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "bpf_tools",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "bad_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What to do next. A passive backdoor opens no port, so a port scan or netstat shows nothing: the evidence is the process, the packet socket and the program in the kernel. (1) Before killing anything, take a memory image (AVML or LiME) and, as root, list what is loaded: `bpftool prog list`, `bpftool net list`, `bpftool link list`, `tc filter show dev <interface> ingress` and `ip link show` (an xdp line), and `ss -0 -p` or `lsof | grep PACK` for the processes holding packet sockets. Save the process's binary from /proc/<PID>/exe (the file on disk is usually deleted) with its hash. (2) Read how it comes back: crontabs, systemd units, /etc/rc.local, /etc/init.d, the shell profiles, and lock files in /var/run (haldrund.pid, kdevrund.pid). (3) Check the iptables nat table for REDIRECT rules to high ports, which BPFDoor adds for each session, and block the magic-packet senders seen in the firewall's logs. (4) Search every host for the same file names, hashes and process names, rotate the credentials of every account used on this host, and rebuild it from a known-good image. A network or security team loading its own XDP or tc program, or an admin testing with bpftool, is the same technique: confirm it with its owner and close it as benign.\n(Posted via a playbook.)",
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "bpf_load",
+            "path": "events"
+          },
+          "source2": {
+            "node": "tc_xdp",
+            "path": "events"
+          },
+          "source3": {
+            "node": "bpfdoor",
+            "path": "events"
+          },
+          "source4": {
+            "node": "raw_backdoor",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "bad_procs",
+            "path": "items"
+          },
+          "source2": {
+            "node": "history_lines",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_strong",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 2100
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "ebpf-backdoor-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1205.002"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1014"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "attack.t1095"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6080,
+          "y": 910
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "question": "eBPF or raw-socket backdoor evidence (an eBPF, tc or XDP program loaded by hand or by a script, a program run from /dev/shm, a raw-socket shell) was found on this Linux host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 1080
+        },
+        "inputs": {
+          "tag": "ebpf-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "bpf_load",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "tc_xdp",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "bpfdoor",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "raw_backdoor",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "bpf_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "packet",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "klog",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "procs",
+        "target": "procs_shm_w1"
+      },
+      {
+        "source": "procs",
+        "target": "procs_shm_w2"
+      },
+      {
+        "source": "procs",
+        "target": "procs_shm_w3"
+      },
+      {
+        "source": "procs_shm_w1",
+        "target": "procs_shm"
+      },
+      {
+        "source": "procs_shm_w2",
+        "target": "procs_shm"
+      },
+      {
+        "source": "procs_shm_w3",
+        "target": "procs_shm"
+      },
+      {
+        "source": "procs",
+        "target": "procs_staged_w1"
+      },
+      {
+        "source": "procs",
+        "target": "procs_staged_w2"
+      },
+      {
+        "source": "procs_staged_w1",
+        "target": "procs_staged"
+      },
+      {
+        "source": "procs_staged_w2",
+        "target": "procs_staged"
+      },
+      {
+        "source": "procs_staged_real",
+        "target": "procs_masq_w1"
+      },
+      {
+        "source": "procs_staged_real",
+        "target": "procs_masq_w2"
+      },
+      {
+        "source": "procs_staged_real",
+        "target": "procs_masq_w3"
+      },
+      {
+        "source": "procs_staged_real",
+        "target": "procs_masq_w4"
+      },
+      {
+        "source": "procs_staged_real",
+        "target": "procs_masq_w5"
+      },
+      {
+        "source": "procs_staged_real",
+        "target": "procs_masq_w6"
+      },
+      {
+        "source": "procs_staged_real",
+        "target": "procs_masq_w7"
+      },
+      {
+        "source": "procs_staged_real",
+        "target": "procs_masq_w8"
+      },
+      {
+        "source": "procs_staged_real",
+        "target": "procs_masq_w9"
+      },
+      {
+        "source": "procs_staged_real",
+        "target": "procs_masq_w10"
+      },
+      {
+        "source": "procs_staged_real",
+        "target": "procs_masq_w11"
+      },
+      {
+        "source": "procs_staged_real",
+        "target": "procs_masq_w12"
+      },
+      {
+        "source": "procs_masq_w1",
+        "target": "procs_masq_m1_1"
+      },
+      {
+        "source": "procs_masq_w2",
+        "target": "procs_masq_m1_1"
+      },
+      {
+        "source": "procs_masq_w3",
+        "target": "procs_masq_m1_1"
+      },
+      {
+        "source": "procs_masq_w4",
+        "target": "procs_masq_m1_1"
+      },
+      {
+        "source": "procs_masq_w5",
+        "target": "procs_masq_m1_2"
+      },
+      {
+        "source": "procs_masq_w6",
+        "target": "procs_masq_m1_2"
+      },
+      {
+        "source": "procs_masq_w7",
+        "target": "procs_masq_m1_2"
+      },
+      {
+        "source": "procs_masq_w8",
+        "target": "procs_masq_m1_2"
+      },
+      {
+        "source": "procs_masq_w9",
+        "target": "procs_masq_m1_3"
+      },
+      {
+        "source": "procs_masq_w10",
+        "target": "procs_masq_m1_3"
+      },
+      {
+        "source": "procs_masq_w11",
+        "target": "procs_masq_m1_3"
+      },
+      {
+        "source": "procs_masq_w12",
+        "target": "procs_masq_m1_3"
+      },
+      {
+        "source": "procs_masq_m1_1",
+        "target": "procs_masq"
+      },
+      {
+        "source": "procs_masq_m1_2",
+        "target": "procs_masq"
+      },
+      {
+        "source": "procs_masq_m1_3",
+        "target": "procs_masq"
+      },
+      {
+        "source": "procs_shm",
+        "target": "procs_shm_real"
+      },
+      {
+        "source": "procs_staged",
+        "target": "procs_staged_real"
+      },
+      {
+        "source": "procs_shm_real",
+        "target": "bad_procs"
+      },
+      {
+        "source": "procs_masq",
+        "target": "bad_procs"
+      },
+      {
+        "source": "bad_procs",
+        "target": "bad_hashes"
+      },
+      {
+        "source": "bad_hashes",
+        "target": "bad_vt"
+      },
+      {
+        "source": "bad_vt",
+        "target": "bad_malicious"
+      },
+      {
+        "source": "history",
+        "target": "history_lines"
+      },
+      {
+        "source": "packet",
+        "target": "packet_sockets"
+      },
+      {
+        "source": "klog",
+        "target": "log_write_user"
+      },
+      {
+        "source": "klog",
+        "target": "log_sudo"
+      },
+      {
+        "source": "log_write_user",
+        "target": "log_strong"
+      },
+      {
+        "source": "log_sudo",
+        "target": "log_strong"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "bpf_load",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tc_xdp",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "bpfdoor",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "raw_backdoor",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "bpf_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "packet",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "klog",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

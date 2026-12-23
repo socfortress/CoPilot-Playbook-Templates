@@ -1,0 +1,3252 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-1-email-collection",
+  "name": "Sysmon 1: email collection (MailSniper, mailbox export, Outlook COM, PST theft)",
+  "description": "Use it on a Sysmon process creation alert (event 1) for email collection: MailSniper, New-MailboxExportRequest or Search-Mailbox, EWS or Graph mail scripts, Outlook COM from PowerShell, OST or PST files copied, or ruler. It searches the host's last 24 hours in Wazuh for those tools, Outlook COM folder reads, `.pst` and `.ost` files copied or written by other programs than Outlook, and EWS or Graph message reads; reads the host's own Sysmon and PowerShell logs for the same; lists the Outlook data files on the disk and those in staging folders; and checks Prefetch for ruler and archivers that touched mail files. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "mail_tools",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:1 AND (data_win_eventdata_commandLine:(*Invoke-SelfSearch* OR *invoke-selfsearch* OR *INVOKE-SELFSEARCH* OR *Invoke-GlobalMailSearch* OR *invoke-globalmailsearch* OR *INVOKE-GLOBALMAILSEARCH* OR *MailSniper* OR *mailsniper* OR *MAILSNIPER* OR *New-MailboxExportRequest* OR *new-mailboxexportrequest* OR *NEW-MAILBOXEXPORTREQUEST*) OR data_win_eventdata_commandLine:(*Search-Mailbox*TargetMailbox* OR *search-mailbox*targetmailbox* OR *SEARCH-MAILBOX*TARGETMAILBOX*) OR data_win_eventdata_image:(*\\\\ruler.exe OR *\\\\RULER.EXE) OR data_win_eventdata_commandLine:(*ruler*--email* OR *RULER*--email* OR *Ruler*--email*))) OR (data_win_system_eventID:4104 AND (data_win_eventdata_scriptBlockText:(*Invoke-SelfSearch* OR *invoke-selfsearch* OR *INVOKE-SELFSEARCH* OR *Invoke-GlobalMailSearch* OR *invoke-globalmailsearch* OR *INVOKE-GLOBALMAILSEARCH* OR *MailSniper* OR *mailsniper* OR *MAILSNIPER* OR *New-MailboxExportRequest* OR *new-mailboxexportrequest* OR *NEW-MAILBOXEXPORTREQUEST*) OR data_win_eventdata_scriptBlockText:(*Search-Mailbox*TargetMailbox* OR *search-mailbox*targetmailbox* OR *SEARCH-MAILBOX*TARGETMAILBOX*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "outlook_com",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:1 AND data_win_eventdata_commandLine:(*Outlook.Application* OR *outlook.application* OR *OUTLOOK.APPLICATION*) AND data_win_eventdata_commandLine:(*GetDefaultFolder* OR *getdefaultfolder* OR *GETDEFAULTFOLDER* OR *GetNamespace* OR *getnamespace* OR *GETNAMESPACE* OR *Items* OR *items* OR *ITEMS* OR *SaveAs* OR *saveas* OR *SAVEAS* OR *Restrict* OR *restrict* OR *RESTRICT*) AND NOT data_win_eventdata_image:(*\\\\OUTLOOK.EXE OR *\\\\outlook.exe)) OR (data_win_system_eventID:4104 AND data_win_eventdata_scriptBlockText:(*Outlook.Application* OR *outlook.application* OR *OUTLOOK.APPLICATION*) AND data_win_eventdata_scriptBlockText:(*GetDefaultFolder* OR *getdefaultfolder* OR *GETDEFAULTFOLDER* OR *GetNamespace* OR *getnamespace* OR *GETNAMESPACE* OR *Items* OR *items* OR *ITEMS* OR *SaveAs* OR *saveas* OR *SAVEAS* OR *Restrict* OR *restrict* OR *RESTRICT*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "mail_files",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:1 AND data_win_eventdata_commandLine:(*.pst* OR *.PST* OR *.Pst* OR *.ost* OR *.OST* OR *.Ost*) AND NOT data_win_eventdata_image:(*\\\\OUTLOOK.EXE OR *\\\\outlook.exe OR *\\\\SCANPST.EXE OR *\\\\scanpst.exe) AND NOT data_win_eventdata_commandLine:(*XF??.ost* OR *xf??.ost* OR *XF??.OST* OR *xf??.OST*)) OR (data_win_system_eventID:11 AND data_win_eventdata_targetFilename:(*.pst OR *.PST OR *.Pst OR *.ost OR *.OST OR *.Ost) AND NOT data_win_eventdata_image:(*\\\\OUTLOOK.EXE OR *\\\\outlook.exe OR *\\\\SCANPST.EXE OR *\\\\scanpst.exe OR *\\\\OneDrive.exe OR *\\\\onedrive.exe OR *\\\\ONEDRIVE.EXE))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ews_graph",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:1 AND (data_win_eventdata_commandLine:(*Get-MgUserMessage?-UserId* OR *get-mgusermessage?-userid* OR *GET-MGUSERMESSAGE?-USERID* OR *Get-MgUserMailFolderMessage* OR *get-mgusermailfoldermessage* OR *GET-MGUSERMAILFOLDERMESSAGE*) OR data_win_eventdata_commandLine:((*FindItems* OR *finditems* OR *FINDITEMS*) AND (*ExchangeService* OR *exchangeservice* OR *EXCHANGESERVICE*)) OR data_win_eventdata_commandLine:((*graph.microsoft.com* OR *GRAPH.MICROSOFT.COM*) AND (*messages* OR *MESSAGES* OR *mailFolders* OR *mailfolders* OR *MAILFOLDERS*)))) OR (data_win_system_eventID:4104 AND (data_win_eventdata_scriptBlockText:(*Get-MgUserMessage?-UserId* OR *get-mgusermessage?-userid* OR *GET-MGUSERMESSAGE?-USERID* OR *Get-MgUserMailFolderMessage* OR *get-mgusermailfoldermessage* OR *GET-MGUSERMAILFOLDERMESSAGE*) OR data_win_eventdata_scriptBlockText:((*FindItems* OR *finditems* OR *FINDITEMS*) AND (*ExchangeService* OR *exchangeservice* OR *EXCHANGESERVICE*))))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sysmon_rows",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(1|11)$\"}]}"
+        }
+      },
+      {
+        "id": "ep_tools_named_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Invoke-SelfSearch"
+        }
+      },
+      {
+        "id": "ep_tools_named_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Invoke-GlobalMailSearch"
+        }
+      },
+      {
+        "id": "ep_tools_named_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "MailSniper"
+        }
+      },
+      {
+        "id": "ep_tools_named_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "New-MailboxExportRequest"
+        }
+      },
+      {
+        "id": "ep_tools_named",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_tools_named_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_tools_named_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_tools_named_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_tools_named_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_sm_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Search-Mailbox"
+        }
+      },
+      {
+        "id": "ep_sm",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_sm_rows",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "TargetMailbox"
+        }
+      },
+      {
+        "id": "ep_ruler",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\ruler.exe"
+        }
+      },
+      {
+        "id": "ep_tools",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_tools_named",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_sm",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_ruler",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_com_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Outlook.Application"
+        }
+      },
+      {
+        "id": "ep_com_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_com_rows",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "GetDefaultFolder"
+        }
+      },
+      {
+        "id": "ep_com_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_com_rows",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "GetNamespace"
+        }
+      },
+      {
+        "id": "ep_com_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_com_rows",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": ".Items"
+        }
+      },
+      {
+        "id": "ep_com_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_com_rows",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "SaveAs"
+        }
+      },
+      {
+        "id": "ep_com_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_com_rows",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Restrict("
+        }
+      },
+      {
+        "id": "ep_com_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_com_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_com_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_com_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_com_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_com_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_com_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_com",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_com_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_com_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_file_cmd_rows_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": ".pst"
+        }
+      },
+      {
+        "id": "ep_file_cmd_rows_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": ".ost"
+        }
+      },
+      {
+        "id": "ep_file_cmd_rows",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_file_cmd_rows_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_file_cmd_rows_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_file_cmd_1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_file_cmd_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\OUTLOOK.EXE"
+        }
+      },
+      {
+        "id": "ep_file_cmd",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_file_cmd_1",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\SCANPST.EXE"
+        }
+      },
+      {
+        "id": "ep_file_cmd_kept",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_file_cmd",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "XF *.ost"
+        }
+      },
+      {
+        "id": "ep_file_new_rows_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": ".pst"
+        }
+      },
+      {
+        "id": "ep_file_new_rows_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": ".ost"
+        }
+      },
+      {
+        "id": "ep_file_new_rows",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_file_new_rows_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_file_new_rows_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_file_new_1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_file_new_rows",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\OUTLOOK.EXE"
+        }
+      },
+      {
+        "id": "ep_file_new_2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_file_new_1",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\SCANPST.EXE"
+        }
+      },
+      {
+        "id": "ep_file_new",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_file_new_2",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "not_contains",
+          "compare": "\\OneDrive.exe"
+        }
+      },
+      {
+        "id": "ep_files",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_file_cmd_kept",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_file_new",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_ews_rows_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Get-MgUserMessage"
+        }
+      },
+      {
+        "id": "ep_ews_rows_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Get-MgUserMailFolderMessage"
+        }
+      },
+      {
+        "id": "ep_ews_rows_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "FindItems"
+        }
+      },
+      {
+        "id": "ep_ews_rows_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "/messages"
+        }
+      },
+      {
+        "id": "ep_ews_rows_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "/mailFolders"
+        }
+      },
+      {
+        "id": "ep_ews_rows_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_ews_rows_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_ews_rows_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_ews_rows_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_ews_rows_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_ews_rows_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_ews_rows_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_ews_rows",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_ews_rows_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_ews_rows_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_ews_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_ews_rows",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-UserId"
+        }
+      },
+      {
+        "id": "ep_ews_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_ews_rows",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "ExchangeService"
+        }
+      },
+      {
+        "id": "ep_ews_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_ews_rows",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "graph.microsoft.com"
+        }
+      },
+      {
+        "id": "ep_ews",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_ews_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_ews_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_ews_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "endpoint_mail",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_tools",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_com",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_files",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_ews",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "scriptblocks",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.PowershellScriptblock",
+          "parameters": "{\"env\": [{\"key\": \"SearchStrings\", \"value\": \"(?i)(MailSniper|Invoke-SelfSearch|Invoke-GlobalMailSearch|New-MailboxExportRequest|Search-Mailbox|Outlook\\\\.Application|FindItems|Get-MgUserMessage|Get-MgUserMailFolderMessage)\"}, {\"key\": \"LogLevel\", \"value\": \"All\"}]}"
+        }
+      },
+      {
+        "id": "sb_tools_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Invoke-SelfSearch"
+        }
+      },
+      {
+        "id": "sb_tools_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Invoke-GlobalMailSearch"
+        }
+      },
+      {
+        "id": "sb_tools_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "MailSniper"
+        }
+      },
+      {
+        "id": "sb_tools_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "New-MailboxExportRequest"
+        }
+      },
+      {
+        "id": "sb_tools",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "sb_tools_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sb_tools_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sb_tools_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sb_tools_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sb_sm_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Search-Mailbox"
+        }
+      },
+      {
+        "id": "sb_sm",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sb_sm_rows",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "TargetMailbox"
+        }
+      },
+      {
+        "id": "sb_com_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Outlook.Application"
+        }
+      },
+      {
+        "id": "sb_com_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sb_com_rows",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "GetDefaultFolder"
+        }
+      },
+      {
+        "id": "sb_com_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "sb_com_rows",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "GetNamespace"
+        }
+      },
+      {
+        "id": "sb_com_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sb_com_rows",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": ".Items"
+        }
+      },
+      {
+        "id": "sb_com_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "sb_com_rows",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "SaveAs"
+        }
+      },
+      {
+        "id": "sb_com_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "sb_com_rows",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Restrict("
+        }
+      },
+      {
+        "id": "sb_com_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "sb_com_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sb_com_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sb_com_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sb_com_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sb_com_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "sb_com_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sb_com",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "sb_com_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sb_com_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sb_ews_rows_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Get-MgUserMessage"
+        }
+      },
+      {
+        "id": "sb_ews_rows_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Get-MgUserMailFolderMessage"
+        }
+      },
+      {
+        "id": "sb_ews_rows_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "FindItems"
+        }
+      },
+      {
+        "id": "sb_ews_rows",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source1": {
+            "node": "sb_ews_rows_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sb_ews_rows_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sb_ews_rows_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sb_ews_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sb_ews_rows",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-UserId"
+        }
+      },
+      {
+        "id": "sb_ews_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sb_ews_rows",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "ExchangeService"
+        }
+      },
+      {
+        "id": "sb_ews",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "sb_ews_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sb_ews_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sb_found",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "sb_tools",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sb_sm",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sb_com",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sb_ews",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "mft",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.NTFS.MFT",
+          "parameters": "{\"env\": [{\"key\": \"FileRegex\", \"value\": \"(?i)\\\\.(pst|ost)$\"}]}"
+        }
+      },
+      {
+        "id": "mail_stores_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "mft",
+            "path": "results"
+          },
+          "field": "FileName",
+          "operator": "contains",
+          "compare": ".pst"
+        }
+      },
+      {
+        "id": "mail_stores_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "mft",
+            "path": "results"
+          },
+          "field": "FileName",
+          "operator": "contains",
+          "compare": ".ost"
+        }
+      },
+      {
+        "id": "mail_stores",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source1": {
+            "node": "mail_stores_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mail_stores_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "mail_staged_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_stores",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "mail_staged_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_stores",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\AppData\\Local\\Temp\\"
+        }
+      },
+      {
+        "id": "mail_staged_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_stores",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\Windows\\Temp\\"
+        }
+      },
+      {
+        "id": "mail_staged_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_stores",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\ProgramData\\"
+        }
+      },
+      {
+        "id": "mail_staged_w5",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_stores",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "mail_staged_w6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_stores",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\$Recycle.Bin\\"
+        }
+      },
+      {
+        "id": "mail_staged_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "mail_staged_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mail_staged_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "mail_staged_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "mail_staged_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "mail_staged_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "mail_staged_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mail_staged_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "mail_staged",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "mail_staged_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "mail_staged_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prefetch",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Prefetch",
+          "parameters": "{\"env\": [{\"key\": \"IncludeFilesAccessed\", \"value\": \"Y\"}]}"
+        }
+      },
+      {
+        "id": "pf_ruler",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "RULER.EXE"
+        }
+      },
+      {
+        "id": "pf_copiers_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "7Z.EXE"
+        }
+      },
+      {
+        "id": "pf_copiers_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "7ZA.EXE"
+        }
+      },
+      {
+        "id": "pf_copiers_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "7ZG.EXE"
+        }
+      },
+      {
+        "id": "pf_copiers_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "RAR.EXE"
+        }
+      },
+      {
+        "id": "pf_copiers_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "ROBOCOPY.EXE"
+        }
+      },
+      {
+        "id": "pf_copiers_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "XCOPY.EXE"
+        }
+      },
+      {
+        "id": "pf_copiers_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "ESENTUTL.EXE"
+        }
+      },
+      {
+        "id": "pf_copiers_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source1": {
+            "node": "pf_copiers_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "pf_copiers_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "pf_copiers_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "pf_copiers_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "pf_copiers_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source1": {
+            "node": "pf_copiers_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "pf_copiers_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "pf_copiers_w7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "pf_copiers",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2780
+        },
+        "inputs": {
+          "source1": {
+            "node": "pf_copiers_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "pf_copiers_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "pf_copied_mail_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "pf_copiers",
+            "path": "items"
+          },
+          "field": "FilesAccessed",
+          "operator": "contains",
+          "compare": ".PST"
+        }
+      },
+      {
+        "id": "pf_copied_mail_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "pf_copiers",
+            "path": "items"
+          },
+          "field": "FilesAccessed",
+          "operator": "contains",
+          "compare": ".OST"
+        }
+      },
+      {
+        "id": "pf_copied_mail",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "pf_copied_mail_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "pf_copied_mail_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Email collection review (Sysmon 1: MailSniper, mailbox exports, Outlook COM, OST/PST copies, ruler) on this host, last 24 hours:\n- MailSniper, ruler, New-MailboxExportRequest, or Search-Mailbox copying into another mailbox, in Wazuh: {{1}}\n- PowerShell or a script driving Outlook through COM (Outlook.Application) to read folders or save messages, in Wazuh: {{2}}\n- Outlook data files (`.pst`, `.ost`) copied, archived or written by a program other than Outlook, in Wazuh: {{3}}\n- Scripts reading mail over EWS or Microsoft Graph (FindItems, Get-MgUserMessage, /messages), in Wazuh: {{4}}\n- The same commands and mail file writes in the host's own Sysmon log: {{5}}\n- PowerShell script blocks on the host running MailSniper, a mailbox export or copy, Outlook COM reads, or EWS/Graph mail reads: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "mail_tools",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "outlook_com",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "mail_files",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "ews_graph",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "endpoint_mail",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "sb_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Email collection, what is staged and what ran:\n- Outlook data files (`.pst`, `.ost`) on the disk: {{1}}\n- Of them, in a staging folder (Public, Temp, ProgramData, PerfLogs, Recycle Bin) rather than Outlook's own folders: {{2}}\n- ruler.exe runs in Prefetch (it outlives the event logs): {{3}}\n- Archivers or copy tools (7-Zip, WinRAR, robocopy, xcopy, esentutl) in Prefetch that touched a `.pst` or `.ost` file: {{4}}\n- Earlier cases involving this host: {{5}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "mail_stores",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "mail_staged",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "pf_ruler",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "pf_copied_mail",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "If email collection is confirmed: (1) Name the mailboxes: read the command lines and script blocks in the search results for the mailbox, the search terms (MailSniper's -Terms) and the output (an export request's -FilePath, Search-Mailbox's -TargetMailbox, the `.pst` or archive written). (2) Reset the password and revoke the sessions and tokens of the account that ran it and of every mailbox it read; on Exchange, list the export requests (Get-MailboxExportRequest), remove them and the ApplicationImpersonation or Mailbox Import Export role grants the account used. (3) Delete the staged `.pst`, `.ost` and archives, and find where they went: outbound transfers from this host and the share an export wrote to. (4) ruler on the host means the attacker can also plant Outlook forms, home pages and rules: check the mailboxes it reached for new inbox rules, custom forms and a folder home page. (5) Search every host for the same tools and for `.pst` files in staging folders, and review the mailbox audit logs (MailItemsAccessed) for the accounts involved.\n(Posted via a playbook.)",
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 6180
+        },
+        "inputs": {
+          "source1": {
+            "node": "mail_tools",
+            "path": "events"
+          },
+          "source2": {
+            "node": "outlook_com",
+            "path": "events"
+          },
+          "source3": {
+            "node": "mail_files",
+            "path": "events"
+          },
+          "source4": {
+            "node": "ews_graph",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "endpoint_mail",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sb_found",
+            "path": "items"
+          },
+          "source3": {
+            "node": "mail_staged",
+            "path": "items"
+          },
+          "source4": {
+            "node": "pf_ruler",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "email-collection-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1114.001"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1114.002"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1005"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5680,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Email collection evidence (MailSniper, a mailbox export, Outlook COM reads, OST/PST files copied, ruler) was found on this host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "email-collection-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 6350
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "mail_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "outlook_com",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "mail_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ews_graph",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_rows",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "scriptblocks",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "mft",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prefetch",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_tools_named_w1"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_tools_named_w2"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_tools_named_w3"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_tools_named_w4"
+      },
+      {
+        "source": "ep_tools_named_w1",
+        "target": "ep_tools_named"
+      },
+      {
+        "source": "ep_tools_named_w2",
+        "target": "ep_tools_named"
+      },
+      {
+        "source": "ep_tools_named_w3",
+        "target": "ep_tools_named"
+      },
+      {
+        "source": "ep_tools_named_w4",
+        "target": "ep_tools_named"
+      },
+      {
+        "source": "ep_com_rows",
+        "target": "ep_com_w1"
+      },
+      {
+        "source": "ep_com_rows",
+        "target": "ep_com_w2"
+      },
+      {
+        "source": "ep_com_rows",
+        "target": "ep_com_w3"
+      },
+      {
+        "source": "ep_com_rows",
+        "target": "ep_com_w4"
+      },
+      {
+        "source": "ep_com_rows",
+        "target": "ep_com_w5"
+      },
+      {
+        "source": "ep_com_w1",
+        "target": "ep_com_m1_1"
+      },
+      {
+        "source": "ep_com_w2",
+        "target": "ep_com_m1_1"
+      },
+      {
+        "source": "ep_com_w3",
+        "target": "ep_com_m1_1"
+      },
+      {
+        "source": "ep_com_w4",
+        "target": "ep_com_m1_1"
+      },
+      {
+        "source": "ep_com_w5",
+        "target": "ep_com_m1_2"
+      },
+      {
+        "source": "ep_com_m1_1",
+        "target": "ep_com"
+      },
+      {
+        "source": "ep_com_m1_2",
+        "target": "ep_com"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_file_cmd_rows_w1"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_file_cmd_rows_w2"
+      },
+      {
+        "source": "ep_file_cmd_rows_w1",
+        "target": "ep_file_cmd_rows"
+      },
+      {
+        "source": "ep_file_cmd_rows_w2",
+        "target": "ep_file_cmd_rows"
+      },
+      {
+        "source": "ep_file_cmd_rows",
+        "target": "ep_file_cmd_1"
+      },
+      {
+        "source": "ep_file_cmd_1",
+        "target": "ep_file_cmd"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_file_new_rows_w1"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_file_new_rows_w2"
+      },
+      {
+        "source": "ep_file_new_rows_w1",
+        "target": "ep_file_new_rows"
+      },
+      {
+        "source": "ep_file_new_rows_w2",
+        "target": "ep_file_new_rows"
+      },
+      {
+        "source": "ep_file_new_rows",
+        "target": "ep_file_new_1"
+      },
+      {
+        "source": "ep_file_new_1",
+        "target": "ep_file_new_2"
+      },
+      {
+        "source": "ep_file_new_2",
+        "target": "ep_file_new"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_ews_rows_w1"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_ews_rows_w2"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_ews_rows_w3"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_ews_rows_w4"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_ews_rows_w5"
+      },
+      {
+        "source": "ep_ews_rows_w1",
+        "target": "ep_ews_rows_m1_1"
+      },
+      {
+        "source": "ep_ews_rows_w2",
+        "target": "ep_ews_rows_m1_1"
+      },
+      {
+        "source": "ep_ews_rows_w3",
+        "target": "ep_ews_rows_m1_1"
+      },
+      {
+        "source": "ep_ews_rows_w4",
+        "target": "ep_ews_rows_m1_1"
+      },
+      {
+        "source": "ep_ews_rows_w5",
+        "target": "ep_ews_rows_m1_2"
+      },
+      {
+        "source": "ep_ews_rows_m1_1",
+        "target": "ep_ews_rows"
+      },
+      {
+        "source": "ep_ews_rows_m1_2",
+        "target": "ep_ews_rows"
+      },
+      {
+        "source": "ep_ews_rows",
+        "target": "ep_ews_w1"
+      },
+      {
+        "source": "ep_ews_rows",
+        "target": "ep_ews_w2"
+      },
+      {
+        "source": "ep_ews_rows",
+        "target": "ep_ews_w3"
+      },
+      {
+        "source": "ep_ews_w1",
+        "target": "ep_ews"
+      },
+      {
+        "source": "ep_ews_w2",
+        "target": "ep_ews"
+      },
+      {
+        "source": "ep_ews_w3",
+        "target": "ep_ews"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_tools_w1"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_tools_w2"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_tools_w3"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_tools_w4"
+      },
+      {
+        "source": "sb_tools_w1",
+        "target": "sb_tools"
+      },
+      {
+        "source": "sb_tools_w2",
+        "target": "sb_tools"
+      },
+      {
+        "source": "sb_tools_w3",
+        "target": "sb_tools"
+      },
+      {
+        "source": "sb_tools_w4",
+        "target": "sb_tools"
+      },
+      {
+        "source": "sb_com_rows",
+        "target": "sb_com_w1"
+      },
+      {
+        "source": "sb_com_rows",
+        "target": "sb_com_w2"
+      },
+      {
+        "source": "sb_com_rows",
+        "target": "sb_com_w3"
+      },
+      {
+        "source": "sb_com_rows",
+        "target": "sb_com_w4"
+      },
+      {
+        "source": "sb_com_rows",
+        "target": "sb_com_w5"
+      },
+      {
+        "source": "sb_com_w1",
+        "target": "sb_com_m1_1"
+      },
+      {
+        "source": "sb_com_w2",
+        "target": "sb_com_m1_1"
+      },
+      {
+        "source": "sb_com_w3",
+        "target": "sb_com_m1_1"
+      },
+      {
+        "source": "sb_com_w4",
+        "target": "sb_com_m1_1"
+      },
+      {
+        "source": "sb_com_w5",
+        "target": "sb_com_m1_2"
+      },
+      {
+        "source": "sb_com_m1_1",
+        "target": "sb_com"
+      },
+      {
+        "source": "sb_com_m1_2",
+        "target": "sb_com"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_ews_rows_w1"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_ews_rows_w2"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_ews_rows_w3"
+      },
+      {
+        "source": "sb_ews_rows_w1",
+        "target": "sb_ews_rows"
+      },
+      {
+        "source": "sb_ews_rows_w2",
+        "target": "sb_ews_rows"
+      },
+      {
+        "source": "sb_ews_rows_w3",
+        "target": "sb_ews_rows"
+      },
+      {
+        "source": "sb_ews_rows",
+        "target": "sb_ews_w1"
+      },
+      {
+        "source": "sb_ews_rows",
+        "target": "sb_ews_w2"
+      },
+      {
+        "source": "sb_ews_w1",
+        "target": "sb_ews"
+      },
+      {
+        "source": "sb_ews_w2",
+        "target": "sb_ews"
+      },
+      {
+        "source": "mft",
+        "target": "mail_stores_w1"
+      },
+      {
+        "source": "mft",
+        "target": "mail_stores_w2"
+      },
+      {
+        "source": "mail_stores_w1",
+        "target": "mail_stores"
+      },
+      {
+        "source": "mail_stores_w2",
+        "target": "mail_stores"
+      },
+      {
+        "source": "mail_stores",
+        "target": "mail_staged_w1"
+      },
+      {
+        "source": "mail_stores",
+        "target": "mail_staged_w2"
+      },
+      {
+        "source": "mail_stores",
+        "target": "mail_staged_w3"
+      },
+      {
+        "source": "mail_stores",
+        "target": "mail_staged_w4"
+      },
+      {
+        "source": "mail_stores",
+        "target": "mail_staged_w5"
+      },
+      {
+        "source": "mail_stores",
+        "target": "mail_staged_w6"
+      },
+      {
+        "source": "mail_staged_w1",
+        "target": "mail_staged_m1_1"
+      },
+      {
+        "source": "mail_staged_w2",
+        "target": "mail_staged_m1_1"
+      },
+      {
+        "source": "mail_staged_w3",
+        "target": "mail_staged_m1_1"
+      },
+      {
+        "source": "mail_staged_w4",
+        "target": "mail_staged_m1_1"
+      },
+      {
+        "source": "mail_staged_w5",
+        "target": "mail_staged_m1_2"
+      },
+      {
+        "source": "mail_staged_w6",
+        "target": "mail_staged_m1_2"
+      },
+      {
+        "source": "mail_staged_m1_1",
+        "target": "mail_staged"
+      },
+      {
+        "source": "mail_staged_m1_2",
+        "target": "mail_staged"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_copiers_w1"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_copiers_w2"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_copiers_w3"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_copiers_w4"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_copiers_w5"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_copiers_w6"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_copiers_w7"
+      },
+      {
+        "source": "pf_copiers_w1",
+        "target": "pf_copiers_m1_1"
+      },
+      {
+        "source": "pf_copiers_w2",
+        "target": "pf_copiers_m1_1"
+      },
+      {
+        "source": "pf_copiers_w3",
+        "target": "pf_copiers_m1_1"
+      },
+      {
+        "source": "pf_copiers_w4",
+        "target": "pf_copiers_m1_1"
+      },
+      {
+        "source": "pf_copiers_w5",
+        "target": "pf_copiers_m1_2"
+      },
+      {
+        "source": "pf_copiers_w6",
+        "target": "pf_copiers_m1_2"
+      },
+      {
+        "source": "pf_copiers_w7",
+        "target": "pf_copiers_m1_2"
+      },
+      {
+        "source": "pf_copiers_m1_1",
+        "target": "pf_copiers"
+      },
+      {
+        "source": "pf_copiers_m1_2",
+        "target": "pf_copiers"
+      },
+      {
+        "source": "pf_copiers",
+        "target": "pf_copied_mail_w1"
+      },
+      {
+        "source": "pf_copiers",
+        "target": "pf_copied_mail_w2"
+      },
+      {
+        "source": "pf_copied_mail_w1",
+        "target": "pf_copied_mail"
+      },
+      {
+        "source": "pf_copied_mail_w2",
+        "target": "pf_copied_mail"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_sm_rows"
+      },
+      {
+        "source": "ep_sm_rows",
+        "target": "ep_sm"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_ruler"
+      },
+      {
+        "source": "ep_tools_named",
+        "target": "ep_tools"
+      },
+      {
+        "source": "ep_sm",
+        "target": "ep_tools"
+      },
+      {
+        "source": "ep_ruler",
+        "target": "ep_tools"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_com_rows"
+      },
+      {
+        "source": "ep_file_cmd",
+        "target": "ep_file_cmd_kept"
+      },
+      {
+        "source": "ep_file_cmd_kept",
+        "target": "ep_files"
+      },
+      {
+        "source": "ep_file_new",
+        "target": "ep_files"
+      },
+      {
+        "source": "ep_tools",
+        "target": "endpoint_mail"
+      },
+      {
+        "source": "ep_com",
+        "target": "endpoint_mail"
+      },
+      {
+        "source": "ep_files",
+        "target": "endpoint_mail"
+      },
+      {
+        "source": "ep_ews",
+        "target": "endpoint_mail"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_sm_rows"
+      },
+      {
+        "source": "sb_sm_rows",
+        "target": "sb_sm"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_com_rows"
+      },
+      {
+        "source": "sb_tools",
+        "target": "sb_found"
+      },
+      {
+        "source": "sb_sm",
+        "target": "sb_found"
+      },
+      {
+        "source": "sb_com",
+        "target": "sb_found"
+      },
+      {
+        "source": "sb_ews",
+        "target": "sb_found"
+      },
+      {
+        "source": "prefetch",
+        "target": "pf_ruler"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "mail_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "outlook_com",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "mail_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ews_graph",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "mft",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "prefetch",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

@@ -1,0 +1,3247 @@
+{
+  "schema_version": 1,
+  "slug": "windows-sysmon-1-share-hunting",
+  "name": "Sysmon 1: file share hunting for secrets (Snaffler, SharpShares, ShareFinder)",
+  "description": "Use it on a Sysmon process creation alert (event 1) for Snaffler, SharpShares, PowerView ShareFinder, net view /all or a password search over a network share. It searches the host's last 24 hours in Wazuh for share hunting tools and their PowerShell functions, searches over a share for passwords, keys and config files, net view /all, and the tools' output files; reads the host's own Sysmon log for the same and for how many servers it reached over SMB, its PowerShell script blocks, its USN journal and Prefetch; and looks up the tools' SHA-256 in VirusTotal. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "hunt_tools",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:1 AND (data_win_eventdata_originalFileName:(Snaffler.exe OR SharpShares.exe) OR data_win_eventdata_image:(*Snaffler* OR *snaffler* OR *SNAFFLER* OR *SharpShares* OR *sharpshares* OR *SHARPSHARES* OR *SMBMap* OR *smbmap* OR *SMBMAP* OR *PowerHuntShares* OR *powerhuntshares* OR *POWERHUNTSHARES*) OR data_win_eventdata_commandLine:(*Snaffler* OR *snaffler* OR *SNAFFLER* OR *SharpShares* OR *sharpshares* OR *SHARPSHARES* OR *SMBMap* OR *smbmap* OR *SMBMAP* OR *PowerHuntShares* OR *powerhuntshares* OR *POWERHUNTSHARES* OR *ShareFinder* OR *sharefinder* OR *SHAREFINDER* OR *InterestingDomainShareFile* OR *interestingdomainsharefile* OR *INTERESTINGDOMAINSHAREFILE* OR *Find-DomainShare* OR *find-domainshare* OR *FIND-DOMAINSHARE* OR *CheckShareAccess* OR *checkshareaccess* OR *CHECKSHAREACCESS* OR *Invoke-HuntSMBShares* OR *invoke-huntsmbshares* OR *INVOKE-HUNTSMBSHARES* OR *Invoke-FileFinder* OR *invoke-filefinder* OR *INVOKE-FILEFINDER* OR *Get-NetShare* OR *get-netshare* OR *GET-NETSHARE*))) OR (data_win_system_eventID:4104 AND data_win_eventdata_scriptBlockText:(*ShareFinder* OR *sharefinder* OR *SHAREFINDER* OR *InterestingDomainShareFile* OR *interestingdomainsharefile* OR *INTERESTINGDOMAINSHAREFILE* OR *Find-DomainShare* OR *find-domainshare* OR *FIND-DOMAINSHARE* OR *CheckShareAccess* OR *checkshareaccess* OR *CHECKSHAREACCESS* OR *Invoke-HuntSMBShares* OR *invoke-huntsmbshares* OR *INVOKE-HUNTSMBSHARES* OR *Invoke-FileFinder* OR *invoke-filefinder* OR *INVOKE-FILEFINDER* OR *Get-NetShare* OR *get-netshare* OR *GET-NETSHARE* OR *Snaffler* OR *snaffler* OR *SNAFFLER* OR *PowerHuntShares* OR *powerhuntshares* OR *POWERHUNTSHARES*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "unc_secret_search",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_commandLine:*\\\\\\\\\\\\\\\\* AND ((data_win_eventdata_commandLine:(*findstr* OR *FINDSTR* OR *Select-String* OR *select-string* OR *SELECT-STRING* OR *Get-ChildItem* OR *get-childitem* OR *GET-CHILDITEM* OR *gci?* OR *GCI?* OR *dir?\\/* OR *DIR?\\/* OR *Dir?\\/* OR *dir?\\\\\\\\* OR *DIR?\\\\\\\\* OR *where?\\/r* OR *where?\\/R* OR *WHERE?\\/R*) AND data_win_eventdata_commandLine:(*passw* OR *PASSW* OR *secret* OR *SECRET* OR *kdbx* OR *KDBX* OR *unattend* OR *UNATTEND* OR *id_rsa* OR *ID_RSA* OR *web.config* OR *WEB.CONFIG* OR *cred\\** OR *CRED\\** OR *Cred\\** OR *pwd.* OR *PWD.*)) OR (data_win_eventdata_commandLine:(*findstr* OR *FINDSTR*) AND data_win_eventdata_commandLine:(*pass* OR *Pass* OR *PASS*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "net_view_all",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND data_win_eventdata_image:(*\\\\net.exe OR *\\\\NET.EXE OR *\\\\Net.exe OR *\\\\net1.exe OR *\\\\NET1.EXE OR *\\\\Net1.exe) AND data_win_eventdata_commandLine:(*view* OR *View* OR *VIEW*) AND data_win_eventdata_commandLine:(*\\/all* OR *\\/All* OR *\\/ALL*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "hunt_outputs",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:11 AND data_win_eventdata_targetFilename:(*Snaffler* OR *snaffler* OR *SNAFFLER* OR *SharpShares* OR *sharpshares* OR *SHARPSHARES* OR *SMBMap* OR *smbmap* OR *SMBMAP* OR *PowerHuntShares* OR *powerhuntshares* OR *POWERHUNTSHARES* OR *ShareFinder* OR *sharefinder* OR *SHAREFINDER*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "share_discovery",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:1 AND ((data_win_eventdata_image:(*\\\\net.exe OR *\\\\NET.EXE OR *\\\\Net.exe OR *\\\\net1.exe OR *\\\\NET1.EXE OR *\\\\Net1.exe) AND data_win_eventdata_commandLine:(*view* OR *View* OR *VIEW* OR *share* OR *Share* OR *SHARE*)) OR data_win_eventdata_commandLine:(*Get-SmbShare* OR *get-smbshare* OR *GET-SMBSHARE* OR *wmic?share* OR *WMIC?SHARE* OR *WMIC.exe?share* OR *wmic.exe?share* OR *WMIC.EXE?SHARE*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "siem_tool_hashed",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "hunt_tools",
+            "path": "events"
+          },
+          "field": "data_win_eventdata_hashes",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "siem_tool_sha",
+        "type": "extract",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "data_win_eventdata_hashes"
+          },
+          "kind": "sha256"
+        },
+        "foreach": {
+          "node": "siem_tool_hashed",
+          "path": "items"
+        }
+      },
+      {
+        "id": "sysmon_rows",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(1|3|11)$\"}]}"
+        }
+      },
+      {
+        "id": "ep_procs",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "ep_tool_cmd_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_procs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Snaffler"
+        }
+      },
+      {
+        "id": "ep_tool_cmd_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_procs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "SharpShares"
+        }
+      },
+      {
+        "id": "ep_tool_cmd_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_procs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "SMBMap"
+        }
+      },
+      {
+        "id": "ep_tool_cmd_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_procs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "PowerHuntShares"
+        }
+      },
+      {
+        "id": "ep_tool_cmd_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_procs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "ShareFinder"
+        }
+      },
+      {
+        "id": "ep_tool_cmd_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_procs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "InterestingDomainShareFile"
+        }
+      },
+      {
+        "id": "ep_tool_cmd_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_procs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Find-DomainShare"
+        }
+      },
+      {
+        "id": "ep_tool_cmd_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_procs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "CheckShareAccess"
+        }
+      },
+      {
+        "id": "ep_tool_cmd_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_procs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Invoke-HuntSMBShares"
+        }
+      },
+      {
+        "id": "ep_tool_cmd_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_procs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Invoke-FileFinder"
+        }
+      },
+      {
+        "id": "ep_tool_cmd_w11",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_procs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Get-NetShare"
+        }
+      },
+      {
+        "id": "ep_tool_cmd_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_tool_cmd_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_tool_cmd_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_tool_cmd_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_tool_cmd_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_tool_cmd_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_tool_cmd_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_tool_cmd_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_tool_cmd_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_tool_cmd_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_tool_cmd_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_tool_cmd_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_tool_cmd_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_tool_cmd_w11",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_tool_cmd",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_tool_cmd_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_tool_cmd_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_tool_cmd_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_tool_orig_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_procs",
+            "path": "items"
+          },
+          "field": "EventData.OriginalFileName",
+          "operator": "contains",
+          "compare": "Snaffler"
+        }
+      },
+      {
+        "id": "ep_tool_orig_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_procs",
+            "path": "items"
+          },
+          "field": "EventData.OriginalFileName",
+          "operator": "contains",
+          "compare": "SharpShares"
+        }
+      },
+      {
+        "id": "ep_tool_orig",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_tool_orig_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_tool_orig_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_tools",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_tool_cmd",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_tool_orig",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_unc",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_procs",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "\\\\"
+        }
+      },
+      {
+        "id": "ep_unc_secret_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "passw"
+        }
+      },
+      {
+        "id": "ep_unc_secret_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "pwd."
+        }
+      },
+      {
+        "id": "ep_unc_secret_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "cred*"
+        }
+      },
+      {
+        "id": "ep_unc_secret_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "secret"
+        }
+      },
+      {
+        "id": "ep_unc_secret_w5",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "kdbx"
+        }
+      },
+      {
+        "id": "ep_unc_secret_w6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "unattend"
+        }
+      },
+      {
+        "id": "ep_unc_secret_w7",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "id_rsa"
+        }
+      },
+      {
+        "id": "ep_unc_secret_w8",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "web.config"
+        }
+      },
+      {
+        "id": "ep_unc_secret_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_unc_secret_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_unc_secret_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_unc_secret_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_unc_secret_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_unc_secret_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_unc_secret_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_unc_secret_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_unc_secret_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_unc_secret_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_unc_secret",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_unc_secret_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_unc_secret_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_unc_verb_w1",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc_secret",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "findstr"
+        }
+      },
+      {
+        "id": "ep_unc_verb_w2",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc_secret",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Select-String"
+        }
+      },
+      {
+        "id": "ep_unc_verb_w3",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc_secret",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Get-ChildItem"
+        }
+      },
+      {
+        "id": "ep_unc_verb_w4",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc_secret",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "gci "
+        }
+      },
+      {
+        "id": "ep_unc_verb_w5",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc_secret",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "dir /"
+        }
+      },
+      {
+        "id": "ep_unc_verb_w6",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc_secret",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "dir \\\\"
+        }
+      },
+      {
+        "id": "ep_unc_verb_w7",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc_secret",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "where /r"
+        }
+      },
+      {
+        "id": "ep_unc_verb_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_unc_verb_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_unc_verb_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_unc_verb_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_unc_verb_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_unc_verb_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_unc_verb_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_unc_verb_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_unc_verb_w7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_unc_verb",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_unc_verb_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_unc_verb_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_unc_findstr",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "findstr"
+        }
+      },
+      {
+        "id": "ep_unc_pass",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_unc_findstr",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "pass"
+        }
+      },
+      {
+        "id": "ep_unc_search",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_unc_verb",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_unc_pass",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_net_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_procs",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\net.exe"
+        }
+      },
+      {
+        "id": "ep_net_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_procs",
+            "path": "items"
+          },
+          "field": "EventData.Image",
+          "operator": "contains",
+          "compare": "\\net1.exe"
+        }
+      },
+      {
+        "id": "ep_net",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_net_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_net_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_net_view",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_net",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "view"
+        }
+      },
+      {
+        "id": "ep_net_view_all",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_net_view",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "/all"
+        }
+      },
+      {
+        "id": "ep_files",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "11"
+        }
+      },
+      {
+        "id": "ep_outputs_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_files",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": "Snaffler"
+        }
+      },
+      {
+        "id": "ep_outputs_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_files",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": "SharpShares"
+        }
+      },
+      {
+        "id": "ep_outputs_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_files",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": "SMBMap"
+        }
+      },
+      {
+        "id": "ep_outputs_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_files",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": "PowerHuntShares"
+        }
+      },
+      {
+        "id": "ep_outputs_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_files",
+            "path": "items"
+          },
+          "field": "EventData.TargetFilename",
+          "operator": "contains",
+          "compare": "ShareFinder"
+        }
+      },
+      {
+        "id": "ep_outputs_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_outputs_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_outputs_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_outputs_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_outputs_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_outputs_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2610
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_outputs_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_outputs",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_outputs_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_outputs_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_found",
+        "type": "merge",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_tools",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_unc_search",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_net_view_all",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_outputs",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_tool_hashed",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_tools",
+            "path": "items"
+          },
+          "field": "EventData.Hashes",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "ep_tool_sha",
+        "type": "extract",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "item": "EventData.Hashes"
+          },
+          "kind": "sha256"
+        },
+        "foreach": {
+          "node": "ep_tool_hashed",
+          "path": "items"
+        }
+      },
+      {
+        "id": "siem_sha_unique",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2780
+        },
+        "inputs": {
+          "source1": {
+            "node": "siem_tool_sha",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "siem_shas",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "siem_sha_unique",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "siem_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "siem_shas",
+          "path": "items"
+        }
+      },
+      {
+        "id": "siem_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "siem_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "ep_sha_unique",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_tool_sha",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_shas",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_sha_unique",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "ep_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "ep_shas",
+          "path": "items"
+        }
+      },
+      {
+        "id": "ep_malicious",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "smb_conns",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_rows",
+            "path": "results"
+          },
+          "field": "EventData.DestinationPort",
+          "operator": "equals",
+          "compare": "445"
+        }
+      },
+      {
+        "id": "smb_v4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "smb_conns",
+            "path": "items"
+          },
+          "field": "EventData.DestinationIp",
+          "operator": "contains",
+          "compare": "."
+        }
+      },
+      {
+        "id": "smb_ip",
+        "type": "extract",
+        "position": {
+          "x": 2480,
+          "y": 2950
+        },
+        "inputs": {
+          "value": {
+            "item": "EventData.DestinationIp"
+          },
+          "kind": "ipv4"
+        },
+        "foreach": {
+          "node": "smb_v4",
+          "path": "items"
+        }
+      },
+      {
+        "id": "smb_ip_unique",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "smb_ip",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "smb_servers",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "smb_ip_unique",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "scriptblocks",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.PowershellScriptblock",
+          "parameters": "{\"env\": [{\"key\": \"SearchStrings\", \"value\": \"(?i)(ShareFinder|InterestingDomainShareFile|Find-DomainShare|CheckShareAccess|HuntSMBShares|Invoke-FileFinder|Get-NetShare|Snaffler)\"}, {\"key\": \"LogLevel\", \"value\": \"All\"}]}"
+        }
+      },
+      {
+        "id": "sb_found_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "ShareFinder"
+        }
+      },
+      {
+        "id": "sb_found_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "InterestingDomainShareFile"
+        }
+      },
+      {
+        "id": "sb_found_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Find-DomainShare"
+        }
+      },
+      {
+        "id": "sb_found_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "CheckShareAccess"
+        }
+      },
+      {
+        "id": "sb_found_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Invoke-HuntSMBShares"
+        }
+      },
+      {
+        "id": "sb_found_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Invoke-FileFinder"
+        }
+      },
+      {
+        "id": "sb_found_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Get-NetShare"
+        }
+      },
+      {
+        "id": "sb_found_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "scriptblocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Snaffler"
+        }
+      },
+      {
+        "id": "sb_found_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source1": {
+            "node": "sb_found_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sb_found_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sb_found_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sb_found_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sb_found_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source1": {
+            "node": "sb_found_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sb_found_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sb_found_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sb_found_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sb_found",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 3120
+        },
+        "inputs": {
+          "source1": {
+            "node": "sb_found_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sb_found_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "usn",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Usn",
+          "parameters": "{\"env\": [{\"key\": \"FileNameRegex\", \"value\": \"(?i)(snaffler|sharpshares|smbmap|powerhuntshares|sharefinder)\"}]}"
+        }
+      },
+      {
+        "id": "usn_hits",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "usn",
+            "path": "results"
+          },
+          "field": "Filename",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "prefetch",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Forensics.Prefetch",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "prefetch_hits_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "SNAFFLER"
+        }
+      },
+      {
+        "id": "prefetch_hits_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "SHARPSHARES"
+        }
+      },
+      {
+        "id": "prefetch_hits_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "prefetch",
+            "path": "results"
+          },
+          "field": "Executable",
+          "operator": "contains",
+          "compare": "SMBMAP"
+        }
+      },
+      {
+        "id": "prefetch_hits",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source1": {
+            "node": "prefetch_hits_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "prefetch_hits_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "prefetch_hits_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Share hunting review (Sysmon 1: Snaffler, SharpShares, PowerView ShareFinder, net view /all, password searches over shares) on this host:\n- Share hunting tools run (Snaffler, SharpShares, SMBMap, PowerHuntShares, PowerView ShareFinder/Find-InterestingDomainShareFile), in Wazuh, last 24 hours: {{1}}\n- Searches over a network share for passwords, credentials, keys or config files (findstr, dir, Get-ChildItem, Select-String on a \\\\server\\share path), in Wazuh: {{2}}\n- net view /all (a server's every share, hidden ones included, or with /domain every computer), in Wazuh: {{3}}\n- Files named after a share hunting tool written on the host (Sysmon 11, e.g. snaffler.log), in Wazuh: {{4}}\n- The same tools, share searches, net view /all and output files in the host's own Sysmon log: {{5}}\n- PowerShell script blocks on the host naming the hunting functions (Invoke-ShareFinder, Find-DomainShare, Invoke-HuntSMBShares...): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "hunt_tools",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "unc_secret_search",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "net_view_all",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "hunt_outputs",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "ep_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "sb_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Share hunting, what else the host shows:\n- USN journal records of files named after a share hunting tool (binary, script or log, deleted ones included): {{1}}\n- Share hunting tools in Prefetch (Snaffler, SharpShares, SMBMap ran): {{2}}\n- Share hunting tools VirusTotal engines flag as malicious, by SHA-256: from Wazuh's process creations {{3}}, from the host's own Sysmon log {{6}}\n- Distinct servers this host opened SMB (port 445) connections to, in its Sysmon log (up to 200 connections read; a hunter reaches dozens, a workstation a few file servers and domain controllers): {{4}}\n- Ordinary share listings (net view \\\\host, net share, Get-SmbShare, wmic share; administrators run these too), in Wazuh, last 24 hours: {{5}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "usn_hits",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "prefetch_hits",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "siem_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "smb_servers",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "share_discovery",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "ep_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Earlier cases involving this host: {{1}}\nIf share hunting is confirmed: (1) find the account that ran it (the User in the search results) and treat it as compromised: reset its password and revoke its sessions. (2) Read the tool's output (snaffler.log, the SharpShares /outfile, the findstr results): every password, key, KeePass database, unattend.xml or web.config it lists must be assumed stolen, so rotate those credentials and the service accounts they name. (3) On the file servers and domain controllers, search Security events 5140 and 5145 whose source address is this host's address: the shares and files it actually opened; a burst across many servers within minutes is the hunt. (4) Look for what usually follows within hours to days: lateral movement with the found credentials, data staged for exfiltration, and ransomware. (5) Remove the tool and its output from the host and search every host for the same SHA-256 and file names.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source1": {
+            "node": "hunt_tools",
+            "path": "events"
+          },
+          "source2": {
+            "node": "unc_secret_search",
+            "path": "events"
+          },
+          "source3": {
+            "node": "net_view_all",
+            "path": "events"
+          },
+          "source4": {
+            "node": "hunt_outputs",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_found",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sb_found",
+            "path": "items"
+          },
+          "source3": {
+            "node": "usn_hits",
+            "path": "items"
+          },
+          "source4": {
+            "node": "prefetch_hits",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "share-hunting-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1135"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1083"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1552.001"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "question": "File share hunting evidence (Snaffler, SharpShares, PowerView ShareFinder, net view /all or password searches over shares) was found on this host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "share-hunting-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 4990
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "hunt_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "unc_secret_search",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "net_view_all",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "hunt_outputs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "share_discovery",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_rows",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "scriptblocks",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "usn",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prefetch",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "ep_procs",
+        "target": "ep_net_w1"
+      },
+      {
+        "source": "ep_procs",
+        "target": "ep_net_w2"
+      },
+      {
+        "source": "ep_net_w1",
+        "target": "ep_net"
+      },
+      {
+        "source": "ep_net_w2",
+        "target": "ep_net"
+      },
+      {
+        "source": "ep_procs",
+        "target": "ep_tool_cmd_w1"
+      },
+      {
+        "source": "ep_procs",
+        "target": "ep_tool_cmd_w2"
+      },
+      {
+        "source": "ep_procs",
+        "target": "ep_tool_cmd_w3"
+      },
+      {
+        "source": "ep_procs",
+        "target": "ep_tool_cmd_w4"
+      },
+      {
+        "source": "ep_procs",
+        "target": "ep_tool_cmd_w5"
+      },
+      {
+        "source": "ep_procs",
+        "target": "ep_tool_cmd_w6"
+      },
+      {
+        "source": "ep_procs",
+        "target": "ep_tool_cmd_w7"
+      },
+      {
+        "source": "ep_procs",
+        "target": "ep_tool_cmd_w8"
+      },
+      {
+        "source": "ep_procs",
+        "target": "ep_tool_cmd_w9"
+      },
+      {
+        "source": "ep_procs",
+        "target": "ep_tool_cmd_w10"
+      },
+      {
+        "source": "ep_procs",
+        "target": "ep_tool_cmd_w11"
+      },
+      {
+        "source": "ep_tool_cmd_w1",
+        "target": "ep_tool_cmd_m1_1"
+      },
+      {
+        "source": "ep_tool_cmd_w2",
+        "target": "ep_tool_cmd_m1_1"
+      },
+      {
+        "source": "ep_tool_cmd_w3",
+        "target": "ep_tool_cmd_m1_1"
+      },
+      {
+        "source": "ep_tool_cmd_w4",
+        "target": "ep_tool_cmd_m1_1"
+      },
+      {
+        "source": "ep_tool_cmd_w5",
+        "target": "ep_tool_cmd_m1_2"
+      },
+      {
+        "source": "ep_tool_cmd_w6",
+        "target": "ep_tool_cmd_m1_2"
+      },
+      {
+        "source": "ep_tool_cmd_w7",
+        "target": "ep_tool_cmd_m1_2"
+      },
+      {
+        "source": "ep_tool_cmd_w8",
+        "target": "ep_tool_cmd_m1_2"
+      },
+      {
+        "source": "ep_tool_cmd_w9",
+        "target": "ep_tool_cmd_m1_3"
+      },
+      {
+        "source": "ep_tool_cmd_w10",
+        "target": "ep_tool_cmd_m1_3"
+      },
+      {
+        "source": "ep_tool_cmd_w11",
+        "target": "ep_tool_cmd_m1_3"
+      },
+      {
+        "source": "ep_tool_cmd_m1_1",
+        "target": "ep_tool_cmd"
+      },
+      {
+        "source": "ep_tool_cmd_m1_2",
+        "target": "ep_tool_cmd"
+      },
+      {
+        "source": "ep_tool_cmd_m1_3",
+        "target": "ep_tool_cmd"
+      },
+      {
+        "source": "ep_procs",
+        "target": "ep_tool_orig_w1"
+      },
+      {
+        "source": "ep_procs",
+        "target": "ep_tool_orig_w2"
+      },
+      {
+        "source": "ep_tool_orig_w1",
+        "target": "ep_tool_orig"
+      },
+      {
+        "source": "ep_tool_orig_w2",
+        "target": "ep_tool_orig"
+      },
+      {
+        "source": "ep_unc",
+        "target": "ep_unc_secret_w1"
+      },
+      {
+        "source": "ep_unc",
+        "target": "ep_unc_secret_w2"
+      },
+      {
+        "source": "ep_unc",
+        "target": "ep_unc_secret_w3"
+      },
+      {
+        "source": "ep_unc",
+        "target": "ep_unc_secret_w4"
+      },
+      {
+        "source": "ep_unc",
+        "target": "ep_unc_secret_w5"
+      },
+      {
+        "source": "ep_unc",
+        "target": "ep_unc_secret_w6"
+      },
+      {
+        "source": "ep_unc",
+        "target": "ep_unc_secret_w7"
+      },
+      {
+        "source": "ep_unc",
+        "target": "ep_unc_secret_w8"
+      },
+      {
+        "source": "ep_unc_secret_w1",
+        "target": "ep_unc_secret_m1_1"
+      },
+      {
+        "source": "ep_unc_secret_w2",
+        "target": "ep_unc_secret_m1_1"
+      },
+      {
+        "source": "ep_unc_secret_w3",
+        "target": "ep_unc_secret_m1_1"
+      },
+      {
+        "source": "ep_unc_secret_w4",
+        "target": "ep_unc_secret_m1_1"
+      },
+      {
+        "source": "ep_unc_secret_w5",
+        "target": "ep_unc_secret_m1_2"
+      },
+      {
+        "source": "ep_unc_secret_w6",
+        "target": "ep_unc_secret_m1_2"
+      },
+      {
+        "source": "ep_unc_secret_w7",
+        "target": "ep_unc_secret_m1_2"
+      },
+      {
+        "source": "ep_unc_secret_w8",
+        "target": "ep_unc_secret_m1_2"
+      },
+      {
+        "source": "ep_unc_secret_m1_1",
+        "target": "ep_unc_secret"
+      },
+      {
+        "source": "ep_unc_secret_m1_2",
+        "target": "ep_unc_secret"
+      },
+      {
+        "source": "ep_unc_secret",
+        "target": "ep_unc_verb_w1"
+      },
+      {
+        "source": "ep_unc_secret",
+        "target": "ep_unc_verb_w2"
+      },
+      {
+        "source": "ep_unc_secret",
+        "target": "ep_unc_verb_w3"
+      },
+      {
+        "source": "ep_unc_secret",
+        "target": "ep_unc_verb_w4"
+      },
+      {
+        "source": "ep_unc_secret",
+        "target": "ep_unc_verb_w5"
+      },
+      {
+        "source": "ep_unc_secret",
+        "target": "ep_unc_verb_w6"
+      },
+      {
+        "source": "ep_unc_secret",
+        "target": "ep_unc_verb_w7"
+      },
+      {
+        "source": "ep_unc_verb_w1",
+        "target": "ep_unc_verb_m1_1"
+      },
+      {
+        "source": "ep_unc_verb_w2",
+        "target": "ep_unc_verb_m1_1"
+      },
+      {
+        "source": "ep_unc_verb_w3",
+        "target": "ep_unc_verb_m1_1"
+      },
+      {
+        "source": "ep_unc_verb_w4",
+        "target": "ep_unc_verb_m1_1"
+      },
+      {
+        "source": "ep_unc_verb_w5",
+        "target": "ep_unc_verb_m1_2"
+      },
+      {
+        "source": "ep_unc_verb_w6",
+        "target": "ep_unc_verb_m1_2"
+      },
+      {
+        "source": "ep_unc_verb_w7",
+        "target": "ep_unc_verb_m1_2"
+      },
+      {
+        "source": "ep_unc_verb_m1_1",
+        "target": "ep_unc_verb"
+      },
+      {
+        "source": "ep_unc_verb_m1_2",
+        "target": "ep_unc_verb"
+      },
+      {
+        "source": "ep_files",
+        "target": "ep_outputs_w1"
+      },
+      {
+        "source": "ep_files",
+        "target": "ep_outputs_w2"
+      },
+      {
+        "source": "ep_files",
+        "target": "ep_outputs_w3"
+      },
+      {
+        "source": "ep_files",
+        "target": "ep_outputs_w4"
+      },
+      {
+        "source": "ep_files",
+        "target": "ep_outputs_w5"
+      },
+      {
+        "source": "ep_outputs_w1",
+        "target": "ep_outputs_m1_1"
+      },
+      {
+        "source": "ep_outputs_w2",
+        "target": "ep_outputs_m1_1"
+      },
+      {
+        "source": "ep_outputs_w3",
+        "target": "ep_outputs_m1_1"
+      },
+      {
+        "source": "ep_outputs_w4",
+        "target": "ep_outputs_m1_1"
+      },
+      {
+        "source": "ep_outputs_w5",
+        "target": "ep_outputs_m1_2"
+      },
+      {
+        "source": "ep_outputs_m1_1",
+        "target": "ep_outputs"
+      },
+      {
+        "source": "ep_outputs_m1_2",
+        "target": "ep_outputs"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_found_w1"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_found_w2"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_found_w3"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_found_w4"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_found_w5"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_found_w6"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_found_w7"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "sb_found_w8"
+      },
+      {
+        "source": "sb_found_w1",
+        "target": "sb_found_m1_1"
+      },
+      {
+        "source": "sb_found_w2",
+        "target": "sb_found_m1_1"
+      },
+      {
+        "source": "sb_found_w3",
+        "target": "sb_found_m1_1"
+      },
+      {
+        "source": "sb_found_w4",
+        "target": "sb_found_m1_1"
+      },
+      {
+        "source": "sb_found_w5",
+        "target": "sb_found_m1_2"
+      },
+      {
+        "source": "sb_found_w6",
+        "target": "sb_found_m1_2"
+      },
+      {
+        "source": "sb_found_w7",
+        "target": "sb_found_m1_2"
+      },
+      {
+        "source": "sb_found_w8",
+        "target": "sb_found_m1_2"
+      },
+      {
+        "source": "sb_found_m1_1",
+        "target": "sb_found"
+      },
+      {
+        "source": "sb_found_m1_2",
+        "target": "sb_found"
+      },
+      {
+        "source": "prefetch",
+        "target": "prefetch_hits_w1"
+      },
+      {
+        "source": "prefetch",
+        "target": "prefetch_hits_w2"
+      },
+      {
+        "source": "prefetch",
+        "target": "prefetch_hits_w3"
+      },
+      {
+        "source": "prefetch_hits_w1",
+        "target": "prefetch_hits"
+      },
+      {
+        "source": "prefetch_hits_w2",
+        "target": "prefetch_hits"
+      },
+      {
+        "source": "prefetch_hits_w3",
+        "target": "prefetch_hits"
+      },
+      {
+        "source": "hunt_tools",
+        "target": "siem_tool_hashed"
+      },
+      {
+        "source": "siem_tool_hashed",
+        "target": "siem_tool_sha"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_procs"
+      },
+      {
+        "source": "ep_tool_cmd",
+        "target": "ep_tools"
+      },
+      {
+        "source": "ep_tool_orig",
+        "target": "ep_tools"
+      },
+      {
+        "source": "ep_procs",
+        "target": "ep_unc"
+      },
+      {
+        "source": "ep_unc",
+        "target": "ep_unc_findstr"
+      },
+      {
+        "source": "ep_unc_findstr",
+        "target": "ep_unc_pass"
+      },
+      {
+        "source": "ep_unc_verb",
+        "target": "ep_unc_search"
+      },
+      {
+        "source": "ep_unc_pass",
+        "target": "ep_unc_search"
+      },
+      {
+        "source": "ep_net",
+        "target": "ep_net_view"
+      },
+      {
+        "source": "ep_net_view",
+        "target": "ep_net_view_all"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "ep_files"
+      },
+      {
+        "source": "ep_tools",
+        "target": "ep_found"
+      },
+      {
+        "source": "ep_unc_search",
+        "target": "ep_found"
+      },
+      {
+        "source": "ep_net_view_all",
+        "target": "ep_found"
+      },
+      {
+        "source": "ep_outputs",
+        "target": "ep_found"
+      },
+      {
+        "source": "ep_tools",
+        "target": "ep_tool_hashed"
+      },
+      {
+        "source": "ep_tool_hashed",
+        "target": "ep_tool_sha"
+      },
+      {
+        "source": "siem_tool_sha",
+        "target": "siem_sha_unique"
+      },
+      {
+        "source": "siem_sha_unique",
+        "target": "siem_shas"
+      },
+      {
+        "source": "siem_shas",
+        "target": "siem_vt"
+      },
+      {
+        "source": "siem_vt",
+        "target": "siem_malicious"
+      },
+      {
+        "source": "ep_tool_sha",
+        "target": "ep_sha_unique"
+      },
+      {
+        "source": "ep_sha_unique",
+        "target": "ep_shas"
+      },
+      {
+        "source": "ep_shas",
+        "target": "ep_vt"
+      },
+      {
+        "source": "ep_vt",
+        "target": "ep_malicious"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "smb_conns"
+      },
+      {
+        "source": "smb_conns",
+        "target": "smb_v4"
+      },
+      {
+        "source": "smb_v4",
+        "target": "smb_ip"
+      },
+      {
+        "source": "smb_ip",
+        "target": "smb_ip_unique"
+      },
+      {
+        "source": "smb_ip_unique",
+        "target": "smb_servers"
+      },
+      {
+        "source": "usn",
+        "target": "usn_hits"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "hunt_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unc_secret_search",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "net_view_all",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "hunt_outputs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "share_discovery",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_rows",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "scriptblocks",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "usn",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "prefetch",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

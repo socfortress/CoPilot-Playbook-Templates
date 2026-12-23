@@ -1,0 +1,2108 @@
+{
+  "schema_version": 1,
+  "slug": "linux-tetragon-package-manager-abuse",
+  "name": "Tetragon: package manager abuse (pip, npm, dpkg, rpm, untrusted repos)",
+  "description": "Use it on an alert for a package installed from an untrusted source on a Linux host: pip, npm, gem or go installing from a staging folder or a bare IP address, dpkg or rpm installing a package from /tmp, a new apt or yum repository or key, signature checks turned off, or an install script (postinst, setup.py, npm postinstall) starting a shell or a network tool. It searches the host's last 7 days of Tetragon and sudo events in Wazuh, leaving out the Wazuh agent's own checks, pip's build isolation and apt's own downloads; reads the shell history, the apt and yum repository files and the connections of shells started under a package manager; looks up their remote addresses in VirusTotal; searches the host's sudo and apt history logs; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "lang_untrusted",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND (data_process_exec_process_binary:(*\\/pip OR *\\/pip3 OR *\\/pip3.* OR *\\/pipx OR *\\/npm OR *npm\\-cli.js OR *\\/yarn OR *\\/pnpm OR *\\/gem OR *\\/go) OR (data_process_exec_process_binary:*python* AND data_process_exec_process_arguments:*\\-m?pip?install*)) AND data_process_exec_process_arguments:(*install* OR *get* OR *add*) AND ((data_process_exec_process_arguments:(*\\/tmp\\/* OR *\\/dev\\/shm\\/* OR *\\/var\\/tmp\\/*) AND NOT data_process_exec_process_arguments:(*pip\\-build\\-env* OR *rpm\\-tmp.*)) OR (data_process_exec_process_arguments:/.*(https?|ftp):\\/\\/[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+.*/ AND NOT data_process_exec_process_arguments:/.*(https?|ftp):\\/\\/(10|127|192\\.168|172\\.(1[6-9]|2[0-9]|3[01]))\\..*/))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sys_staged",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND data_process_exec_process_binary:(*\\/dpkg OR *\\/rpm OR *\\/apt OR *\\/apt\\-get OR *\\/yum OR *\\/dnf OR *\\/zypper) AND data_process_exec_process_arguments:(*.deb* OR *.rpm*) AND (((data_process_exec_process_arguments:(*\\/tmp\\/* OR *\\/dev\\/shm\\/* OR *\\/var\\/tmp\\/*) AND NOT data_process_exec_process_arguments:(*pip\\-build\\-env* OR *rpm\\-tmp.*)) OR (data_process_exec_process_arguments:/.*(https?|ftp):\\/\\/[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+.*/ AND NOT data_process_exec_process_arguments:/.*(https?|ftp):\\/\\/(10|127|192\\.168|172\\.(1[6-9]|2[0-9]|3[01]))\\..*/)) OR data_process_exec_process_cwd:(\\/tmp OR \\/tmp\\/* OR \\/dev\\/shm OR \\/dev\\/shm\\/* OR \\/var\\/tmp OR \\/var\\/tmp\\/*)) AND NOT data_process_exec_process_arguments:*\\/var\\/cache\\/*) OR (rule_groups:*sudo* AND data_command:(*\\/dpkg?* OR *\\/rpm?* OR *\\/apt?* OR *\\/apt\\-get?* OR *\\/yum?* OR *\\/dnf?* OR *\\/zypper?*) AND data_command:(*.deb* OR *.rpm*) AND (data_command:(*\\/tmp\\/* OR *\\/dev\\/shm\\/* OR *\\/var\\/tmp\\/*) OR (data_command:/.*(https?|ftp):\\/\\/[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+.*/ AND NOT data_command:/.*(https?|ftp):\\/\\/(10|127|192\\.168|172\\.(1[6-9]|2[0-9]|3[01]))\\..*/)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "repo_untrusted",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND (data_process_exec_process_arguments:(*\\-\\-allow\\-unauthenticated* OR *trusted\\=yes* OR *\\-\\-nogpgcheck* OR *gpgcheck\\=0* OR *\\-\\-no\\-gpg\\-checks* OR *\\-\\-force\\-bad\\-verify* OR *\\-\\-nosignature* OR *AllowUnauthenticated* OR *\\-\\-allow\\-insecure\\-repositories*) OR (data_process_exec_process_arguments:(*sources.list* OR *yum.repos.d* OR *apt\\-key* OR *add\\-apt\\-repository* OR *\\-\\-add\\-repo* OR *trusted.gpg* OR *keyrings\\/* OR *zypper?ar?* OR *zypper?addrepo*) AND ((data_process_exec_process_arguments:(*\\/tmp\\/* OR *\\/dev\\/shm\\/* OR *\\/var\\/tmp\\/*) AND NOT data_process_exec_process_arguments:(*pip\\-build\\-env* OR *rpm\\-tmp.*)) OR (data_process_exec_process_arguments:/.*(https?|ftp):\\/\\/[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+.*/ AND NOT data_process_exec_process_arguments:/.*(https?|ftp):\\/\\/(10|127|192\\.168|172\\.(1[6-9]|2[0-9]|3[01]))\\..*/))) OR (data_process_exec_process_binary:*\\/rpm AND data_process_exec_process_arguments:*\\-\\-import* AND ((data_process_exec_process_arguments:(*\\/tmp\\/* OR *\\/dev\\/shm\\/* OR *\\/var\\/tmp\\/*) AND NOT data_process_exec_process_arguments:(*pip\\-build\\-env* OR *rpm\\-tmp.*)) OR (data_process_exec_process_arguments:/.*(https?|ftp):\\/\\/[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+.*/ AND NOT data_process_exec_process_arguments:/.*(https?|ftp):\\/\\/(10|127|192\\.168|172\\.(1[6-9]|2[0-9]|3[01]))\\..*/))))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "install_spawn",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND (data_process_exec_parent_binary:(\\/var\\/lib\\/dpkg\\/info\\/* OR \\/var\\/tmp\\/rpm\\-tmp.* OR \\/tmp\\/rpm\\-tmp.*) OR data_process_exec_parent_arguments:(*\\/var\\/lib\\/dpkg\\/info\\/* OR *rpm\\-tmp.* OR *setup.py* OR *extconf.rb* OR *npm?install* OR *npm\\-cli.js?install* OR *npm?ci* OR *npm?i?* OR *yarn?install* OR *yarn?add* OR *pnpm?install*)) AND (data_process_exec_process_binary:(*\\/curl OR *\\/wget OR *\\/nc OR *\\/ncat OR *\\/netcat OR *\\/nc.openbsd OR *\\/nc.traditional OR *\\/socat OR *\\/telnet) OR (data_process_exec_process_binary:(*\\/bash OR *\\/sh OR *\\/dash OR *\\/zsh) AND data_process_exec_process_arguments:(\\-i OR *\\/dev\\/tcp\\/* OR *\\/dev\\/udp\\/* OR *curl?* OR *wget?* OR *base64* OR *nc?\\-e* OR *mkfifo*)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "pkg_context",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND (((data_process_exec_process_binary:(*\\/pip OR *\\/pip3 OR *\\/pip3.* OR *\\/pipx OR *\\/npm OR *npm\\-cli.js OR *\\/yarn OR *\\/pnpm OR *\\/gem OR *\\/go) OR (data_process_exec_process_binary:*python* AND data_process_exec_process_arguments:*\\-m?pip?install*)) AND data_process_exec_process_arguments:(*http* OR *git\\+* OR *\\-\\-index\\-url* OR *\\-\\-extra\\-index\\-url* OR *\\-\\-registry* OR *\\-\\-trusted\\-host* OR *.whl* OR *.tgz* OR *.tar.gz* OR *.gem*) AND NOT data_process_exec_process_arguments:(*pip\\-build\\-env* OR *rpm\\-tmp.*)) OR data_process_exec_process_arguments:(*sources.list* OR *yum.repos.d* OR *apt\\-key* OR *add\\-apt\\-repository* OR *\\-\\-add\\-repo* OR *trusted.gpg* OR *keyrings\\/* OR *zypper?ar?* OR *zypper?addrepo*) OR (data_process_exec_process_binary:*\\/rpm AND data_process_exec_process_arguments:*\\-\\-import*))) OR (rule_groups:*sudo* AND data_command:(*sources.list* OR *yum.repos.d* OR *apt\\-key* OR *add\\-apt\\-repository* OR *\\-\\-add\\-repo* OR *trusted.gpg* OR *keyrings\\/* OR *zypper?ar?* OR *zypper?addrepo*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)(\\\\b(pip[0-9.]*|pipx|npm|yarn|pnpm|gem|go)\\\\s+(install|i|add|get)\\\\b[^|;&]*(/tmp/|/dev/shm/|/var/tmp/|(https?|ftp)://[0-9]+\\\\.[0-9]+\\\\.[0-9]+\\\\.[0-9]+)|\\\\b(dpkg\\\\s+(-i|--install)|rpm\\\\s+-[iUF]|(apt|apt-get|yum|dnf|zypper)\\\\s+(-y\\\\s+)?(install|localinstall|in)\\\\b)[^|;&]*(/tmp/|/dev/shm/|/var/tmp/|(https?|ftp)://[0-9]+\\\\.[0-9]+\\\\.[0-9]+\\\\.[0-9]+)|(sources\\\\.list|yum\\\\.repos\\\\.d|apt-key|add-apt-repository|--add-repo|addrepo|rpm\\\\s+--import)[^|;&]*(/tmp/|/dev/shm/|/var/tmp/|(https?|ftp)://[0-9]+\\\\.[0-9]+\\\\.[0-9]+\\\\.[0-9]+)|(/tmp/|/dev/shm/|/var/tmp/|(https?|ftp)://[0-9]+\\\\.[0-9]+\\\\.[0-9]+\\\\.[0-9]+)[^|;&]*\\\\|\\\\s*(sudo\\\\s+)?tee\\\\s+\\\\S*(sources\\\\.list|yum\\\\.repos\\\\.d)|(--allow-unauthenticated|trusted=yes|--nogpgcheck|gpgcheck=0|--no-gpg-checks|--force-bad-verify|--nosignature|--allow-insecure-repositories))\"}, {\"key\": \"WhitelistRegex\", \"value\": \"(https?|ftp)://(10|127|192\\\\.168|172\\\\.(1[6-9]|2[0-9]|3[01]))\\\\.|pip-build-env|rpm-tmp\\\\.\"}]}"
+        }
+      },
+      {
+        "id": "hist_hits",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "repo_cfg",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/etc/{apt/sources.list,apt/sources.list.d/*,apt/apt.conf.d/*,yum.repos.d/*.repo,zypp/repos.d/*.repo}\"}, {\"key\": \"GrepRegex\", \"value\": \"(?i)(trusted=yes|^\\\\s*trusted:\\\\s*yes|^\\\\s*gpgcheck\\\\s*=\\\\s*0|AllowUnauthenticated\\\\s+\\\\\\\"?(true|yes|1)|AllowInsecureRepositories\\\\s+\\\\\\\"?(true|yes|1)|file:/+(tmp|dev/shm|var/tmp)/|(https?|ftp)://[0-9]+\\\\.[0-9]+\\\\.[0-9]+\\\\.[0-9]+)\"}, {\"key\": \"WhitelistRegex\", \"value\": \"^\\\\s*#\"}]}"
+        }
+      },
+      {
+        "id": "repo_bad_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "trusted=yes"
+        }
+      },
+      {
+        "id": "repo_bad_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "trusted:"
+        }
+      },
+      {
+        "id": "repo_bad_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "gpgcheck"
+        }
+      },
+      {
+        "id": "repo_bad_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "allowunauthenticated"
+        }
+      },
+      {
+        "id": "repo_bad_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "allowinsecure"
+        }
+      },
+      {
+        "id": "repo_bad_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/tmp/"
+        }
+      },
+      {
+        "id": "repo_bad_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "repo_bad_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/var/tmp/"
+        }
+      },
+      {
+        "id": "repo_bad_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "repo_bad_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "repo_bad_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "repo_bad_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "repo_bad_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "repo_bad_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "repo_bad_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "repo_bad_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "repo_bad_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "repo_bad_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "repo_bad",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "repo_bad_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "repo_bad_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "repo_ip_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "://1"
+        }
+      },
+      {
+        "id": "repo_ip_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "://2"
+        }
+      },
+      {
+        "id": "repo_ip_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "://3"
+        }
+      },
+      {
+        "id": "repo_ip_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "://4"
+        }
+      },
+      {
+        "id": "repo_ip_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "://5"
+        }
+      },
+      {
+        "id": "repo_ip_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "://6"
+        }
+      },
+      {
+        "id": "repo_ip_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "://7"
+        }
+      },
+      {
+        "id": "repo_ip_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "://8"
+        }
+      },
+      {
+        "id": "repo_ip_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "repo_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "://9"
+        }
+      },
+      {
+        "id": "repo_ip_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "repo_ip_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "repo_ip_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "repo_ip_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "repo_ip_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "repo_ip_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "repo_ip_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "repo_ip_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "repo_ip_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "repo_ip_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "repo_ip_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "repo_ip_w9",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "repo_ip",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "repo_ip_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "repo_ip_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "repo_ip_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "net",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"ConnectionStatusRegex\", \"value\": \"ESTAB\"}, {\"key\": \"CallChainRegex\", \"value\": \"(?i)(^|-> )(dpkg|rpm|pip[0-9.]*|pipx|npm|npm-cli\\\\.js|yarn|pnpm|gem|yum|dnf|zypper|apt|apt-get|[^ ]+\\\\.(postinst|preinst|postrm|prerm)|rpm-tmp\\\\.[^ ]+|setup\\\\.py)( ->|$)\"}]}"
+        }
+      },
+      {
+        "id": "net_bash",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "equals",
+          "compare": "bash"
+        }
+      },
+      {
+        "id": "net_sh",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "equals",
+          "compare": "sh"
+        }
+      },
+      {
+        "id": "net_dash",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "equals",
+          "compare": "dash"
+        }
+      },
+      {
+        "id": "net_zsh",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "equals",
+          "compare": "zsh"
+        }
+      },
+      {
+        "id": "net_nc",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "equals",
+          "compare": "nc"
+        }
+      },
+      {
+        "id": "net_ncat",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "equals",
+          "compare": "ncat"
+        }
+      },
+      {
+        "id": "net_socat",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "equals",
+          "compare": "socat"
+        }
+      },
+      {
+        "id": "net_perl",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "equals",
+          "compare": "perl"
+        }
+      },
+      {
+        "id": "net_shells",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "net_bash",
+            "path": "items"
+          },
+          "source2": {
+            "node": "net_sh",
+            "path": "items"
+          },
+          "source3": {
+            "node": "net_dash",
+            "path": "items"
+          },
+          "source4": {
+            "node": "net_zsh",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "net_tools",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "net_nc",
+            "path": "items"
+          },
+          "source2": {
+            "node": "net_ncat",
+            "path": "items"
+          },
+          "source3": {
+            "node": "net_socat",
+            "path": "items"
+          },
+          "source4": {
+            "node": "net_perl",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "net_suspicious",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "net_shells",
+            "path": "items"
+          },
+          "source2": {
+            "node": "net_tools",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "net_remote",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "net_suspicious",
+            "path": "items"
+          },
+          "field": "Raddr",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "net_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Raddr"
+          }
+        },
+        "foreach": {
+          "node": "net_remote",
+          "path": "items"
+        }
+      },
+      {
+        "id": "net_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "net_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "pkg_logs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogHunter",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)(COMMAND=|Commandline: ).*\\\\b(dpkg|rpm|apt|apt-get|yum|dnf|zypper|pip[0-9.]*|pipx|npm|gem|add-apt-repository|apt-key)\\\\b.*(/tmp/|/dev/shm/|/var/tmp/|(https?|ftp)://[0-9]+\\\\.[0-9]+\\\\.[0-9]+\\\\.[0-9]+|--allow-unauthenticated|trusted=yes|--nogpgcheck|gpgcheck=0|--no-gpg-checks|--force-bad-verify|--nosignature|--allow-insecure-repositories)\"}, {\"key\": \"FilterRegex\", \"value\": \"(https?|ftp)://(10|127|192\\\\.168|172\\\\.(1[6-9]|2[0-9]|3[01]))\\\\.|pip-build-env|rpm-tmp\\\\.\"}]}"
+        }
+      },
+      {
+        "id": "log_hits",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "pkg_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Package manager abuse review (pip, npm, gem, go, dpkg, rpm, apt, yum: packages, repositories and install scripts) on this host, Tetragon and the sudo log over the last 7 days and the host now:\n- pip, npm, gem or go installs from /tmp, /dev/shm, /var/tmp or a public bare IP address, in Wazuh: {{1}}\n- dpkg, rpm, apt or yum installs of a `.deb` or `.rpm` from a staging folder or a public bare IP address, in Wazuh (Tetragon or sudo): {{2}}\n- Repositories or signing keys added from a staging folder or a public bare IP address, or signature checks turned off (trusted=yes, --allow-unauthenticated, --nogpgcheck, gpgcheck=0), in Wazuh: {{3}}\n- Install scripts (a dpkg postinst, an rpm scriptlet, a setup.py, an npm lifecycle script) starting curl, wget, nc or socat, or a shell with /dev/tcp, a download or a base64 decode, in Wazuh: {{4}}\n- Shell history lines on the host installing from a staging folder or a public bare IP address, adding such a repository, or turning signature checks off: {{5}}\n- apt or yum repository lines and apt settings on the host trusting a repository without its signature, or reading one from a staging folder: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "lang_untrusted",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "sys_staged",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "repo_untrusted",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "install_spawn",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "hist_hits",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "repo_bad",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Package manager abuse review, the host now and context:\n- Established connections of a shell, nc, socat or perl started under a package manager or an install script: {{1}}\n- Of their remote addresses, the ones VirusTotal engines flag as malicious: {{2}}\n- sudo and apt history lines in /var/log installing from a staging folder or a public bare IP address, or with signature checks turned off: {{3}}\n- Repository lines on the host pointing at a bare IP address (an internal mirror is the usual reason): {{4}}\n- Package installs from URLs, git or a custom index, and repositories or keys added (Docker's documented install included), in Wazuh: {{5}}\n- Earlier cases involving this host: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "net_suspicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "net_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "log_hits",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "repo_ip",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "pkg_context",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What to do next for a package installed from an untrusted source:\n(1) Name the package from the search results and the history lines, and read what it did: `dpkg -L` or `rpm -ql` for its files, its maintainer scripts in /var/lib/dpkg/info (or `rpm -q --scripts`), the setup.py or the package.json scripts of a pip or npm package. Keep a copy of the package file with its hash before removing anything.\n(2) Remove the repository and its key (/etc/apt/sources.list.d, /etc/apt/keyrings, /etc/apt/trusted.gpg.d, /etc/yum.repos.d), put signature checks back on, and look for what the install scripts left: new users, SSH keys, systemd units, cron jobs, SUID files and files in /tmp and /dev/shm.\n(3) Search every host for the same package name, version, repository address and connection address: a poisoned package or mirror rarely reaches one host only. Check the build servers and CI runners that install from the same index, and pin dependencies by hash where the ecosystem allows it.\n(4) The install scripts ran as root (dpkg, rpm) or as the installing user (pip, npm): rotate that account's credentials, its tokens (npm, PyPI, GitHub, cloud) and the host's secrets, and rebuild the host if root code ran. An administrator installing a vendor's package they downloaded into /tmp, or an internal repository without signatures, is the same technique: confirm it with its owner and close it as benign.\n(Posted via a playbook.)",
+          "blank": "not available"
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 4990
+        },
+        "inputs": {
+          "source1": {
+            "node": "lang_untrusted",
+            "path": "events"
+          },
+          "source2": {
+            "node": "sys_staged",
+            "path": "events"
+          },
+          "source3": {
+            "node": "repo_untrusted",
+            "path": "events"
+          },
+          "source4": {
+            "node": "install_spawn",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_hits",
+            "path": "items"
+          },
+          "source2": {
+            "node": "repo_bad",
+            "path": "items"
+          },
+          "source3": {
+            "node": "net_suspicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_hits",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "package-manager-abuse-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1195.002"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1072"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "attack.t1546.016"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 4480,
+          "y": 910
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "question": "Package manager abuse (a package or repository from a staging folder or a bare IP address, signature checks turned off, or an install script starting a shell or a network tool) was found on this Linux host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 1080
+        },
+        "inputs": {
+          "tag": "package-manager-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 2080,
+          "y": 5160
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "lang_untrusted",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "sys_staged",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "repo_untrusted",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "install_spawn",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "pkg_context",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "repo_cfg",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "net",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "pkg_logs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_bad_w1"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_bad_w2"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_bad_w3"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_bad_w4"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_bad_w5"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_bad_w6"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_bad_w7"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_bad_w8"
+      },
+      {
+        "source": "repo_bad_w1",
+        "target": "repo_bad_m1_1"
+      },
+      {
+        "source": "repo_bad_w2",
+        "target": "repo_bad_m1_1"
+      },
+      {
+        "source": "repo_bad_w3",
+        "target": "repo_bad_m1_1"
+      },
+      {
+        "source": "repo_bad_w4",
+        "target": "repo_bad_m1_1"
+      },
+      {
+        "source": "repo_bad_w5",
+        "target": "repo_bad_m1_2"
+      },
+      {
+        "source": "repo_bad_w6",
+        "target": "repo_bad_m1_2"
+      },
+      {
+        "source": "repo_bad_w7",
+        "target": "repo_bad_m1_2"
+      },
+      {
+        "source": "repo_bad_w8",
+        "target": "repo_bad_m1_2"
+      },
+      {
+        "source": "repo_bad_m1_1",
+        "target": "repo_bad"
+      },
+      {
+        "source": "repo_bad_m1_2",
+        "target": "repo_bad"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_ip_w1"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_ip_w2"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_ip_w3"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_ip_w4"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_ip_w5"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_ip_w6"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_ip_w7"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_ip_w8"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "repo_ip_w9"
+      },
+      {
+        "source": "repo_ip_w1",
+        "target": "repo_ip_m1_1"
+      },
+      {
+        "source": "repo_ip_w2",
+        "target": "repo_ip_m1_1"
+      },
+      {
+        "source": "repo_ip_w3",
+        "target": "repo_ip_m1_1"
+      },
+      {
+        "source": "repo_ip_w4",
+        "target": "repo_ip_m1_1"
+      },
+      {
+        "source": "repo_ip_w5",
+        "target": "repo_ip_m1_2"
+      },
+      {
+        "source": "repo_ip_w6",
+        "target": "repo_ip_m1_2"
+      },
+      {
+        "source": "repo_ip_w7",
+        "target": "repo_ip_m1_2"
+      },
+      {
+        "source": "repo_ip_w8",
+        "target": "repo_ip_m1_2"
+      },
+      {
+        "source": "repo_ip_w9",
+        "target": "repo_ip_m1_3"
+      },
+      {
+        "source": "repo_ip_m1_1",
+        "target": "repo_ip"
+      },
+      {
+        "source": "repo_ip_m1_2",
+        "target": "repo_ip"
+      },
+      {
+        "source": "repo_ip_m1_3",
+        "target": "repo_ip"
+      },
+      {
+        "source": "net",
+        "target": "net_bash"
+      },
+      {
+        "source": "net",
+        "target": "net_sh"
+      },
+      {
+        "source": "net",
+        "target": "net_dash"
+      },
+      {
+        "source": "net",
+        "target": "net_zsh"
+      },
+      {
+        "source": "net",
+        "target": "net_nc"
+      },
+      {
+        "source": "net",
+        "target": "net_ncat"
+      },
+      {
+        "source": "net",
+        "target": "net_socat"
+      },
+      {
+        "source": "net",
+        "target": "net_perl"
+      },
+      {
+        "source": "net_bash",
+        "target": "net_shells"
+      },
+      {
+        "source": "net_sh",
+        "target": "net_shells"
+      },
+      {
+        "source": "net_dash",
+        "target": "net_shells"
+      },
+      {
+        "source": "net_zsh",
+        "target": "net_shells"
+      },
+      {
+        "source": "net_nc",
+        "target": "net_tools"
+      },
+      {
+        "source": "net_ncat",
+        "target": "net_tools"
+      },
+      {
+        "source": "net_socat",
+        "target": "net_tools"
+      },
+      {
+        "source": "net_perl",
+        "target": "net_tools"
+      },
+      {
+        "source": "history",
+        "target": "hist_hits"
+      },
+      {
+        "source": "net_shells",
+        "target": "net_suspicious"
+      },
+      {
+        "source": "net_tools",
+        "target": "net_suspicious"
+      },
+      {
+        "source": "net_suspicious",
+        "target": "net_remote"
+      },
+      {
+        "source": "net_remote",
+        "target": "net_vt"
+      },
+      {
+        "source": "net_vt",
+        "target": "net_malicious"
+      },
+      {
+        "source": "pkg_logs",
+        "target": "log_hits"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "lang_untrusted",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sys_staged",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "repo_untrusted",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "install_spawn",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "pkg_context",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "repo_cfg",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "net",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "pkg_logs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

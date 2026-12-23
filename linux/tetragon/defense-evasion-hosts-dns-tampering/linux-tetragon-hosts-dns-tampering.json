@@ -1,0 +1,1455 @@
+{
+  "schema_version": 1,
+  "slug": "linux-tetragon-hosts-dns-tampering",
+  "name": "Tetragon: /etc/hosts and DNS resolver tampering (hosts, resolv.conf, nsswitch)",
+  "description": "Use it on an alert for a change to /etc/hosts, /etc/resolv.conf, systemd-resolved's settings or /etc/nsswitch.conf, or chattr locking them, on a Linux host. It searches the host's last 7 days in Wazuh for writes into /etc/hosts naming security vendor, update, registry or identity domains, resolver changes to unknown servers or from staging folders and cron, and chattr +i on these files, leaving out the network and package tools, admins' internal entries and the Wazuh agent's own checks; reads /etc/hosts, the resolvers, nsswitch.conf, the immutable flags, the shell history and the sudo log; looks up the outside resolvers and redirect targets in VirusTotal; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "hosts_hijack",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND (data_process_exec_process_arguments:/.*\\>.*\\/etc\\/hosts([^a-zA-Z0-9._\\-].*)?/ OR data_process_exec_process_arguments:/.*\\|.*tee .*\\/etc\\/hosts([^a-zA-Z0-9._\\-].*)?/ OR (data_process_exec_process_binary:(*\\/tee OR *\\/cp OR *\\/mv OR *\\/install OR *\\/ln) AND data_process_exec_process_arguments:/.*\\/etc\\/hosts/) OR (data_process_exec_process_binary:(*\\/sed OR *\\/perl) AND data_process_exec_process_arguments:/.*\\-i.*\\/etc\\/hosts([^a-zA-Z0-9._\\-].*)?/) OR (data_process_exec_process_binary:*\\/dd AND data_process_exec_process_arguments:*of\\=\\/etc\\/hosts*)) AND data_process_exec_process_arguments:/.*[^a-zA-Z0-9\\-\\/](crowdstrike\\.com|cloudsink\\.net|sentinelone\\.net|sentinelone\\.com|sophos\\.com|eset\\.com|kaspersky\\.com|symantec\\.com|mcafee\\.com|trellix\\.com|trendmicro\\.com|bitdefender\\.com|bitdefender\\.net|malwarebytes\\.com|clamav\\.net|paloaltonetworks\\.com|cylance\\.com|carbonblack\\.io|huntress\\.io|virustotal\\.com|wazuh\\.com|socfortress\\.co|security\\.microsoft\\.com|qualys\\.com|rapid7\\.com|debian\\.org|ubuntu\\.com|centos\\.org|fedoraproject\\.org|rockylinux\\.org|almalinux\\.org|redhat\\.com|opensuse\\.org|snapcraft\\.io|packages\\.microsoft\\.com|pypi\\.org|pythonhosted\\.org|npmjs\\.org|docker\\.io|ghcr\\.io|github\\.com|githubusercontent\\.com|microsoftonline\\.com|accounts\\.google\\.com|okta\\.com)([^a-zA-Z0-9\\-\\/.\\:].*)?/",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "dns_redirect",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_exec_parent_binary:(*\\/dhclient\\-script OR *\\/NetworkManager OR *\\/resolvconf OR *\\/netconfig OR *\\/dpkg OR *\\/cloud\\-init) AND NOT data_process_exec_parent_arguments:(*dhclient* OR *resolvconf* OR *netconfig* OR *NetworkManager* OR *\\/var\\/lib\\/dpkg\\/* OR *rpm\\-tmp* OR *cloud\\-init* OR *ifup* OR *dispatcher*) AND ((data_process_exec_process_arguments:/.*\\>.*(resolv|resolved|nsswitch)\\.conf.*/ OR (data_process_exec_process_binary:(*\\/tee OR *\\/cp OR *\\/mv OR *\\/install OR *\\/ln) AND data_process_exec_process_arguments:/.*(resolv|resolved|nsswitch)\\.conf(\\.d\\/.*)?/) OR (data_process_exec_process_binary:(*\\/sed OR *\\/perl) AND data_process_exec_process_arguments:/.*\\-i.*(resolv|resolved|nsswitch)\\.conf.*/)) OR ((data_process_exec_process_binary:(*\\/resolvectl OR *\\/systemd\\-resolve) AND data_process_exec_process_arguments:(/(dns|domain) [^ ]+ .+/ OR *\\-\\-set\\-d*)) OR (data_process_exec_process_binary:*\\/nmcli AND data_process_exec_process_arguments:(*ipv4.dns* OR *ipv6.dns*)))) AND ((data_process_exec_process_arguments:/.*[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+.*/ AND NOT data_process_exec_process_arguments:/.*[^0-9.](127|10|169\\.254|192\\.168|172\\.(1[6-9]|2[0-9]|3[01])|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])|8\\.8\\.[48]\\.[48]|1\\.1\\.1\\.1|1\\.0\\.0\\.1|9\\.9\\.9\\.9|149\\.112\\.112\\.112|208\\.67\\.22[02]\\.22[02]|168\\.63\\.129\\.16)([^0-9].*)?/) OR data_process_exec_parent_binary:(*\\/tmp\\/* OR *\\/dev\\/shm\\/* OR *\\/var\\/tmp\\/*) OR data_process_exec_parent_arguments:(*\\/tmp\\/* OR *\\/dev\\/shm\\/* OR *\\/var\\/tmp\\/*) OR data_process_exec_process_cwd:(\\/tmp* OR \\/dev\\/shm* OR \\/var\\/tmp*) OR data_process_exec_parent_binary:(*\\/cron OR *\\/crond OR *\\/atd) OR (data_process_exec_process_arguments:*nsswitch.conf* AND data_process_exec_process_arguments:*hosts\\:*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "lock_files",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND data_process_exec_process_binary:*\\/chattr AND data_process_exec_process_arguments:/(.* )?[+=][a-zA-Z]*i[a-zA-Z]* (.* )?\\/etc\\/(hosts|nsswitch\\.conf|systemd\\/resolved\\.conf)( .*)?/",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "dns_changes",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND NOT data_process_exec_process_cwd:\\/var\\/ossec* AND NOT data_process_exec_parent_binary:(*\\/dhclient\\-script OR *\\/NetworkManager OR *\\/resolvconf OR *\\/netconfig OR *\\/dpkg OR *\\/cloud\\-init) AND NOT data_process_exec_parent_arguments:(*dhclient* OR *resolvconf* OR *netconfig* OR *NetworkManager* OR *\\/var\\/lib\\/dpkg\\/* OR *rpm\\-tmp* OR *cloud\\-init* OR *ifup* OR *dispatcher*) AND ((data_process_exec_process_arguments:/.*\\>.*\\/etc\\/hosts([^a-zA-Z0-9._\\-].*)?/ OR data_process_exec_process_arguments:/.*\\|.*tee .*\\/etc\\/hosts([^a-zA-Z0-9._\\-].*)?/ OR (data_process_exec_process_binary:(*\\/tee OR *\\/cp OR *\\/mv OR *\\/install OR *\\/ln) AND data_process_exec_process_arguments:/.*\\/etc\\/hosts/) OR (data_process_exec_process_binary:(*\\/sed OR *\\/perl) AND data_process_exec_process_arguments:/.*\\-i.*\\/etc\\/hosts([^a-zA-Z0-9._\\-].*)?/) OR (data_process_exec_process_binary:*\\/dd AND data_process_exec_process_arguments:*of\\=\\/etc\\/hosts*)) OR (data_process_exec_process_arguments:/.*\\>.*(resolv|resolved|nsswitch)\\.conf.*/ OR (data_process_exec_process_binary:(*\\/tee OR *\\/cp OR *\\/mv OR *\\/install OR *\\/ln) AND data_process_exec_process_arguments:/.*(resolv|resolved|nsswitch)\\.conf(\\.d\\/.*)?/) OR (data_process_exec_process_binary:(*\\/sed OR *\\/perl) AND data_process_exec_process_arguments:/.*\\-i.*(resolv|resolved|nsswitch)\\.conf.*/)) OR ((data_process_exec_process_binary:(*\\/resolvectl OR *\\/systemd\\-resolve) AND data_process_exec_process_arguments:(/(dns|domain) [^ ]+ .+/ OR *\\-\\-set\\-d*)) OR (data_process_exec_process_binary:*\\/nmcli AND data_process_exec_process_arguments:(*ipv4.dns* OR *ipv6.dns*))) OR (data_process_exec_process_binary:*\\/chattr AND data_process_exec_process_arguments:(*\\/etc\\/hosts OR *\\/etc\\/hosts\\ * OR (*resolv.conf* OR *resolved.conf* OR *nsswitch.conf*))))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "file_probes",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*tetragon* AND data_process_kprobe_args:/.*\\/etc\\/(hosts|resolv\\.conf|nsswitch\\.conf|systemd\\/resolved\\.conf)[^a-zA-Z0-9._\\-].*/ AND NOT data_process_kprobe_args:/.*int_arg\\=4[^0-9].*/ AND NOT data_process_kprobe_process_cwd:\\/var\\/ossec* AND NOT data_process_kprobe_process_binary:(*\\/NetworkManager OR *\\/dhclient OR *\\/systemd\\-resolved OR *\\/systemd\\-networkd OR *\\/resolvconf OR *\\/netconfig OR *\\/cloud\\-init OR *\\/dpkg OR *\\/rpm OR *wazuh*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "hosts_now",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/etc/hosts\"}, {\"key\": \"GrepRegex\", \"value\": \"(?i)^\\\\s*[0-9a-f:.]+\\\\s.*(^|[\\\\s.'\\\\\\\"])(crowdstrike\\\\.com|cloudsink\\\\.net|sentinelone\\\\.net|sentinelone\\\\.com|sophos\\\\.com|eset\\\\.com|kaspersky\\\\.com|symantec\\\\.com|mcafee\\\\.com|trellix\\\\.com|trendmicro\\\\.com|bitdefender\\\\.com|bitdefender\\\\.net|malwarebytes\\\\.com|clamav\\\\.net|paloaltonetworks\\\\.com|cylance\\\\.com|carbonblack\\\\.io|huntress\\\\.io|virustotal\\\\.com|wazuh\\\\.com|socfortress\\\\.co|security\\\\.microsoft\\\\.com|qualys\\\\.com|rapid7\\\\.com|debian\\\\.org|ubuntu\\\\.com|centos\\\\.org|fedoraproject\\\\.org|rockylinux\\\\.org|almalinux\\\\.org|redhat\\\\.com|opensuse\\\\.org|snapcraft\\\\.io|packages\\\\.microsoft\\\\.com|pypi\\\\.org|pythonhosted\\\\.org|npmjs\\\\.org|docker\\\\.io|ghcr\\\\.io|github\\\\.com|githubusercontent\\\\.com|microsoftonline\\\\.com|accounts\\\\.google\\\\.com|okta\\\\.com)([\\\\s'\\\\\\\"#>|;]|$)\"}]}"
+        }
+      },
+      {
+        "id": "hosts_bad",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "hosts_now",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "resolvers",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/etc/{resolv.conf,systemd/resolved.conf,systemd/resolved.conf.d/*.conf}\"}, {\"key\": \"GrepRegex\", \"value\": \"^\\\\s*(nameserver\\\\s|(Fallback)?DNS=)\"}, {\"key\": \"WhitelistRegex\", \"value\": \"^\\\\s*(nameserver\\\\s+(127\\\\.|10\\\\.|192\\\\.168\\\\.|172\\\\.(1[6-9]|2[0-9]|3[01])\\\\.|169\\\\.254\\\\.|100\\\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\\\.|168\\\\.63\\\\.129\\\\.16|8\\\\.8\\\\.8\\\\.8|8\\\\.8\\\\.4\\\\.4|1\\\\.1\\\\.1\\\\.1|1\\\\.0\\\\.0\\\\.1|9\\\\.9\\\\.9\\\\.9|149\\\\.112\\\\.112\\\\.112|208\\\\.67\\\\.22[02]\\\\.22[02]|::1|fe80:|f[cd][0-9a-f][0-9a-f]:|2001:4860:4860::88[48][48]|2606:4700:4700::1[01][01][01])\\\\S*|(Fallback)?DNS=(\\\\s*(127\\\\.|10\\\\.|192\\\\.168\\\\.|172\\\\.(1[6-9]|2[0-9]|3[01])\\\\.|169\\\\.254\\\\.|100\\\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\\\.|168\\\\.63\\\\.129\\\\.16|8\\\\.8\\\\.8\\\\.8|8\\\\.8\\\\.4\\\\.4|1\\\\.1\\\\.1\\\\.1|1\\\\.0\\\\.0\\\\.1|9\\\\.9\\\\.9\\\\.9|149\\\\.112\\\\.112\\\\.112|208\\\\.67\\\\.22[02]\\\\.22[02]|::1|fe80:|f[cd][0-9a-f][0-9a-f]:|2001:4860:4860::88[48][48]|2606:4700:4700::1[01][01][01])\\\\S*)*)\\\\s*(#.*)?$\"}]}"
+        }
+      },
+      {
+        "id": "resolvers_odd",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "resolvers",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "nss",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/etc/nsswitch.conf\"}, {\"key\": \"GrepRegex\", \"value\": \"^\\\\s*hosts:\"}, {\"key\": \"WhitelistRegex\", \"value\": \"^\\\\s*hosts:(\\\\s+(files|dns|mdns4_minimal|mdns4|mdns6_minimal|mdns6|mdns_minimal|mdns|myhostname|resolve|mymachines|sss|nis|nisplus|wins|libvirt|libvirt_guest|db|ldap|altfiles|systemd|\\\\[[!A-Za-z= ]+\\\\]))*\\\\s*(#.*)?$\"}]}"
+        }
+      },
+      {
+        "id": "nss_odd",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "nss",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "locked",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Forensics.ImmutableFiles",
+          "parameters": "{\"env\": [{\"key\": \"SearchFilesGlob\", \"value\": \"/etc/{hosts,resolv.conf,nsswitch.conf,systemd/resolved.conf}\"}]}"
+        }
+      },
+      {
+        "id": "locked_resolv",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "locked",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "resolv.conf"
+        }
+      },
+      {
+        "id": "locked_other",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "locked",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "not_contains",
+          "compare": "resolv.conf"
+        }
+      },
+      {
+        "id": "resolver_ip",
+        "type": "extract",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "Line"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "resolvers_odd",
+          "path": "items"
+        }
+      },
+      {
+        "id": "hosts_ip",
+        "type": "extract",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "item": "Line"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "hosts_bad",
+          "path": "items"
+        }
+      },
+      {
+        "id": "ip_unique",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "resolver_ip",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hosts_ip",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ips",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ip_unique",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "ip_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "ips",
+          "path": "items"
+        }
+      },
+      {
+        "id": "ip_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ip_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)((^|[\\\\s.'\\\\\\\"])(crowdstrike\\\\.com|cloudsink\\\\.net|sentinelone\\\\.net|sentinelone\\\\.com|sophos\\\\.com|eset\\\\.com|kaspersky\\\\.com|symantec\\\\.com|mcafee\\\\.com|trellix\\\\.com|trendmicro\\\\.com|bitdefender\\\\.com|bitdefender\\\\.net|malwarebytes\\\\.com|clamav\\\\.net|paloaltonetworks\\\\.com|cylance\\\\.com|carbonblack\\\\.io|huntress\\\\.io|virustotal\\\\.com|wazuh\\\\.com|socfortress\\\\.co|security\\\\.microsoft\\\\.com|qualys\\\\.com|rapid7\\\\.com|debian\\\\.org|ubuntu\\\\.com|centos\\\\.org|fedoraproject\\\\.org|rockylinux\\\\.org|almalinux\\\\.org|redhat\\\\.com|opensuse\\\\.org|snapcraft\\\\.io|packages\\\\.microsoft\\\\.com|pypi\\\\.org|pythonhosted\\\\.org|npmjs\\\\.org|docker\\\\.io|ghcr\\\\.io|github\\\\.com|githubusercontent\\\\.com|microsoftonline\\\\.com|accounts\\\\.google\\\\.com|okta\\\\.com)([\\\\s'\\\\\\\"#>|;]|$).{0,200}/etc/hosts([^a-z0-9._-]|$)|/etc/hosts([^a-z0-9._-]|$).{0,200}(^|[\\\\s.'\\\\\\\"])(crowdstrike\\\\.com|cloudsink\\\\.net|sentinelone\\\\.net|sentinelone\\\\.com|sophos\\\\.com|eset\\\\.com|kaspersky\\\\.com|symantec\\\\.com|mcafee\\\\.com|trellix\\\\.com|trendmicro\\\\.com|bitdefender\\\\.com|bitdefender\\\\.net|malwarebytes\\\\.com|clamav\\\\.net|paloaltonetworks\\\\.com|cylance\\\\.com|carbonblack\\\\.io|huntress\\\\.io|virustotal\\\\.com|wazuh\\\\.com|socfortress\\\\.co|security\\\\.microsoft\\\\.com|qualys\\\\.com|rapid7\\\\.com|debian\\\\.org|ubuntu\\\\.com|centos\\\\.org|fedoraproject\\\\.org|rockylinux\\\\.org|almalinux\\\\.org|redhat\\\\.com|opensuse\\\\.org|snapcraft\\\\.io|packages\\\\.microsoft\\\\.com|pypi\\\\.org|pythonhosted\\\\.org|npmjs\\\\.org|docker\\\\.io|ghcr\\\\.io|github\\\\.com|githubusercontent\\\\.com|microsoftonline\\\\.com|accounts\\\\.google\\\\.com|okta\\\\.com)([\\\\s'\\\\\\\"#>|;]|$)|chattr\\\\s.{0,80}[+=][a-z]*i[a-z]*\\\\s.{0,200}/etc/(hosts([^a-z0-9._-]|$)|nsswitch\\\\.conf|systemd/resolved\\\\.conf))\"}, {\"key\": \"WhitelistRegex\", \"value\": \"^\\\\s*(sudo\\\\s+)?(grep|egrep|fgrep|rg|cat|less|more|head|tail|getent|lsattr|diff|ping|dig|host|nslookup)\\\\s\"}]}"
+        }
+      },
+      {
+        "id": "hist_lines",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "sudo_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogHunter",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"COMMAND=.*(/etc/hosts([^a-z0-9._-]|$)|resolv\\\\.conf|resolved\\\\.conf|nsswitch\\\\.conf|resolvectl\\\\s+(dns|domain)\\\\s|ipv[46]\\\\.dns)\"}, {\"key\": \"FilterRegex\", \"value\": \"COMMAND=\\\\S*/(cat|less|more|grep|head|tail|lsattr|getent|diff)\\\\s\"}]}"
+        }
+      },
+      {
+        "id": "sudo_changes",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sudo_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "COMMAND="
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Name resolution tampering review (/etc/hosts, resolv.conf, resolved.conf, nsswitch.conf) on this host, Tetragon over the last 7 days and the host now:\n- Writes into /etc/hosts naming a security vendor, update mirror, package registry or identity domain (CrowdStrike, SentinelOne, Wazuh, Debian, Ubuntu, PyPI, GitHub, Microsoft sign-in and others), in Wazuh: {{1}}\n- Resolver changes (resolv.conf, resolved.conf, resolvectl, nmcli) naming a server that is neither private nor a well-known public resolver, made from a staging folder or cron, or rewriting nsswitch.conf's hosts line (network and package tools left out), in Wazuh: {{2}}\n- chattr +i locking /etc/hosts, nsswitch.conf or resolved.conf, in Wazuh: {{3}}\n- Lines of /etc/hosts now mapping one of those domains: {{4}}\n- nsswitch.conf hosts lines now naming a module distributions don't ship: {{5}}\n- /etc/hosts, nsswitch.conf or resolved.conf immutable now (ext4 only): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "hosts_hijack",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "dns_redirect",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "lock_files",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "hosts_bad",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "nss_odd",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "locked_other",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Name resolution tampering review, resolvers and history:\n- Resolver lines now (resolv.conf, resolved.conf) naming a server that is neither private nor a well-known public resolver (a hosting provider's own resolvers are everyday on cloud servers: check each one is yours): {{1}}\n- Of those resolvers and of the outside addresses in the /etc/hosts lines above, the ones VirusTotal engines flag as malicious: {{2}}\n- Shell history lines writing one of those domains into /etc/hosts, or locking these files with chattr +i (reads left out): {{3}}\n- Every change to these files and every resolver change by a person or a script (configuration management included, network and package tools left out), in Wazuh: {{4}}\n- resolv.conf immutable now (often an admin's way to stop DHCP rewriting it): {{5}}\n- sudo lines in the host's logs changing these files or the resolver (who did it): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "resolvers_odd",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "ip_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "hist_lines",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "dns_changes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "locked_resolv",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "sudo_changes",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Writes to these files caught by a Tetragon file-monitoring policy's kernel probes (when the host runs one; reads and the network tools left out), in Wazuh: {{1}}. Earlier cases involving this host: {{2}}.\nIf the change wasn't made by an owner of this host: (1) keep a copy of /etc/hosts, /etc/resolv.conf, /etc/systemd/resolved.conf and /etc/nsswitch.conf with their hashes, remove the immutable flag (`chattr -i`), put them back from a known-good copy or the package, and flush the resolver cache (`resolvectl flush-caches`). (2) Treat every security tool on the host as blind since the change: check when the EDR, the Wazuh agent and the package updates last reached their servers, and update and rescan the host once they do. (3) Find what made the change (the process and its parent in the search results, crontabs, systemd units and scripts in /tmp, /dev/shm and /var/tmp): a hosts file blocking security vendors is the mark of cryptominer and botnet droppers, so look for a miner, a new cron job or an SSH key added at the same time. (4) Block the resolvers and addresses VirusTotal flags at the firewall, and search the customer's other Linux hosts for the same lines and the same resolver. An admin pointing an update domain at an internal mirror, or a resolver change for a migration, is the same change: confirm it with its owner and close it as benign.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "file_probes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "hosts_hijack",
+            "path": "events"
+          },
+          "source2": {
+            "node": "dns_redirect",
+            "path": "events"
+          },
+          "source3": {
+            "node": "lock_files",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "hosts_bad",
+            "path": "items"
+          },
+          "source2": {
+            "node": "nss_odd",
+            "path": "items"
+          },
+          "source3": {
+            "node": "locked_other",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ip_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_lines",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "hosts-dns-tampering-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1565.001"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1562.001"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1584.002"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5680,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Name resolution tampering evidence (/etc/hosts pointing security, update or registry domains elsewhere, the resolver or nsswitch.conf changed, these files locked) was found on this Linux host (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 910
+        },
+        "inputs": {
+          "tag": "hosts-dns-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "hosts_hijack",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "dns_redirect",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "lock_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "dns_changes",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "file_probes",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "hosts_now",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "resolvers",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "nss",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "locked",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "sudo_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "hosts_now",
+        "target": "hosts_bad"
+      },
+      {
+        "source": "resolvers",
+        "target": "resolvers_odd"
+      },
+      {
+        "source": "nss",
+        "target": "nss_odd"
+      },
+      {
+        "source": "locked",
+        "target": "locked_resolv"
+      },
+      {
+        "source": "locked",
+        "target": "locked_other"
+      },
+      {
+        "source": "resolvers_odd",
+        "target": "resolver_ip"
+      },
+      {
+        "source": "hosts_bad",
+        "target": "hosts_ip"
+      },
+      {
+        "source": "resolver_ip",
+        "target": "ip_unique"
+      },
+      {
+        "source": "hosts_ip",
+        "target": "ip_unique"
+      },
+      {
+        "source": "ip_unique",
+        "target": "ips"
+      },
+      {
+        "source": "ips",
+        "target": "ip_vt"
+      },
+      {
+        "source": "ip_vt",
+        "target": "ip_malicious"
+      },
+      {
+        "source": "history",
+        "target": "hist_lines"
+      },
+      {
+        "source": "sudo_log",
+        "target": "sudo_changes"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "hosts_hijack",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "dns_redirect",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "lock_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "dns_changes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "file_probes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "hosts_now",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "resolvers",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "nss",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "locked",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sudo_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}
