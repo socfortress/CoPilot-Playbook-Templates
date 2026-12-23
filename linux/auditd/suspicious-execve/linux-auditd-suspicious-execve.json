@@ -1,0 +1,2104 @@
+{
+  "schema_version": 1,
+  "slug": "linux-auditd-suspicious-execve",
+  "name": "Suspicious commands on Linux without Tetragon (auditd execve, sudo, history)",
+  "description": "Use it on an auditd alert on a Linux host without Tetragon: a command from a temporary folder, a reverse shell, a download piped into a shell, or a web server account running commands. It searches the host's last 24 hours in Wazuh for reverse shells, downloads and base64 blobs piped into a shell, programs run from /tmp, /dev/shm or /var/tmp and web server accounts with no login running shells, in auditd's execve records (as text and as auditd's hex) and sudo's command lines, leaving out vendors' installers and the Wazuh agent's own checks; reads the running programs, the shells holding remote connections, the shell history and auditd's own log; looks up the programs and addresses in VirusTotal; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "rev_shell",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(((decoder_name:auditd* OR data_audit_type:*) AND NOT data_audit_cwd:\\/var\\/ossec* AND NOT data_audit_exe:\\/var\\/ossec\\/* AND (data_audit_execve_a\\*:(*3E26202F6465762F7463702F* OR *3E262F6465762F7463702F* OR *3C3E202F6465762F7463702F* OR *3C3E2F6465762F7463702F* OR *3E26202F6465762F7564702F* OR *3E262F6465762F7564702F* OR *3C3E202F6465762F7564702F* OR *3C3E2F6465762F7564702F* OR *6F732E64757032* OR *7074792E737061776E* OR *66736F636B6F70656E* OR *544350536F636B6574* OR *75736520536F636B6574* OR *7368202D6920323E2631* OR *7368202D69203E26* OR *6D6B6669666F202F746D702F* OR *6E63202D65202F62696E2F* OR *6E63202D63202F62696E2F* OR *6E636174202D65202F62696E2F* OR *657865633A2F62696E2F* OR *455845433A2F62696E2F* OR *pty.spawn* OR *os.dup2*) OR (data_audit_execve_a\\*:(*2F6465762F7463702F* OR *2F6465762F7564702F*) AND data_audit_execve_a\\*:(*303E2631* OR *303C26*)) OR (data_audit_exe:(*\\/nc OR *\\/ncat OR *\\/netcat OR *\\/nc.openbsd OR *\\/nc.traditional) AND data_audit_execve_a\\*:(\\-e OR \\-c)) OR (data_audit_exe:*\\/socat AND data_audit_execve_a\\*:(*exec\\:* OR *EXEC\\:* OR *system\\:* OR *SYSTEM\\:*)))) OR (decoder_name:sudo AND (data_command:(*\\>\\&?\\/dev\\/tcp\\/* OR *\\>\\&\\/dev\\/tcp\\/* OR *\\<\\>?\\/dev\\/tcp\\/* OR *\\<\\>\\/dev\\/tcp\\/* OR *\\>\\&?\\/dev\\/udp\\/* OR *\\>\\&\\/dev\\/udp\\/* OR *\\<\\>?\\/dev\\/udp\\/* OR *\\<\\>\\/dev\\/udp\\/* OR *os.dup2* OR *pty.spawn* OR *fsockopen* OR *TCPSocket* OR *use?Socket* OR *sh?\\-i?2\\>\\&1* OR *sh?\\-i?\\>\\&* OR *mkfifo?\\/tmp\\/* OR *\\/nc?\\-e?* OR *\\/ncat?\\-e?* OR *\\/ncat?\\-c?* OR *\\/socat?*exec\\:*) OR (data_command:(*\\/dev\\/tcp\\/* OR *\\/dev\\/udp\\/*) AND data_command:(*0\\>\\&1* OR *0\\<\\&*)))))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "fetch_run",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(((decoder_name:auditd* OR data_audit_type:*) AND NOT data_audit_cwd:\\/var\\/ossec* AND NOT data_audit_exe:\\/var\\/ossec\\/* AND ((data_audit_execve_a\\*:(*6375726C20* OR *7767657420* OR *626173653634202D64* OR *626173653634202D2D6465636F6465*) AND data_audit_execve_a\\*:(*7C7368 OR *7C207368 OR *7C207375646F207368 OR *7C62617368 OR *7C2062617368 OR *7C207375646F2062617368 OR *7C736820* OR *7C20736820* OR *7C207375646F20736820* OR *7C6261736820* OR *7C206261736820* OR *7C207375646F206261736820*)) OR (data_audit_execve_a\\*:*6236346465636F6465* AND data_audit_execve_a\\*:(*6578656328* OR *6576616C28*)) OR data_audit_execve_a\\*:*7B6261736536342C2D647D*) AND NOT data_audit_execve_a\\*:(*6765742E646F636B65722E636F6D* OR *73682E7275737475702E7273* OR *6465622E6E6F6465736F757263652E636F6D* OR *72706D2E6E6F6465736F757263652E636F6D* OR *7061636B616765732E77617A75682E636F6D* OR *6765742E6B33732E696F* OR *7461696C7363616C652E636F6D2F696E7374616C6C2E7368* OR *6F6C6C616D612E636F6D2F696E7374616C6C2E7368* OR *696E7374616C6C2E707974686F6E2D706F657472792E6F7267* OR *6E766D2D73682F6E766D* OR *6765742E68656C6D2E7368* OR *696E7374616C6C2E70692D686F6C652E6E6574*)) OR (decoder_name:sudo AND data_command:(*curl* OR *wget* OR *base64?\\-d* OR *base64?\\-\\-decode*) AND data_command:(*\\|sh OR *\\|\\ sh OR *\\|\\ sudo\\ sh OR *\\|bash OR *\\|\\ bash OR *\\|\\ sudo\\ bash OR *\\|sh\\ * OR *\\|\\ sh\\ * OR *\\|\\ sudo\\ sh\\ * OR *\\|bash\\ * OR *\\|\\ bash\\ * OR *\\|\\ sudo\\ bash\\ *) AND NOT data_command:(*get.docker.com* OR *sh.rustup.rs* OR *deb.nodesource.com* OR *rpm.nodesource.com* OR *packages.wazuh.com* OR *get.k3s.io* OR *tailscale.com\\/install.sh* OR *ollama.com\\/install.sh* OR *install.python\\-poetry.org* OR *nvm\\-sh\\/nvm* OR *get.helm.sh* OR *install.pi\\-hole.net*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "staged_exec",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(decoder_name:auditd* OR data_audit_type:*) AND NOT data_audit_cwd:\\/var\\/ossec* AND NOT data_audit_exe:\\/var\\/ossec\\/* AND (data_audit_exe:(\\/tmp\\/* OR \\/dev\\/shm\\/* OR \\/var\\/tmp\\/* OR \\/var\\/www\\/* OR \\/srv\\/www\\/* OR \\/run\\/*.pid OR \\/run\\/*.lock OR \\/var\\/run\\/*.pid OR \\/var\\/run\\/*.lock) OR (data_audit_exe:(*\\/bash OR *\\/sh OR *\\/dash OR *\\/zsh OR *python* OR *\\/perl* OR *\\/php* OR *\\/ruby* OR *\\/node) AND (data_audit_cwd:\\/dev\\/shm* OR data_audit_execve_a\\*:\\/dev\\/shm\\/*))) AND NOT data_audit_exe:(\\/tmp\\/.mount_* OR *makeself* OR \\/tmp\\/selfgz*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "svc_cmds",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(decoder_name:auditd* OR data_audit_type:*) AND NOT data_audit_cwd:\\/var\\/ossec* AND NOT data_audit_exe:\\/var\\/ossec\\/* AND data_audit_auid:(4294967295 OR unset OR \\-1) AND data_audit_uid:(33 OR 48 OR www\\-data OR apache OR nginx) AND data_audit_exe:(*\\/bash OR *\\/sh OR *\\/dash OR *\\/zsh OR *\\/nc OR *\\/ncat OR *\\/netcat OR *\\/nc.openbsd OR *\\/nc.traditional OR *\\/socat OR *\\/curl OR *\\/wget OR *python* OR *\\/perl OR *\\/whoami OR *\\/id OR *\\/uname) AND NOT data_audit_execve_a\\*:(*sendmail* OR *pihole* OR *73656E646D61696C* OR *7069686F6C65*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "audit_present",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(decoder_name:auditd* OR data_audit_type:*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "staged_all_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/tmp/"
+        }
+      },
+      {
+        "id": "staged_all_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "staged_all_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/var/tmp/"
+        }
+      },
+      {
+        "id": "staged_all",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "staged_all_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "staged_all_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "staged_all_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "staged_nomount",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "staged_all",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "/.mount_"
+        }
+      },
+      {
+        "id": "staged_procs",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "staged_nomount",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "makeself"
+        }
+      },
+      {
+        "id": "revshell_procs_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": ">& /dev/tcp/"
+        }
+      },
+      {
+        "id": "revshell_procs_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": ">&/dev/tcp/"
+        }
+      },
+      {
+        "id": "revshell_procs_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "<>/dev/tcp/"
+        }
+      },
+      {
+        "id": "revshell_procs_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "<> /dev/tcp/"
+        }
+      },
+      {
+        "id": "revshell_procs_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "pty.spawn"
+        }
+      },
+      {
+        "id": "revshell_procs_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "os.dup2"
+        }
+      },
+      {
+        "id": "revshell_procs_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "fsockopen"
+        }
+      },
+      {
+        "id": "revshell_procs_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "TCPSocket"
+        }
+      },
+      {
+        "id": "revshell_procs_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "use Socket"
+        }
+      },
+      {
+        "id": "revshell_procs_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "nc -e /bin/"
+        }
+      },
+      {
+        "id": "revshell_procs_w11",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "nc -c /bin/"
+        }
+      },
+      {
+        "id": "revshell_procs_w12",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "ncat -e /bin/"
+        }
+      },
+      {
+        "id": "revshell_procs_w13",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "exec:/bin/"
+        }
+      },
+      {
+        "id": "revshell_procs_w14",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "mkfifo /tmp/"
+        }
+      },
+      {
+        "id": "revshell_procs_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "revshell_procs_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "revshell_procs_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "revshell_procs_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "revshell_procs_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "revshell_procs_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "revshell_procs_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "revshell_procs_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "revshell_procs_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "revshell_procs_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "revshell_procs_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "revshell_procs_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "revshell_procs_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "revshell_procs_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "revshell_procs_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "revshell_procs_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "revshell_procs_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "revshell_procs_w14",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "revshell_procs",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "revshell_procs_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "revshell_procs_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "revshell_procs_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "revshell_procs_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "bad_procs",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "staged_procs",
+            "path": "items"
+          },
+          "source2": {
+            "node": "revshell_procs",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "staged_hashes",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "staged_procs",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "staged_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "staged_hashes",
+          "path": "items"
+        }
+      },
+      {
+        "id": "staged_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "staged_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "shell_net",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"ProcessNameRegex\", \"value\": \"^(bash|sh|dash|zsh|ksh|nc|ncat|netcat|nc\\\\.openbsd|nc\\\\.traditional)$\"}, {\"key\": \"ConnectionStatusRegex\", \"value\": \"ESTAB\"}]}"
+        }
+      },
+      {
+        "id": "shell_net_remote",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_net",
+            "path": "results"
+          },
+          "field": "Raddr",
+          "operator": "not_contains",
+          "compare": "127.0.0."
+        }
+      },
+      {
+        "id": "shell_conns",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_net_remote",
+            "path": "items"
+          },
+          "field": "Raddr",
+          "operator": "not_equals",
+          "compare": "::1"
+        }
+      },
+      {
+        "id": "conn_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Raddr"
+          }
+        },
+        "foreach": {
+          "node": "shell_conns",
+          "path": "items"
+        }
+      },
+      {
+        "id": "conn_malicious",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "conn_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{root,home/*,var/www,tmp,var/tmp,dev/shm}/.*_history\"}, {\"key\": \"SearchRegex\", \"value\": \"(>&|<>)\\\\s*/dev/(tcp|udp)/|/dev/(tcp|udp)/.*(0>&1|0<&)|sh\\\\s+-i\\\\b.*/dev/(tcp|udp)/|\\\\b(nc|ncat|netcat)(\\\\.openbsd|\\\\.traditional)?\\\\s[^|;]*-[ec]\\\\s+/|\\\\bsocat\\\\s.*\\\\b(exec|EXEC|system|SYSTEM):|\\\\b(curl|wget)\\\\s[^|;]*\\\\|\\\\s*(sudo\\\\s+)?(ba|da|z)?sh\\\\b|\\\\bbase64\\\\s+(-d|-di|--decode)\\\\b[^|;]*\\\\|\\\\s*(sudo\\\\s+)?(ba|da|z)?sh\\\\b|(exec|eval)\\\\s*\\\\(.*b64decode|pty\\\\.spawn|os\\\\.dup2|fsockopen|TCPSocket|mkfifo\\\\s+/tmp/|chmod\\\\s+(\\\\+x|[augo]+\\\\+x|[0-7]?7[0-7][0-7])\\\\s+(/(tmp|var/tmp)/\\\\.|/dev/shm/)\"}, {\"key\": \"WhitelistRegex\", \"value\": \"(get\\\\.docker\\\\.com|sh\\\\.rustup\\\\.rs|deb\\\\.nodesource\\\\.com|rpm\\\\.nodesource\\\\.com|packages\\\\.wazuh\\\\.com|get\\\\.k3s\\\\.io|tailscale\\\\.com/install\\\\.sh|ollama\\\\.com/install\\\\.sh|install\\\\.python-poetry\\\\.org|nvm-sh/nvm|get\\\\.helm\\\\.sh|install\\\\.pi-hole\\\\.net)\"}]}"
+        }
+      },
+      {
+        "id": "history_hits",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "_history"
+        }
+      },
+      {
+        "id": "history_service_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "history_hits",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "/var/www/"
+        }
+      },
+      {
+        "id": "history_service_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "history_hits",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "/tmp/"
+        }
+      },
+      {
+        "id": "history_service_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "history_hits",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "/var/tmp/"
+        }
+      },
+      {
+        "id": "history_service_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "history_hits",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "history_service",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "history_service_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "history_service_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "history_service_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "history_service_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "audit_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/var/log/audit/audit.log*\"}, {\"key\": \"GrepRegex\", \"value\": \"type=EXECVE .*(pty\\\\.spawn|os\\\\.dup2|b64decode|fsockopen|a0=\\\"(nc|ncat|netcat|nc\\\\.openbsd|nc\\\\.traditional)\\\".* a[0-9]+=\\\"-[ec]\\\"|a0=\\\"socat\\\".* a[0-9]+=\\\"(exec|EXEC|system|SYSTEM):|3E26202F6465762F7463702F|3E262F6465762F7463702F|3C3E202F6465762F7463702F|3C3E2F6465762F7463702F|3E26202F6465762F7564702F|3E262F6465762F7564702F|3C3E202F6465762F7564702F|3C3E2F6465762F7564702F|6F732E64757032|7074792E737061776E|66736F636B6F70656E|544350536F636B6574|75736520536F636B6574|7368202D6920323E2631|7368202D69203E26|6D6B6669666F202F746D702F|6236346465636F6465|7B6261736536342C2D647D|(2F6465762F7463702F|2F6465762F7564702F)[0-9A-F]*(303E2631|303C26)|(6375726C20|7767657420|626173653634202D64|626173653634202D2D6465636F6465)[0-9A-F]*7C(20)?(7375646F20)?(62617368|64617368|7A7368|7368)(20[0-9A-F]*)?(\\\\s|$))\"}, {\"key\": \"WhitelistRegex\", \"value\": \"(6765742E646F636B65722E636F6D|73682E7275737475702E7273|6465622E6E6F6465736F757263652E636F6D|72706D2E6E6F6465736F757263652E636F6D|7061636B616765732E77617A75682E636F6D|6765742E6B33732E696F|7461696C7363616C652E636F6D2F696E7374616C6C2E7368|6F6C6C616D612E636F6D2F696E7374616C6C2E7368|696E7374616C6C2E707974686F6E2D706F657472792E6F7267|6E766D2D73682F6E766D|6765742E68656C6D2E7368|696E7374616C6C2E70692D686F6C652E6E6574)\"}]}"
+        }
+      },
+      {
+        "id": "audit_hits",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "audit_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "type=EXECVE"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Suspicious command review (auditd's execve records and sudo's command lines) on this Linux host, Wazuh, last 24 hours:\n- Reverse shells (a shell tied to `/dev/tcp/`, netcat or socat running a shell, Python, Perl, PHP or Ruby socket one-liners, a `mkfifo` relay), as text or as auditd's hex: {{1}}\n- Downloads or base64 blobs piped straight into a shell (`curl | sh`, `wget | bash`, `base64 -d | bash`, Python's `exec(b64decode(...))`), vendors' documented installers left out: {{2}}\n- Programs run from /tmp, /dev/shm, /var/tmp or a web root, or named like a PID file under /run, and interpreters working in /dev/shm (AppImage mounts and makeself installers left out): {{3}}\n- Shells, netcat, curl, wget, Python, Perl or recon commands run by a web server account with no login (auid unset: a web shell; PHP's sendmail and Pi-hole left out): {{4}}\n- Every auditd event Wazuh holds for this host (0 means auditd isn't reporting, and the shell history below is what is left): {{5}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "rev_shell",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "fetch_run",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "staged_exec",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "svc_cmds",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "audit_present",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Suspicious command review, what the host itself shows:\n- Running programs whose file is in /tmp, /dev/shm or /var/tmp, or whose command line carries a reverse shell: {{1}}\n- Of the programs from those folders, the ones VirusTotal engines flag as malicious: {{2}}\n- Shells or netcat holding an established connection to a remote address (a live reverse shell; a socat port forwarder is not counted): {{3}}\n- Of those remote addresses, the ones VirusTotal engines flag as malicious: {{4}}\n- Shell history lines (root, every home, the web root and the temporary folders) with a reverse shell, a download or base64 blob piped into a shell, or a hidden file in /tmp or a file in /dev/shm made executable, vendors' installers left out: {{5}}\n- auditd's own `EXECVE` lines in /var/log/audit with the same markers, as text or hex (0 when auditd isn't installed): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "bad_procs",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "staged_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "shell_conns",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "conn_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "history_hits",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "audit_hits",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Of the history lines, the ones in a web root's or temporary folder's history (a shell run as a service account): {{1}}. Earlier cases involving this host: {{2}}.\nIf the commands weren't an admin's: (1) find how they got in: the parent of the reverse shell or the web shell (the web server's access log at the time of the first command, the SSH logins of the account); (2) keep copies of every file named in the results (the program in /tmp or /dev/shm, the downloaded script) with their hashes before removing them, and decode the hex and base64 in the search results to read what really ran; (3) block the remote addresses and download hosts at the firewall and search every host for them; (4) look for what the intruder left behind: crontabs, systemd units, `authorized_keys`, new accounts, `.bashrc` and `.profile` lines; (5) reset the credentials of every account used on the host and of the web application. An admin's own command that matched is closed as benign. To see these commands on a host without auditd, install it with rules logging `execve` (key `exec`), or deploy Tetragon.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "history_service",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source1": {
+            "node": "rev_shell",
+            "path": "events"
+          },
+          "source2": {
+            "node": "fetch_run",
+            "path": "events"
+          },
+          "source3": {
+            "node": "staged_exec",
+            "path": "events"
+          },
+          "source4": {
+            "node": "svc_cmds",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "bad_procs",
+            "path": "items"
+          },
+          "source2": {
+            "node": "shell_conns",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "history_hits",
+            "path": "items"
+          },
+          "source2": {
+            "node": "audit_hits",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "linux-suspicious-command-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1059.004"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1105"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "attack.t1027"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5280,
+          "y": 910
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Suspicious commands (a reverse shell, a download or base64 blob piped into a shell, a program run from a temporary folder, or a web server account running a shell) were found on this Linux host (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 1080
+        },
+        "inputs": {
+          "tag": "linux-command-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 570
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "rev_shell",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "fetch_run",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "staged_exec",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "svc_cmds",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "audit_present",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "shell_net",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "audit_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "procs",
+        "target": "staged_all_w1"
+      },
+      {
+        "source": "procs",
+        "target": "staged_all_w2"
+      },
+      {
+        "source": "procs",
+        "target": "staged_all_w3"
+      },
+      {
+        "source": "staged_all_w1",
+        "target": "staged_all"
+      },
+      {
+        "source": "staged_all_w2",
+        "target": "staged_all"
+      },
+      {
+        "source": "staged_all_w3",
+        "target": "staged_all"
+      },
+      {
+        "source": "procs",
+        "target": "revshell_procs_w1"
+      },
+      {
+        "source": "procs",
+        "target": "revshell_procs_w2"
+      },
+      {
+        "source": "procs",
+        "target": "revshell_procs_w3"
+      },
+      {
+        "source": "procs",
+        "target": "revshell_procs_w4"
+      },
+      {
+        "source": "procs",
+        "target": "revshell_procs_w5"
+      },
+      {
+        "source": "procs",
+        "target": "revshell_procs_w6"
+      },
+      {
+        "source": "procs",
+        "target": "revshell_procs_w7"
+      },
+      {
+        "source": "procs",
+        "target": "revshell_procs_w8"
+      },
+      {
+        "source": "procs",
+        "target": "revshell_procs_w9"
+      },
+      {
+        "source": "procs",
+        "target": "revshell_procs_w10"
+      },
+      {
+        "source": "procs",
+        "target": "revshell_procs_w11"
+      },
+      {
+        "source": "procs",
+        "target": "revshell_procs_w12"
+      },
+      {
+        "source": "procs",
+        "target": "revshell_procs_w13"
+      },
+      {
+        "source": "procs",
+        "target": "revshell_procs_w14"
+      },
+      {
+        "source": "revshell_procs_w1",
+        "target": "revshell_procs_m1_1"
+      },
+      {
+        "source": "revshell_procs_w2",
+        "target": "revshell_procs_m1_1"
+      },
+      {
+        "source": "revshell_procs_w3",
+        "target": "revshell_procs_m1_1"
+      },
+      {
+        "source": "revshell_procs_w4",
+        "target": "revshell_procs_m1_1"
+      },
+      {
+        "source": "revshell_procs_w5",
+        "target": "revshell_procs_m1_2"
+      },
+      {
+        "source": "revshell_procs_w6",
+        "target": "revshell_procs_m1_2"
+      },
+      {
+        "source": "revshell_procs_w7",
+        "target": "revshell_procs_m1_2"
+      },
+      {
+        "source": "revshell_procs_w8",
+        "target": "revshell_procs_m1_2"
+      },
+      {
+        "source": "revshell_procs_w9",
+        "target": "revshell_procs_m1_3"
+      },
+      {
+        "source": "revshell_procs_w10",
+        "target": "revshell_procs_m1_3"
+      },
+      {
+        "source": "revshell_procs_w11",
+        "target": "revshell_procs_m1_3"
+      },
+      {
+        "source": "revshell_procs_w12",
+        "target": "revshell_procs_m1_3"
+      },
+      {
+        "source": "revshell_procs_w13",
+        "target": "revshell_procs_m1_4"
+      },
+      {
+        "source": "revshell_procs_w14",
+        "target": "revshell_procs_m1_4"
+      },
+      {
+        "source": "revshell_procs_m1_1",
+        "target": "revshell_procs"
+      },
+      {
+        "source": "revshell_procs_m1_2",
+        "target": "revshell_procs"
+      },
+      {
+        "source": "revshell_procs_m1_3",
+        "target": "revshell_procs"
+      },
+      {
+        "source": "revshell_procs_m1_4",
+        "target": "revshell_procs"
+      },
+      {
+        "source": "history_hits",
+        "target": "history_service_w1"
+      },
+      {
+        "source": "history_hits",
+        "target": "history_service_w2"
+      },
+      {
+        "source": "history_hits",
+        "target": "history_service_w3"
+      },
+      {
+        "source": "history_hits",
+        "target": "history_service_w4"
+      },
+      {
+        "source": "history_service_w1",
+        "target": "history_service"
+      },
+      {
+        "source": "history_service_w2",
+        "target": "history_service"
+      },
+      {
+        "source": "history_service_w3",
+        "target": "history_service"
+      },
+      {
+        "source": "history_service_w4",
+        "target": "history_service"
+      },
+      {
+        "source": "staged_all",
+        "target": "staged_nomount"
+      },
+      {
+        "source": "staged_nomount",
+        "target": "staged_procs"
+      },
+      {
+        "source": "staged_procs",
+        "target": "bad_procs"
+      },
+      {
+        "source": "revshell_procs",
+        "target": "bad_procs"
+      },
+      {
+        "source": "staged_procs",
+        "target": "staged_hashes"
+      },
+      {
+        "source": "staged_hashes",
+        "target": "staged_vt"
+      },
+      {
+        "source": "staged_vt",
+        "target": "staged_malicious"
+      },
+      {
+        "source": "shell_net",
+        "target": "shell_net_remote"
+      },
+      {
+        "source": "shell_net_remote",
+        "target": "shell_conns"
+      },
+      {
+        "source": "shell_conns",
+        "target": "conn_vt"
+      },
+      {
+        "source": "conn_vt",
+        "target": "conn_malicious"
+      },
+      {
+        "source": "history",
+        "target": "history_hits"
+      },
+      {
+        "source": "audit_log",
+        "target": "audit_hits"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "rev_shell",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "fetch_run",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "staged_exec",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "svc_cmds",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "audit_present",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "shell_net",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "audit_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      },
+      {
+        "source": "staged_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "conn_vt",
+        "target": "unread",
+        "branch": "failure"
+      }
+    ]
+  }
+}

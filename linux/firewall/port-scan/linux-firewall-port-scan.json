@@ -1,0 +1,1440 @@
+{
+  "schema_version": 1,
+  "slug": "linux-firewall-port-scan",
+  "name": "Linux: port scans and probing in the firewall logs (iptables, ufw, firewalld)",
+  "description": "Use it on a Wazuh firewall or scan alert (many firewall drops from one source, a network, sshd or web scan) on a Linux host without Tetragon. It searches the host's last 24 hours in Wazuh for the scans and probes of the host (from inside the network too), its own firewall blocking connections it starts towards private addresses, and port scanners run through sudo or recorded by auditd; when the alert names a source address, that address's probes on every host and, if it probed, its successful logins; reads the scanners running, the half-open connections held by a scanner, netcat or a shell, the shell histories, and the host's own kernel and sudo log lines; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence that this host scanned, or that a scanner logged in, tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "scans",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "NOT decoder_name:windows_eventchannel AND NOT rule_groups:*tetragon* AND (rule_id:(4151 OR 40601 OR 5706 OR 31151) OR rule_groups:(*recon* OR *network_scan* OR *multiple_drops* OR *web_scan*)) AND NOT full_log:*IN\\=?OUT\\=*",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "scans_internal",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "NOT decoder_name:windows_eventchannel AND NOT rule_groups:*tetragon* AND (rule_id:(4151 OR 40601 OR 5706 OR 31151) OR rule_groups:(*recon* OR *network_scan* OR *multiple_drops* OR *web_scan*)) AND NOT full_log:*IN\\=?OUT\\=* AND data_srcip:(10.* OR 192.168.* OR 172.16.* OR 172.17.* OR 172.18.* OR 172.19.* OR 172.20.* OR 172.21.* OR 172.22.* OR 172.23.* OR 172.24.* OR 172.25.* OR 172.26.* OR 172.27.* OR 172.28.* OR 172.29.* OR 172.30.* OR 172.31.*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "out_blocked",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "NOT decoder_name:windows_eventchannel AND (rule_groups:(*firewall* OR *multiple_drops*) OR decoder_name:iptables* OR (decoder_name:kernel AND full_log:*\\ DST\\=*)) AND (rule_groups:(*firewall_drop* OR *multiple_drops*) OR data_action:(DROP OR BLOCK OR REJECT OR DENY OR drop OR block OR reject OR deny) OR full_log:(*UFW?BLOCK* OR *DROP* OR *REJECT* OR *DENY* OR *Drop* OR *Reject* OR *Deny* OR *drop* OR *reject* OR *denied* OR *Denied*)) AND NOT full_log:(*UFW?ALLOW* OR *UFW?AUDIT*) AND full_log:*IN\\=?OUT\\=*",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "out_internal",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "NOT decoder_name:windows_eventchannel AND (rule_groups:(*firewall* OR *multiple_drops*) OR decoder_name:iptables* OR (decoder_name:kernel AND full_log:*\\ DST\\=*)) AND (rule_groups:(*firewall_drop* OR *multiple_drops*) OR data_action:(DROP OR BLOCK OR REJECT OR DENY OR drop OR block OR reject OR deny) OR full_log:(*UFW?BLOCK* OR *DROP* OR *REJECT* OR *DENY* OR *Drop* OR *Reject* OR *Deny* OR *drop* OR *reject* OR *denied* OR *Denied*)) AND NOT full_log:(*UFW?ALLOW* OR *UFW?AUDIT*) AND full_log:*IN\\=?OUT\\=* AND (full_log:(*DST\\=10.* OR *DST\\=192.168.* OR *DST\\=172.16.* OR *DST\\=172.17.* OR *DST\\=172.18.* OR *DST\\=172.19.* OR *DST\\=172.20.* OR *DST\\=172.21.* OR *DST\\=172.22.* OR *DST\\=172.23.* OR *DST\\=172.24.* OR *DST\\=172.25.* OR *DST\\=172.26.* OR *DST\\=172.27.* OR *DST\\=172.28.* OR *DST\\=172.29.* OR *DST\\=172.30.* OR *DST\\=172.31.*) OR data_dstip:(10.* OR 192.168.* OR 172.16.* OR 172.17.* OR 172.18.* OR 172.19.* OR 172.20.* OR 172.21.* OR 172.22.* OR 172.23.* OR 172.24.* OR 172.25.* OR 172.26.* OR 172.27.* OR 172.28.* OR 172.29.* OR 172.30.* OR 172.31.*)) AND NOT full_log:(*DPT\\=53\\ * OR *DPT\\=67\\ * OR *DPT\\=68\\ * OR *DPT\\=123\\ * OR *DPT\\=137\\ * OR *DPT\\=138\\ * OR *DPT\\=1514\\ * OR *DPT\\=1515\\ * OR *DPT\\=1900\\ * OR *DPT\\=5353\\ * OR *DPT\\=5355\\ * OR *DST\\=*.255\\ *) AND NOT data_dstport:(53 OR 67 OR 68 OR 123 OR 137 OR 138 OR 1514 OR 1515 OR 1900 OR 5353 OR 5355)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "tool_exec",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(decoder_name:sudo AND data_command:(*masscan* OR *\\/zmap\\ * OR *rustscan* OR *naabu* OR *\\/fscan\\ * OR *unicornscan* OR *pnscan* OR *hping3*\\-\\-scan* OR (*nmap\\ * AND (*\\/8 OR *\\/8\\ * OR *\\/16* OR *\\/2?\\ * OR *\\/24* OR *\\ \\-p\\-* OR *\\ \\-sS* OR *\\ \\-iL\\ * OR *\\-\\-top\\-ports*)))) OR data_audit_execve_a0:(masscan OR *\\/masscan OR zmap OR *\\/zmap OR rustscan OR *\\/rustscan OR naabu OR *\\/naabu OR fscan OR *\\/fscan OR unicornscan OR *\\/unicornscan)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "has_source",
+        "type": "decision",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "src_sends",
+        "type": "event_search",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "NOT decoder_name:windows_eventchannel AND (rule_groups:(*firewall* OR *multiple_drops*) OR decoder_name:iptables* OR (decoder_name:kernel AND full_log:*\\ DST\\=*)) AND full_log:*IN\\=?OUT\\=*",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "src_external",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "src_sends",
+            "path": "total"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "src_probes",
+        "type": "event_search",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(rule_id:(4151 OR 40601 OR 5706 OR 31151) OR rule_groups:(*recon* OR *network_scan* OR *multiple_drops* OR *web_scan* OR *firewall_drop*)) AND NOT full_log:*IN\\=?OUT\\=*",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "src_probed",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "src_probes",
+            "path": "total"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "src_logins",
+        "type": "event_search",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*authentication_success*",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "src_hit",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "src_logins",
+            "path": "total"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"processRegex\", \"value\": \"^(nmap|masscan|zmap|rustscan|naabu|fscan|unicornscan|pnscan|hping3|zgrab2?)$\"}]}"
+        }
+      },
+      {
+        "id": "procs_scan",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "syn",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"ConnectionStatusRegex\", \"value\": \"SYN_SENT\"}, {\"key\": \"ProcessNameRegex\", \"value\": \"^(nmap|masscan|zmap|rustscan|naabu|fscan|nc|ncat|netcat|nc\\\\.openbsd|nc\\\\.traditional|socat|bash|sh|dash|zsh)$\"}]}"
+        }
+      },
+      {
+        "id": "syn_scan",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "syn",
+            "path": "results"
+          },
+          "field": "Raddr",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{root,home/*,var/lib/*,var/www,srv/*,opt/*}/.*_history\"}, {\"key\": \"SearchRegex\", \"value\": \"\\\\b(masscan|zmap|rustscan|naabu|fscan|unicornscan|pnscan|zgrab2?)\\\\b|\\\\bnmap\\\\s[^;&|]*(\\\\s-p-|\\\\s-sS|\\\\s-iL\\\\s|--top-ports|\\\\s[0-9.]+/(8|9|1[0-9]|2[0-4])\\\\b)|\\\\bhping3\\\\s[^;&|]*--scan|\\\\bn(c|cat|etcat)\\\\s[^;&|]*\\\\s-[a-zA-Z]*z[a-zA-Z]*\\\\s[^;&|]*\\\\b[0-9]+-[0-9]+\\\\b|/dev/tcp/([^/\\\\s]*\\\\$|[^/\\\\s]+/\\\\$)\"}]}"
+        }
+      },
+      {
+        "id": "hist_scan",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "logs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/var/log/{kern.log*,messages*,auth.log*,secure*}\"}, {\"key\": \"GrepRegex\", \"value\": \"( IN= OUT=\\\\S+ .*DST=(10\\\\.|192\\\\.168\\\\.|172\\\\.(1[6-9]|2[0-9]|3[01])\\\\.)|COMMAND=.*(\\\\b(masscan|zmap|rustscan|naabu|fscan|unicornscan|pnscan|zgrab2?)\\\\b|\\\\bnmap\\\\s[^;&|]*(\\\\s-p-|\\\\s-sS|\\\\s-iL\\\\s|--top-ports|\\\\s[0-9.]+/(8|9|1[0-9]|2[0-4])\\\\b)|\\\\bhping3\\\\s[^;&|]*--scan|\\\\bn(c|cat|etcat)\\\\s[^;&|]*\\\\s-[a-zA-Z]*z[a-zA-Z]*\\\\s[^;&|]*\\\\b[0-9]+-[0-9]+\\\\b|/dev/tcp/([^/\\\\s]*\\\\$|[^/\\\\s]+/\\\\$)))\"}, {\"key\": \"WhitelistRegex\", \"value\": \"UFW (ALLOW|AUDIT)|DST=\\\\S+\\\\.255 |DPT=(53|67|68|123|137|138|1514|1515|1900|5353|5355) \"}]}"
+        }
+      },
+      {
+        "id": "log_sudo_scan",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "COMMAND="
+        }
+      },
+      {
+        "id": "log_out_rows",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "COMMAND="
+        }
+      },
+      {
+        "id": "log_out_internal",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "log_out_rows",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": " OUT="
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Port scan and probing review of this host, Wazuh's firewall, sshd, web and sudo events over the last 24 hours (an internet-facing host is scanned every day: what matters is this host scanning, or a scanner that then got in):\n- Scans and probes of this host detected by Wazuh (many firewall drops from one source, rule 4151; a network scan, 40601; an sshd scan, 5706; many web 400 errors from one address, 31151): {{1}}\n- Of them, from a private address (10.x, 172.16.x to 172.31.x, 192.168.x), another host inside the network probing this one: {{2}}\n- Connections leaving this host that its own firewall blocked (the kernel line's `IN=` empty), to any address: {{3}}\n- Of them, to a private address (DNS, DHCP, NTP, NetBIOS, the Wazuh agent's ports, SSDP, mDNS, LLMNR and broadcasts left out), this host probing the internal network: {{4}}\n- Port scanners run through sudo or recorded by auditd (masscan, zmap, rustscan, naabu, fscan, unicornscan, nmap against a subnet, every port or as a SYN scan): {{5}}\n- Scans, probes and firewall drops from the alert's source address on any of this customer's hosts: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "scans",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "scans_internal",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "out_blocked",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "out_internal",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "tool_exec",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "src_probes",
+            "optional": true,
+            "default": "not read (no source address on the alert, or it is a host of this network whose own firewall blocked it)",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Port scan and probing review, what the host itself shows (its state now and its logs):\n- Port scanners running now (nmap, masscan, zmap, rustscan, naabu, fscan, hping3 and others): {{1}}\n- Half-open connections leaving the host right now (SYN_SENT) held by a scanner, netcat, socat or a shell: {{2}}\n- Shell history lines of root, the users and the service accounts running a port scanner, netcat over a port range or a `/dev/tcp` loop: {{3}}\n- Lines of the host's own firewall blocking a connection to a private address in `kern.log` or `messages` (the same ports left out; a line can be in both files): {{4}}\n- sudo `COMMAND=` lines in `auth.log` or `secure` running a port scanner: {{5}}\n- Successful logins from the alert's source address on any of this customer's hosts, last 24 hours (read only when that address probed): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "procs_scan",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "syn_scan",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "hist_scan",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "log_out_internal",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "log_sudo_scan",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "src_logins",
+            "optional": true,
+            "default": "not read (no source address on the alert, a host of this network sending, or no probe from it)",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Port scan and probing review, next steps. Earlier cases involving this host: {{1}}.\nWho scanned decides what to do. (1) This host is the scanner (outbound blocks to private addresses, a scanner running or in a history or in sudo's lines, half-open connections held by a shell or netcat): an authorized scan by IT or a penetration tester is closed as benign once its owner confirms it; otherwise treat the host as compromised: contain it, keep copies of the scanner and its scripts with their hashes, find how it got there (the history's owner, sudo's `data_srcuser`, crontabs, systemd units, /tmp and /dev/shm), rotate the passwords and SSH keys used on it, and search the probed addresses for logins from it. (2) Another internal address probed this host: unless it is the vulnerability scanner, it is the one to review and contain (its address is `data_srcip` in the scan events). (3) An internet address scanned this host: that is everyday, unless it then logged in (the endpoint comment's last line): then reset that account, read what its session did, block the address, and close the ports the scan found open that need not be reachable from the internet. Wazuh's stock firewall rules alert on many drops from one source (4151), not on each dropped packet: the host's own kernel log shows what Wazuh only counted.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "out_internal",
+            "path": "events"
+          },
+          "source2": {
+            "node": "tool_exec",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "procs_scan",
+            "path": "items"
+          },
+          "source2": {
+            "node": "syn_scan",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_scan",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_out_internal",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_sudo_scan",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "port-scan-from-host-or-followed-by-login-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1046"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1595.001"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 4880,
+          "y": 570
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Port scanning from this Linux host (blocked outbound probes, a scanner run) or a scanner that then logged in was found (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "port-scan-reviewed-host-not-implicated"
+        }
+      },
+      {
+        "id": "src_clear",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "src_logins",
+            "path": "total"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "src_settled",
+        "type": "join",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "scans",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "scans_internal",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "out_blocked",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "out_internal",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "tool_exec",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "syn",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "logs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "has_source",
+        "branch": "true"
+      },
+      {
+        "source": "has_source",
+        "target": "src_sends",
+        "branch": "true"
+      },
+      {
+        "source": "src_sends",
+        "target": "src_external"
+      },
+      {
+        "source": "src_external",
+        "target": "src_probes",
+        "branch": "true"
+      },
+      {
+        "source": "src_probes",
+        "target": "src_probed"
+      },
+      {
+        "source": "src_probed",
+        "target": "src_logins",
+        "branch": "true"
+      },
+      {
+        "source": "src_logins",
+        "target": "src_hit"
+      },
+      {
+        "source": "procs",
+        "target": "procs_scan"
+      },
+      {
+        "source": "syn",
+        "target": "syn_scan"
+      },
+      {
+        "source": "history",
+        "target": "hist_scan"
+      },
+      {
+        "source": "logs",
+        "target": "log_sudo_scan"
+      },
+      {
+        "source": "logs",
+        "target": "log_out_rows"
+      },
+      {
+        "source": "log_out_rows",
+        "target": "log_out_internal"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "src_logins",
+        "target": "src_clear"
+      },
+      {
+        "source": "has_source",
+        "target": "src_settled",
+        "branch": "false"
+      },
+      {
+        "source": "src_external",
+        "target": "src_settled",
+        "branch": "false"
+      },
+      {
+        "source": "src_probed",
+        "target": "src_settled",
+        "branch": "false"
+      },
+      {
+        "source": "src_clear",
+        "target": "src_settled",
+        "branch": "true"
+      },
+      {
+        "source": "src_settled",
+        "target": "v_clean_tag"
+      },
+      {
+        "source": "src_hit",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "scans",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "scans_internal",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "out_blocked",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "out_internal",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tool_exec",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "src_sends",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "src_probes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "src_logins",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "syn",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "logs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}

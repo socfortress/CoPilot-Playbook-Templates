@@ -1,0 +1,3680 @@
+{
+  "schema_version": 1,
+  "slug": "linux-mail-relay-abuse",
+  "name": "Linux mail server abused to send spam (Postfix, Exim, Sendmail)",
+  "description": "Use it on a Postfix, Sendmail or Exim alert for relay attempts, SMTP AUTH failures or spam on a Linux mail server, or when a server's address is reported as sending spam. It searches Wazuh for mass mailers requested or planted in a web root, the MTA opened as a relay, refused relay attempts, SASL failures and configuration changes; reads the host's mail log (authenticated and web server submissions, bulk messages, deferrals, recipients refusing its mail as listed), its connections to port 25, the web server account's programs and crontabs and the MTA's relay settings; looks up programs run from staging folders in VirusTotal; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "mailer_siem",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(decoder_name:web\\-accesslog AND data_id:200 AND (data_url:(*leafmailer* OR *Leafmailer* OR *LeafMailer* OR *\\/leaf.php* OR *alexusmailer* OR *alexusMailer* OR *AlexusMailer* OR *owlmailer* OR *OwlMailer* OR *Owlmailer*) OR (data_url:(*\\/uploads\\/* OR *\\/upload\\/* OR *\\/images\\/* OR *\\/img\\/* OR *\\/media\\/*) AND data_url:(*mail*.php* OR *Mail*.php*)))) OR (rule_id:(550 OR 554) AND syscheck_path:(\\/var\\/www\\/* OR \\/srv\\/www\\/* OR \\/srv\\/http\\/* OR \\/usr\\/share\\/nginx\\/html\\/* OR \\/home\\/*\\/public_html\\/*) AND (syscheck_path:(*leafmailer* OR *Leafmailer* OR *LeafMailer* OR *\\/leaf.php* OR *alexusmailer* OR *alexusMailer* OR *AlexusMailer* OR *owlmailer* OR *OwlMailer* OR *Owlmailer*) OR (syscheck_path:(*\\/uploads\\/* OR *\\/upload\\/* OR *\\/images\\/* OR *\\/img\\/* OR *\\/media\\/*) AND syscheck_path:(*mail*.php OR *Mail*.php))))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "open_relay_siem",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:(550 OR 554) AND syscheck_path:(\\/etc\\/postfix\\/* OR \\/etc\\/exim4\\/* OR \\/etc\\/exim\\/* OR \\/etc\\/mail\\/*) AND syscheck_diff:(*0.0.0.0\\/0* OR *\\:\\:\\/0* OR *relay_from_hosts?\\=?\\** OR *promiscuous_relay*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "relay_denied",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:(*postfix* OR *sendmail* OR *exim*) AND rule_description:(*relay* OR *Relay*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sasl_failures",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:(*postfix* OR *sendmail* OR *exim*) AND (rule_groups:*authentication_fail* OR rule_description:*SASL*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "mta_config_changes",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:(550 OR 553 OR 554) AND syscheck_path:(\\/etc\\/postfix\\/* OR \\/etc\\/exim4\\/* OR \\/etc\\/exim\\/* OR \\/etc\\/mail\\/*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "mail_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/var/log/{mail.log,mail.log.1,maillog,mail.info,exim4/mainlog,exim/main.log}\"}, {\"key\": \"GrepRegex\", \"value\": \"(sasl_username=| A=[A-Za-z0-9_]+:|authid=|pickup\\\\[[0-9]+\\\\]: [0-9A-Za-z]+: uid=[0-9]+ from=| U=[A-Za-z0-9_.-]+ P=local|relay=[A-Za-z0-9_.-]+@localhost|nrcpt=([5-9][0-9]|[0-9]{3,}) |status=(bounced|deferred)|^\\\\S+ \\\\S+ \\\\S+ (\\\\*\\\\*|==) |stat=Deferred)\"}]}"
+        }
+      },
+      {
+        "id": "sasl_lines_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "sasl_username="
+        }
+      },
+      {
+        "id": "sasl_lines_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": " A="
+        }
+      },
+      {
+        "id": "sasl_lines_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "authid="
+        }
+      },
+      {
+        "id": "sasl_lines",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "sasl_lines_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sasl_lines_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sasl_lines_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sasl_x",
+        "type": "extract",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "Line"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "sasl_lines",
+          "path": "items"
+        }
+      },
+      {
+        "id": "sasl_public",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sasl_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "web_user_mail_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "uid=33 from="
+        }
+      },
+      {
+        "id": "web_user_mail_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "uid=48 from="
+        }
+      },
+      {
+        "id": "web_user_mail_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "from=<www-data>"
+        }
+      },
+      {
+        "id": "web_user_mail_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "from=<apache>"
+        }
+      },
+      {
+        "id": "web_user_mail_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "from=<nginx>"
+        }
+      },
+      {
+        "id": "web_user_mail_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "from=<wwwrun>"
+        }
+      },
+      {
+        "id": "web_user_mail_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "U=www-data P=local"
+        }
+      },
+      {
+        "id": "web_user_mail_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "U=apache P=local"
+        }
+      },
+      {
+        "id": "web_user_mail_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "U=nginx P=local"
+        }
+      },
+      {
+        "id": "web_user_mail_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "relay=www-data@localhost"
+        }
+      },
+      {
+        "id": "web_user_mail_w11",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "relay=apache@localhost"
+        }
+      },
+      {
+        "id": "web_user_mail_w12",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "relay=nginx@localhost"
+        }
+      },
+      {
+        "id": "web_user_mail_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "web_user_mail_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "web_user_mail_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "web_user_mail_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "web_user_mail_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "web_user_mail_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "web_user_mail_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "web_user_mail_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "web_user_mail_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "web_user_mail_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "web_user_mail_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "web_user_mail_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "web_user_mail_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "web_user_mail_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "web_user_mail_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "web_user_mail",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "web_user_mail_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "web_user_mail_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "web_user_mail_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "web_mail_burst",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "web_user_mail",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "49"
+        }
+      },
+      {
+        "id": "bulk_msgs",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "nrcpt="
+        }
+      },
+      {
+        "id": "deferred_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "status=deferred"
+        }
+      },
+      {
+        "id": "deferred_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": " == "
+        }
+      },
+      {
+        "id": "deferred_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "stat=Deferred"
+        }
+      },
+      {
+        "id": "deferred",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "deferred_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "deferred_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "deferred_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "remote_replies_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "said:"
+        }
+      },
+      {
+        "id": "remote_replies_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "mail_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "SMTP error from remote"
+        }
+      },
+      {
+        "id": "remote_replies",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "remote_replies_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "remote_replies_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "spam_listed_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_replies",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "spamhaus"
+        }
+      },
+      {
+        "id": "spam_listed_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_replies",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "spamcop"
+        }
+      },
+      {
+        "id": "spam_listed_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_replies",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "barracuda"
+        }
+      },
+      {
+        "id": "spam_listed_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_replies",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "sorbs"
+        }
+      },
+      {
+        "id": "spam_listed_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_replies",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "blocked using"
+        }
+      },
+      {
+        "id": "spam_listed_w6",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_replies",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "blocklist"
+        }
+      },
+      {
+        "id": "spam_listed_w7",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_replies",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "blacklist"
+        }
+      },
+      {
+        "id": "spam_listed_w8",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_replies",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "block list"
+        }
+      },
+      {
+        "id": "spam_listed_w9",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_replies",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "is listed"
+        }
+      },
+      {
+        "id": "spam_listed_w10",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_replies",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "listed at"
+        }
+      },
+      {
+        "id": "spam_listed_w11",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_replies",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "listed on"
+        }
+      },
+      {
+        "id": "spam_listed_w12",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_replies",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "poor reputation"
+        }
+      },
+      {
+        "id": "spam_listed_w13",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_replies",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "bad reputation"
+        }
+      },
+      {
+        "id": "spam_listed_w14",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_replies",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "unsolicited mail"
+        }
+      },
+      {
+        "id": "spam_listed_w15",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "remote_replies",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "user complaints"
+        }
+      },
+      {
+        "id": "spam_listed_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "spam_listed_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "spam_listed_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "spam_listed_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "spam_listed_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "spam_listed_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "spam_listed_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "spam_listed_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "spam_listed_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "spam_listed_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "spam_listed_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "spam_listed_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "spam_listed_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "spam_listed_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "spam_listed_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "spam_listed_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "spam_listed_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "spam_listed_w14",
+            "path": "items"
+          },
+          "source3": {
+            "node": "spam_listed_w15",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "spam_listed",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "spam_listed_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "spam_listed_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "spam_listed_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "spam_listed_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "smtp_conns",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"PortRegex\", \"value\": \"^25$\"}, {\"key\": \"ConnectionStatusRegex\", \"value\": \"ESTAB\"}]}"
+        }
+      },
+      {
+        "id": "out25",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "smtp_conns",
+            "path": "results"
+          },
+          "field": "Rport",
+          "operator": "equals",
+          "compare": "25"
+        }
+      },
+      {
+        "id": "out25_proc",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "out25",
+            "path": "items"
+          },
+          "field": "ProcInfo.Exe",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "not_mta_1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "out25_proc",
+            "path": "items"
+          },
+          "field": "ProcInfo.Exe",
+          "operator": "not_contains",
+          "compare": "/postfix/"
+        }
+      },
+      {
+        "id": "not_mta_2",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "not_mta_1",
+            "path": "items"
+          },
+          "field": "ProcInfo.Exe",
+          "operator": "not_contains",
+          "compare": "exim"
+        }
+      },
+      {
+        "id": "not_mta_3",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "not_mta_2",
+            "path": "items"
+          },
+          "field": "ProcInfo.Exe",
+          "operator": "not_contains",
+          "compare": "sendmail"
+        }
+      },
+      {
+        "id": "not_mta_4",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "not_mta_3",
+            "path": "items"
+          },
+          "field": "ProcInfo.Exe",
+          "operator": "not_contains",
+          "compare": "smtpd"
+        }
+      },
+      {
+        "id": "not_mta_5",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "not_mta_4",
+            "path": "items"
+          },
+          "field": "ProcInfo.Exe",
+          "operator": "not_contains",
+          "compare": "msmtp"
+        }
+      },
+      {
+        "id": "not_mta_6",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "not_mta_5",
+            "path": "items"
+          },
+          "field": "ProcInfo.Exe",
+          "operator": "not_contains",
+          "compare": "ssmtp"
+        }
+      },
+      {
+        "id": "non_mta",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "not_mta_6",
+            "path": "items"
+          },
+          "field": "ProcInfo.Exe",
+          "operator": "not_contains",
+          "compare": "nullmailer"
+        }
+      },
+      {
+        "id": "smtp_bots_x",
+        "type": "extract",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "Raddr"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "non_mta",
+          "path": "items"
+        }
+      },
+      {
+        "id": "smtp_bots",
+        "type": "filter",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "smtp_bots_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "web_procs_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "www-data"
+        }
+      },
+      {
+        "id": "web_procs_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "apache"
+        }
+      },
+      {
+        "id": "web_procs_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "nginx"
+        }
+      },
+      {
+        "id": "web_procs_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "lighttpd"
+        }
+      },
+      {
+        "id": "web_procs_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "wwwrun"
+        }
+      },
+      {
+        "id": "web_procs_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "http"
+        }
+      },
+      {
+        "id": "web_procs_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "web_procs_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "web_procs_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "web_procs_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "web_procs_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "web_procs_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "web_procs_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "web_procs_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "web_procs",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 3120
+        },
+        "inputs": {
+          "source1": {
+            "node": "web_procs_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "web_procs_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "web_staged_any_w1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "web_procs",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "/tmp/"
+        }
+      },
+      {
+        "id": "web_staged_any_w2",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "web_procs",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "web_staged_any_w3",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "web_procs",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "/var/tmp/"
+        }
+      },
+      {
+        "id": "web_staged_any_w4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "web_procs",
+            "path": "items"
+          },
+          "field": "",
+          "operator": "contains",
+          "compare": "/uploads/"
+        }
+      },
+      {
+        "id": "web_staged_any",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "web_staged_any_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "web_staged_any_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "web_staged_any_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "web_staged_any_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "web_staged",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "web_staged_any",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": ".sock"
+        }
+      },
+      {
+        "id": "staged_hashes",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "web_staged",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "staged_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "staged_hashes",
+          "path": "items"
+        }
+      },
+      {
+        "id": "staged_malicious",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "staged_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "crontabs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/var/spool/cron/{crontabs/*,*}\"}, {\"key\": \"GrepRegex\", \"value\": \"^\\\\s*[^#\\\\s]\"}]}"
+        }
+      },
+      {
+        "id": "web_cron_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "crontabs",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "www-data"
+        }
+      },
+      {
+        "id": "web_cron_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "crontabs",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "apache"
+        }
+      },
+      {
+        "id": "web_cron_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "crontabs",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "nginx"
+        }
+      },
+      {
+        "id": "web_cron_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "crontabs",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "lighttpd"
+        }
+      },
+      {
+        "id": "web_cron_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "crontabs",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "wwwrun"
+        }
+      },
+      {
+        "id": "web_cron_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "crontabs",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "http"
+        }
+      },
+      {
+        "id": "web_cron_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "web_cron_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "web_cron_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "web_cron_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "web_cron_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "web_cron_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "web_cron_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "web_cron_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "web_cron",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 3290
+        },
+        "inputs": {
+          "source1": {
+            "node": "web_cron_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "web_cron_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "web_cron_bad_w1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "web_cron",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/tmp/"
+        }
+      },
+      {
+        "id": "web_cron_bad_w2",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "web_cron",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "web_cron_bad_w3",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "web_cron",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/var/tmp/"
+        }
+      },
+      {
+        "id": "web_cron_bad_w4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "web_cron",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/uploads/"
+        }
+      },
+      {
+        "id": "web_cron_bad_w5",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "web_cron",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "curl"
+        }
+      },
+      {
+        "id": "web_cron_bad_w6",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "web_cron",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "wget"
+        }
+      },
+      {
+        "id": "web_cron_bad_w7",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "web_cron",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "base64"
+        }
+      },
+      {
+        "id": "web_cron_bad_w8",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "web_cron",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "nohup"
+        }
+      },
+      {
+        "id": "web_cron_bad_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "web_cron_bad_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "web_cron_bad_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "web_cron_bad_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "web_cron_bad_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "web_cron_bad_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "web_cron_bad_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "web_cron_bad_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "web_cron_bad_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "web_cron_bad_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "web_cron_bad",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "web_cron_bad_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "web_cron_bad_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "relay_conf",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/etc/{postfix/main.cf,exim4/update-exim4.conf.conf,exim4/exim4.conf.template,exim4/conf.d/main/*,exim/exim.conf,mail/sendmail.mc,mail/access}\"}, {\"key\": \"GrepRegex\", \"value\": \"^\\\\s*(mynetworks\\\\s*=.*(0\\\\.0\\\\.0\\\\.0/0|::/0)|dc_relay_nets\\\\s*=.*(0\\\\.0\\\\.0\\\\.0/0|::/0)|hostlist\\\\s+relay_from_hosts\\\\s*=.*(=\\\\s*\\\\*|0\\\\.0\\\\.0\\\\.0/0|<;\\\\s*\\\\*)|FEATURE\\\\(.?promiscuous_relay|Connect:0\\\\.0\\\\.0\\\\.0\\\\s+RELAY)\"}]}"
+        }
+      },
+      {
+        "id": "open_relay",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "relay_conf",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Mail server abuse review (spam or phishing sent through this host) in Wazuh:\n- Requests answered for a mass mailer (LeafMailer, AlexusMailer, OwlMailer, a `*mail*.php` under an upload folder), or such a file added in a web root, last 7 days: {{1}}\n- The MTA's configuration changed to relay for the whole internet (`0.0.0.0/0`, `relay_from_hosts = *`, promiscuous_relay), last 7 days: {{2}}\n- Relay attempts the MTA refused (Relay access denied, relaying denied, Wazuh's bursts of them), last 24 hours (the internet probes every mail server: context): {{3}}\n- SMTP AUTH (SASL) failures and Wazuh's bursts of them, last 24 hours (password guessing: context): {{4}}\n- Changes to the MTA's configuration files (/etc/postfix, /etc/exim4, /etc/mail) seen by syscheck, last 7 days: {{5}}\n- Lines in the MTA's configuration on the host now that relay for the whole internet: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "mailer_siem",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "open_relay_siem",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "relay_denied",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "sasl_failures",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "mta_config_changes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "open_relay",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2880,
+          "y": 3460
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "mail_log_report_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Mail server abuse review, the host's mail log (`mail.log` and `mail.log.1`, `maillog`, Exim's mainlog; a host that logs only to the systemd journal has none, and these read 0):\n- Recipients' servers refusing or deferring this server's mail because its address is listed or the mail looks unsolicited (Spamhaus, SpamCop, Barracuda, SORBS, block lists, poor reputation, user complaints): {{1}}\n- Messages submitted by the web server's account (www-data, apache, nginx; 50 or more is bulk sending, a contact form sends a few): {{2}}\n- Authenticated (SMTP AUTH) submissions: {{3}}\n- Of them, from a public address (a phone on mobile data is one too, so never a verdict alone): {{4}}\n- Messages with 50 recipients or more: {{5}}\n- Deferred deliveries (the queue growing): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "spam_listed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "web_user_mail",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "sasl_lines",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "sasl_public",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "bulk_msgs",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "deferred",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "mail_log_report",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "mail_log_report_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Mail server abuse review, the host now and next steps:\n- Connections to a remote port 25 on a public address held by a program that isn't the MTA (a spam bot sending directly): {{1}}\n- Programs the web server's account runs from /tmp, /dev/shm, /var/tmp or an uploads folder: {{2}}\n- Of their programs, the ones VirusTotal engines flag as malicious: {{3}}\n- Entries in a web server account's crontab running something from those folders or downloading: {{4}}\n- Lines in the web server accounts' crontabs: {{5}}\n- Earlier cases involving this host: {{6}}\nIf the server is sending spam: (1) stop the flow first: `postsuper -h ALL` holds the queue (Exim: `exim -bp` to list, `exiqgrep -i -f <sender> | xargs exim -Mf` to freeze), and kill the sending program. (2) Find the source: for `sasl_username=` lines, reset that mailbox's password, end its sessions and check its forwarding and filter rules (an attacker's forwarding rule keeps reading the mail); for the web server's account, find the script (`uid=33` messages, the mass mailer, a contact form without a captcha) and remove it with its crontab. (3) Close the relay: `mynetworks` back to the local networks, then `postfix reload`. (4) Delete the spam from the queue (`postqueue -p`, `postsuper -d`) and keep a copy of a few messages with their headers. (5) Check this server's address on Spamhaus, SpamCop and Microsoft's and Google's postmaster tools and ask for delisting once it is clean. A newsletter or an application's legitimate bulk mail that matched here is closed as benign.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "smtp_bots",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "web_staged",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "staged_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "web_cron_bad",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "web_cron",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 6180
+        },
+        "inputs": {
+          "source1": {
+            "node": "mailer_siem",
+            "path": "events"
+          },
+          "source2": {
+            "node": "open_relay_siem",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "smtp_bots",
+            "path": "items"
+          },
+          "source2": {
+            "node": "web_staged",
+            "path": "items"
+          },
+          "source3": {
+            "node": "web_cron_bad",
+            "path": "items"
+          },
+          "source4": {
+            "node": "open_relay",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "spam_listed",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "mail-server-abuse-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1586.002"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 7680,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1114.003"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 7680,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1499"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 7680,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Evidence that this Linux mail server is sending spam or phishing (a mass mailer, an open relay, a spam bot, the web server's account sending in bulk, or recipients refusing its mail as listed) was found (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 8480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 9680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 10080,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 9280,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "mail-relay-alert-reviewed-no-abuse"
+        }
+      },
+      {
+        "id": "web_mail_calm",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 910
+        },
+        "inputs": {
+          "value": {
+            "node": "web_user_mail",
+            "optional": true,
+            "default": "0",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "50"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "mailer_siem",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "open_relay_siem",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "relay_denied",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "sasl_failures",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "mta_config_changes",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "mail_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "smtp_conns",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "crontabs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "relay_conf",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "mail_log",
+        "target": "sasl_lines_w1"
+      },
+      {
+        "source": "mail_log",
+        "target": "sasl_lines_w2"
+      },
+      {
+        "source": "mail_log",
+        "target": "sasl_lines_w3"
+      },
+      {
+        "source": "sasl_lines_w1",
+        "target": "sasl_lines"
+      },
+      {
+        "source": "sasl_lines_w2",
+        "target": "sasl_lines"
+      },
+      {
+        "source": "sasl_lines_w3",
+        "target": "sasl_lines"
+      },
+      {
+        "source": "mail_log",
+        "target": "web_user_mail_w1"
+      },
+      {
+        "source": "mail_log",
+        "target": "web_user_mail_w2"
+      },
+      {
+        "source": "mail_log",
+        "target": "web_user_mail_w3"
+      },
+      {
+        "source": "mail_log",
+        "target": "web_user_mail_w4"
+      },
+      {
+        "source": "mail_log",
+        "target": "web_user_mail_w5"
+      },
+      {
+        "source": "mail_log",
+        "target": "web_user_mail_w6"
+      },
+      {
+        "source": "mail_log",
+        "target": "web_user_mail_w7"
+      },
+      {
+        "source": "mail_log",
+        "target": "web_user_mail_w8"
+      },
+      {
+        "source": "mail_log",
+        "target": "web_user_mail_w9"
+      },
+      {
+        "source": "mail_log",
+        "target": "web_user_mail_w10"
+      },
+      {
+        "source": "mail_log",
+        "target": "web_user_mail_w11"
+      },
+      {
+        "source": "mail_log",
+        "target": "web_user_mail_w12"
+      },
+      {
+        "source": "web_user_mail_w1",
+        "target": "web_user_mail_m1_1"
+      },
+      {
+        "source": "web_user_mail_w2",
+        "target": "web_user_mail_m1_1"
+      },
+      {
+        "source": "web_user_mail_w3",
+        "target": "web_user_mail_m1_1"
+      },
+      {
+        "source": "web_user_mail_w4",
+        "target": "web_user_mail_m1_1"
+      },
+      {
+        "source": "web_user_mail_w5",
+        "target": "web_user_mail_m1_2"
+      },
+      {
+        "source": "web_user_mail_w6",
+        "target": "web_user_mail_m1_2"
+      },
+      {
+        "source": "web_user_mail_w7",
+        "target": "web_user_mail_m1_2"
+      },
+      {
+        "source": "web_user_mail_w8",
+        "target": "web_user_mail_m1_2"
+      },
+      {
+        "source": "web_user_mail_w9",
+        "target": "web_user_mail_m1_3"
+      },
+      {
+        "source": "web_user_mail_w10",
+        "target": "web_user_mail_m1_3"
+      },
+      {
+        "source": "web_user_mail_w11",
+        "target": "web_user_mail_m1_3"
+      },
+      {
+        "source": "web_user_mail_w12",
+        "target": "web_user_mail_m1_3"
+      },
+      {
+        "source": "web_user_mail_m1_1",
+        "target": "web_user_mail"
+      },
+      {
+        "source": "web_user_mail_m1_2",
+        "target": "web_user_mail"
+      },
+      {
+        "source": "web_user_mail_m1_3",
+        "target": "web_user_mail"
+      },
+      {
+        "source": "mail_log",
+        "target": "deferred_w1"
+      },
+      {
+        "source": "mail_log",
+        "target": "deferred_w2"
+      },
+      {
+        "source": "mail_log",
+        "target": "deferred_w3"
+      },
+      {
+        "source": "deferred_w1",
+        "target": "deferred"
+      },
+      {
+        "source": "deferred_w2",
+        "target": "deferred"
+      },
+      {
+        "source": "deferred_w3",
+        "target": "deferred"
+      },
+      {
+        "source": "mail_log",
+        "target": "remote_replies_w1"
+      },
+      {
+        "source": "mail_log",
+        "target": "remote_replies_w2"
+      },
+      {
+        "source": "remote_replies_w1",
+        "target": "remote_replies"
+      },
+      {
+        "source": "remote_replies_w2",
+        "target": "remote_replies"
+      },
+      {
+        "source": "remote_replies",
+        "target": "spam_listed_w1"
+      },
+      {
+        "source": "remote_replies",
+        "target": "spam_listed_w2"
+      },
+      {
+        "source": "remote_replies",
+        "target": "spam_listed_w3"
+      },
+      {
+        "source": "remote_replies",
+        "target": "spam_listed_w4"
+      },
+      {
+        "source": "remote_replies",
+        "target": "spam_listed_w5"
+      },
+      {
+        "source": "remote_replies",
+        "target": "spam_listed_w6"
+      },
+      {
+        "source": "remote_replies",
+        "target": "spam_listed_w7"
+      },
+      {
+        "source": "remote_replies",
+        "target": "spam_listed_w8"
+      },
+      {
+        "source": "remote_replies",
+        "target": "spam_listed_w9"
+      },
+      {
+        "source": "remote_replies",
+        "target": "spam_listed_w10"
+      },
+      {
+        "source": "remote_replies",
+        "target": "spam_listed_w11"
+      },
+      {
+        "source": "remote_replies",
+        "target": "spam_listed_w12"
+      },
+      {
+        "source": "remote_replies",
+        "target": "spam_listed_w13"
+      },
+      {
+        "source": "remote_replies",
+        "target": "spam_listed_w14"
+      },
+      {
+        "source": "remote_replies",
+        "target": "spam_listed_w15"
+      },
+      {
+        "source": "spam_listed_w1",
+        "target": "spam_listed_m1_1"
+      },
+      {
+        "source": "spam_listed_w2",
+        "target": "spam_listed_m1_1"
+      },
+      {
+        "source": "spam_listed_w3",
+        "target": "spam_listed_m1_1"
+      },
+      {
+        "source": "spam_listed_w4",
+        "target": "spam_listed_m1_1"
+      },
+      {
+        "source": "spam_listed_w5",
+        "target": "spam_listed_m1_2"
+      },
+      {
+        "source": "spam_listed_w6",
+        "target": "spam_listed_m1_2"
+      },
+      {
+        "source": "spam_listed_w7",
+        "target": "spam_listed_m1_2"
+      },
+      {
+        "source": "spam_listed_w8",
+        "target": "spam_listed_m1_2"
+      },
+      {
+        "source": "spam_listed_w9",
+        "target": "spam_listed_m1_3"
+      },
+      {
+        "source": "spam_listed_w10",
+        "target": "spam_listed_m1_3"
+      },
+      {
+        "source": "spam_listed_w11",
+        "target": "spam_listed_m1_3"
+      },
+      {
+        "source": "spam_listed_w12",
+        "target": "spam_listed_m1_3"
+      },
+      {
+        "source": "spam_listed_w13",
+        "target": "spam_listed_m1_4"
+      },
+      {
+        "source": "spam_listed_w14",
+        "target": "spam_listed_m1_4"
+      },
+      {
+        "source": "spam_listed_w15",
+        "target": "spam_listed_m1_4"
+      },
+      {
+        "source": "spam_listed_m1_1",
+        "target": "spam_listed"
+      },
+      {
+        "source": "spam_listed_m1_2",
+        "target": "spam_listed"
+      },
+      {
+        "source": "spam_listed_m1_3",
+        "target": "spam_listed"
+      },
+      {
+        "source": "spam_listed_m1_4",
+        "target": "spam_listed"
+      },
+      {
+        "source": "out25_proc",
+        "target": "not_mta_1"
+      },
+      {
+        "source": "not_mta_1",
+        "target": "not_mta_2"
+      },
+      {
+        "source": "not_mta_2",
+        "target": "not_mta_3"
+      },
+      {
+        "source": "not_mta_3",
+        "target": "not_mta_4"
+      },
+      {
+        "source": "not_mta_4",
+        "target": "not_mta_5"
+      },
+      {
+        "source": "not_mta_5",
+        "target": "not_mta_6"
+      },
+      {
+        "source": "not_mta_6",
+        "target": "non_mta"
+      },
+      {
+        "source": "procs",
+        "target": "web_procs_w1"
+      },
+      {
+        "source": "procs",
+        "target": "web_procs_w2"
+      },
+      {
+        "source": "procs",
+        "target": "web_procs_w3"
+      },
+      {
+        "source": "procs",
+        "target": "web_procs_w4"
+      },
+      {
+        "source": "procs",
+        "target": "web_procs_w5"
+      },
+      {
+        "source": "procs",
+        "target": "web_procs_w6"
+      },
+      {
+        "source": "web_procs_w1",
+        "target": "web_procs_m1_1"
+      },
+      {
+        "source": "web_procs_w2",
+        "target": "web_procs_m1_1"
+      },
+      {
+        "source": "web_procs_w3",
+        "target": "web_procs_m1_1"
+      },
+      {
+        "source": "web_procs_w4",
+        "target": "web_procs_m1_1"
+      },
+      {
+        "source": "web_procs_w5",
+        "target": "web_procs_m1_2"
+      },
+      {
+        "source": "web_procs_w6",
+        "target": "web_procs_m1_2"
+      },
+      {
+        "source": "web_procs_m1_1",
+        "target": "web_procs"
+      },
+      {
+        "source": "web_procs_m1_2",
+        "target": "web_procs"
+      },
+      {
+        "source": "web_procs",
+        "target": "web_staged_any_w1"
+      },
+      {
+        "source": "web_procs",
+        "target": "web_staged_any_w2"
+      },
+      {
+        "source": "web_procs",
+        "target": "web_staged_any_w3"
+      },
+      {
+        "source": "web_procs",
+        "target": "web_staged_any_w4"
+      },
+      {
+        "source": "web_staged_any_w1",
+        "target": "web_staged_any"
+      },
+      {
+        "source": "web_staged_any_w2",
+        "target": "web_staged_any"
+      },
+      {
+        "source": "web_staged_any_w3",
+        "target": "web_staged_any"
+      },
+      {
+        "source": "web_staged_any_w4",
+        "target": "web_staged_any"
+      },
+      {
+        "source": "web_staged_any",
+        "target": "web_staged"
+      },
+      {
+        "source": "crontabs",
+        "target": "web_cron_w1"
+      },
+      {
+        "source": "crontabs",
+        "target": "web_cron_w2"
+      },
+      {
+        "source": "crontabs",
+        "target": "web_cron_w3"
+      },
+      {
+        "source": "crontabs",
+        "target": "web_cron_w4"
+      },
+      {
+        "source": "crontabs",
+        "target": "web_cron_w5"
+      },
+      {
+        "source": "crontabs",
+        "target": "web_cron_w6"
+      },
+      {
+        "source": "web_cron_w1",
+        "target": "web_cron_m1_1"
+      },
+      {
+        "source": "web_cron_w2",
+        "target": "web_cron_m1_1"
+      },
+      {
+        "source": "web_cron_w3",
+        "target": "web_cron_m1_1"
+      },
+      {
+        "source": "web_cron_w4",
+        "target": "web_cron_m1_1"
+      },
+      {
+        "source": "web_cron_w5",
+        "target": "web_cron_m1_2"
+      },
+      {
+        "source": "web_cron_w6",
+        "target": "web_cron_m1_2"
+      },
+      {
+        "source": "web_cron_m1_1",
+        "target": "web_cron"
+      },
+      {
+        "source": "web_cron_m1_2",
+        "target": "web_cron"
+      },
+      {
+        "source": "web_cron",
+        "target": "web_cron_bad_w1"
+      },
+      {
+        "source": "web_cron",
+        "target": "web_cron_bad_w2"
+      },
+      {
+        "source": "web_cron",
+        "target": "web_cron_bad_w3"
+      },
+      {
+        "source": "web_cron",
+        "target": "web_cron_bad_w4"
+      },
+      {
+        "source": "web_cron",
+        "target": "web_cron_bad_w5"
+      },
+      {
+        "source": "web_cron",
+        "target": "web_cron_bad_w6"
+      },
+      {
+        "source": "web_cron",
+        "target": "web_cron_bad_w7"
+      },
+      {
+        "source": "web_cron",
+        "target": "web_cron_bad_w8"
+      },
+      {
+        "source": "web_cron_bad_w1",
+        "target": "web_cron_bad_m1_1"
+      },
+      {
+        "source": "web_cron_bad_w2",
+        "target": "web_cron_bad_m1_1"
+      },
+      {
+        "source": "web_cron_bad_w3",
+        "target": "web_cron_bad_m1_1"
+      },
+      {
+        "source": "web_cron_bad_w4",
+        "target": "web_cron_bad_m1_1"
+      },
+      {
+        "source": "web_cron_bad_w5",
+        "target": "web_cron_bad_m1_2"
+      },
+      {
+        "source": "web_cron_bad_w6",
+        "target": "web_cron_bad_m1_2"
+      },
+      {
+        "source": "web_cron_bad_w7",
+        "target": "web_cron_bad_m1_2"
+      },
+      {
+        "source": "web_cron_bad_w8",
+        "target": "web_cron_bad_m1_2"
+      },
+      {
+        "source": "web_cron_bad_m1_1",
+        "target": "web_cron_bad"
+      },
+      {
+        "source": "web_cron_bad_m1_2",
+        "target": "web_cron_bad"
+      },
+      {
+        "source": "sasl_lines",
+        "target": "sasl_x"
+      },
+      {
+        "source": "sasl_x",
+        "target": "sasl_public"
+      },
+      {
+        "source": "web_user_mail",
+        "target": "web_mail_burst"
+      },
+      {
+        "source": "mail_log",
+        "target": "bulk_msgs"
+      },
+      {
+        "source": "smtp_conns",
+        "target": "out25"
+      },
+      {
+        "source": "out25",
+        "target": "out25_proc"
+      },
+      {
+        "source": "non_mta",
+        "target": "smtp_bots_x"
+      },
+      {
+        "source": "smtp_bots_x",
+        "target": "smtp_bots"
+      },
+      {
+        "source": "web_staged",
+        "target": "staged_hashes"
+      },
+      {
+        "source": "staged_hashes",
+        "target": "staged_vt"
+      },
+      {
+        "source": "staged_vt",
+        "target": "staged_malicious"
+      },
+      {
+        "source": "relay_conf",
+        "target": "open_relay"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "mail_log_report_text",
+        "branch": "true"
+      },
+      {
+        "source": "mail_log_report_text",
+        "target": "mail_log_report"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "web_mail_calm",
+        "branch": "true"
+      },
+      {
+        "source": "web_mail_calm",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "web_mail_burst",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "mailer_siem",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "open_relay_siem",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "relay_denied",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sasl_failures",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "mta_config_changes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "mail_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "smtp_conns",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "crontabs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "relay_conf",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      },
+      {
+        "source": "staged_vt",
+        "target": "unread",
+        "branch": "failure"
+      }
+    ]
+  }
+}

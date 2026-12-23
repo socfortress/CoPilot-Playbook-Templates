@@ -1,0 +1,2108 @@
+{
+  "schema_version": 1,
+  "slug": "linux-vpn-logins",
+  "name": "VPN logins: brute force, service accounts, shared accounts (OpenVPN, strongSwan)",
+  "description": "Use it on a VPN login alert (OpenVPN, strongSwan, WireGuard, FreeRADIUS or ocserv) on a Linux VPN server: a login after failures, a service or default account logging in, concurrent or shared use, a new or impossible location. It searches Wazuh for the server's VPN logins and failures, Wazuh's success-after-failures correlation, service account logins and OpenVPN's concurrent connections; when the alert names an address or a user, their VPN logins on every host and the address in VirusTotal and SOCFortress Threat Intel; reads the server's own VPN log lines (duplicate sessions, expired accounts, revoked certificates) and who is connected now; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. The user is taken from the alert's event data when it carries one; otherwise type the account in the run inputs before launching. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "vpn_logins",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(decoder_name:(openvpn OR strongswan OR charon OR wireguard OR freeradius OR radiusd OR ocserv) OR predecoder_program_name:(openvpn OR ovpn\\-server OR charon OR charon\\-systemd OR ipsec OR pluto OR ocserv OR radiusd OR freeradius OR pppd OR xl2tpd)) AND (rule_id:81801 OR rule_groups:*authentication_success*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "vpn_failures",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(decoder_name:(openvpn OR strongswan OR charon OR wireguard OR freeradius OR radiusd OR ocserv) OR predecoder_program_name:(openvpn OR ovpn\\-server OR charon OR charon\\-systemd OR ipsec OR pluto OR ocserv OR radiusd OR freeradius OR pppd OR xl2tpd)) AND (rule_groups:(*authentication_failed* OR *authentication_failures*) OR rule_id:(81805 OR 81806))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "brute_success",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:40112 AND (decoder_name:(openvpn OR strongswan OR charon OR wireguard OR freeradius OR radiusd OR ocserv) OR predecoder_program_name:(openvpn OR ovpn\\-server OR charon OR charon\\-systemd OR ipsec OR pluto OR ocserv OR radiusd OR freeradius OR pppd OR xl2tpd))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "account_logins",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(decoder_name:(openvpn OR strongswan OR charon OR wireguard OR freeradius OR radiusd OR ocserv) OR predecoder_program_name:(openvpn OR ovpn\\-server OR charon OR charon\\-systemd OR ipsec OR pluto OR ocserv OR radiusd OR freeradius OR pppd OR xl2tpd)) AND (rule_id:81801 OR rule_groups:*authentication_success*) AND (data_srcuser:(root OR Root OR admin OR Admin OR administrator OR Administrator OR test OR Test OR testuser OR guest OR Guest OR user OR nobody OR daemon OR bin OR www\\-data OR apache OR nginx OR postgres OR mysql OR oracle OR backup OR ftp OR git OR svc_* OR svc\\-* OR svc.* OR service*) OR data_dstuser:(root OR Root OR admin OR Admin OR administrator OR Administrator OR test OR Test OR testuser OR guest OR Guest OR user OR nobody OR daemon OR bin OR www\\-data OR apache OR nginx OR postgres OR mysql OR oracle OR backup OR ftp OR git OR svc_* OR svc\\-* OR svc.* OR service*)) AND NOT data_srcip:(127.0.0.1 OR \\:\\:1)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "concurrent",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:81802",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "has_ip",
+        "type": "decision",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "src_vpn",
+        "type": "event_search",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "((decoder_name:(openvpn OR strongswan OR charon OR wireguard OR freeradius OR radiusd OR ocserv) OR predecoder_program_name:(openvpn OR ovpn\\-server OR charon OR charon\\-systemd OR ipsec OR pluto OR ocserv OR radiusd OR freeradius OR pppd OR xl2tpd)) AND (rule_id:81801 OR rule_groups:*authentication_success*))",
+          "timerange": "30d",
+          "phrase": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "ip_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "ioc": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "ip_sf",
+        "type": "socfortress_intel",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "ioc": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "src_logged_in",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "src_vpn",
+            "path": "total"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "ip_bad",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "ip_vt",
+            "path": "last_analysis_stats.malicious"
+          },
+          "operator": "greater_than",
+          "compare": "2"
+        }
+      },
+      {
+        "id": "has_user",
+        "type": "decision",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "entity": "user"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "user_vpn",
+        "type": "event_search",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "((decoder_name:(openvpn OR strongswan OR charon OR wireguard OR freeradius OR radiusd OR ocserv) OR predecoder_program_name:(openvpn OR ovpn\\-server OR charon OR charon\\-systemd OR ipsec OR pluto OR ocserv OR radiusd OR freeradius OR pppd OR xl2tpd)) AND (rule_id:81801 OR rule_groups:*authentication_success*)) AND (data_srcuser:* OR data_dstuser:*)",
+          "timerange": "30d",
+          "phrase": {
+            "entity": "user"
+          }
+        }
+      },
+      {
+        "id": "vpn_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogHunter",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)(peer connection initiated|auth_failed|auth username/password verification failed|tls auth error|verify error:.*certificate revoked|will cause previous active sessions|ike_sa \\\\S+\\\\[[0-9]+\\\\] established between|authentication of '[^']*' with \\\\S+ (successful|failed)|eap method \\\\S+ failed|received authentication_failed|deleting duplicate ike_sa|auth: (\\\\([0-9]+\\\\) )?(login ok|login incorrect|invalid user)|ocserv\\\\[[0-9]+\\\\]: .*(user logged in|failed authentication|account expired)|wireguard: \\\\S+: invalid handshake initiation|pam_unix\\\\((openvpn|ocserv|radiusd|charon|ipsec|pppd|strongswan)[^)]*\\\\): (authentication failure|account \\\\S+ has expired|expired password)|(openvpn|ocserv|radiusd|charon|pppd)\\\\S*: .*(has expired|account locked|user locked|is locked))\"}, {\"key\": \"FilterRegex\", \"value\": \"(?i)from client (localhost|127\\\\.0\\\\.0\\\\.1|::1)\\\\b\"}]}"
+        }
+      },
+      {
+        "id": "log_login_lines_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "Peer Connection Initiated"
+        }
+      },
+      {
+        "id": "log_login_lines_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "established between"
+        }
+      },
+      {
+        "id": "log_login_lines_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "Login OK"
+        }
+      },
+      {
+        "id": "log_login_lines_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "user logged in"
+        }
+      },
+      {
+        "id": "log_login_lines",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_login_lines_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_login_lines_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_login_lines_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_login_lines_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_logins",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "log_login_lines",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "(myself)"
+        }
+      },
+      {
+        "id": "log_failures_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "AUTH_FAILED"
+        }
+      },
+      {
+        "id": "log_failures_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "verification failed"
+        }
+      },
+      {
+        "id": "log_failures_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "Login incorrect"
+        }
+      },
+      {
+        "id": "log_failures_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "Invalid user"
+        }
+      },
+      {
+        "id": "log_failures_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "AUTHENTICATION_FAILED"
+        }
+      },
+      {
+        "id": "log_failures_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "authentication failure"
+        }
+      },
+      {
+        "id": "log_failures_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "failed authentication"
+        }
+      },
+      {
+        "id": "log_failures_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "TLS Auth Error"
+        }
+      },
+      {
+        "id": "log_failures_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "with EAP failed"
+        }
+      },
+      {
+        "id": "log_failures_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "failed for peer"
+        }
+      },
+      {
+        "id": "log_failures_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_failures_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_failures_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_failures_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_failures_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_failures_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_failures_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_failures_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_failures_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_failures_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_failures_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_failures_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_failures_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_failures",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_failures_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_failures_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_failures_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_shared_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "will cause previous active sessions"
+        }
+      },
+      {
+        "id": "log_shared_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "deleting duplicate IKE_SA"
+        }
+      },
+      {
+        "id": "log_shared",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_shared_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_shared_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_disabled_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "has expired"
+        }
+      },
+      {
+        "id": "log_disabled_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "expired password"
+        }
+      },
+      {
+        "id": "log_disabled_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "account expired"
+        }
+      },
+      {
+        "id": "log_disabled_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "locked"
+        }
+      },
+      {
+        "id": "log_disabled_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "vpn_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "certificate revoked"
+        }
+      },
+      {
+        "id": "log_disabled_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_disabled_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_disabled_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_disabled_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_disabled_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_disabled_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_disabled_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_disabled",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_disabled_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_disabled_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogHunter",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)(\\\\[(root|admin|administrator|test|testuser|guest|user|nobody|daemon|bin|www-data|apache|nginx|postgres|mysql|oracle|backup|ftp|git|svc[_.-][a-z0-9_.-]*|service[a-z0-9_.-]*)\\\\] peer connection initiated|[\\\\s\\\\[](root|admin|administrator|test|testuser|guest|user|nobody|daemon|bin|www-data|apache|nginx|postgres|mysql|oracle|backup|ftp|git|svc[_.-][a-z0-9_.-]*|service[a-z0-9_.-]*)/[0-9a-f.:]+:[0-9]+ (multi|push|sent control)|login ok: \\\\[(root|admin|administrator|test|testuser|guest|user|nobody|daemon|bin|www-data|apache|nginx|postgres|mysql|oracle|backup|ftp|git|svc[_.-][a-z0-9_.-]*|service[a-z0-9_.-]*)[/\\\\]]|authentication of '(root|admin|administrator|test|testuser|guest|user|nobody|daemon|bin|www-data|apache|nginx|postgres|mysql|oracle|backup|ftp|git|svc[_.-][a-z0-9_.-]*|service[a-z0-9_.-]*)(@[^']*)?' with \\\\S+ successful|ocserv\\\\[[0-9]+\\\\]: .*user '?(root|admin|administrator|test|testuser|guest|user|nobody|daemon|bin|www-data|apache|nginx|postgres|mysql|oracle|backup|ftp|git|svc[_.-][a-z0-9_.-]*|service[a-z0-9_.-]*)'? logged in)\"}, {\"key\": \"FilterRegex\", \"value\": \"(?i)from client (localhost|127\\\\.0\\\\.0\\\\.1|::1)\\\\b\"}]}"
+        }
+      },
+      {
+        "id": "svc_logins",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "status",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{run/openvpn-server/*status*,run/openvpn/*status*,var/run/openvpn/*status*,var/log/openvpn/*status*,var/log/openvpn*status*,etc/openvpn/*status*,etc/openvpn/server/*status*}\"}, {\"key\": \"GrepRegex\", \"value\": \"^(CLIENT_LIST,)?[^,#]+,(\\\\[AF_INET6?\\\\])?[0-9a-fA-F.:]+:[0-9]+,\"}]}"
+        }
+      },
+      {
+        "id": "sessions",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "status",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "sessions_x",
+        "type": "extract",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "value": {
+            "item": "Line"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "sessions",
+          "path": "items"
+        }
+      },
+      {
+        "id": "live_public",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sessions_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "VPN login review (OpenVPN, strongSwan, WireGuard, FreeRADIUS and ocserv, through Wazuh's decoders and PAM) on this host, in Wazuh:\n- VPN logins (OpenVPN and PAM may each log the same one), last 7 days: {{1}}\n- VPN authentication failures (wrong passwords, unknown users, LDAP failures), last 24 hours: {{2}}\n- A VPN login right after a burst of failures from the same address (Wazuh rule 40112), last 24 hours: {{3}}\n- VPN logins with a system, service or default account name (root, admin, test, guest, www-data, postgres, svc_ and others; logins from the server itself left out), last 7 days: {{4}}\n- One account opening 3 OpenVPN connections within a minute (Wazuh rule 81802: a shared account, or a client reconnecting), last 24 hours: {{5}}\n- VPN logins from the alert's source address on any of this customer's hosts, last 30 days (1 means this login is its first): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "vpn_logins",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "vpn_failures",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "brute_success",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "account_logins",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "concurrent",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "src_vpn",
+            "optional": true,
+            "default": "(no source address on the alert)",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "VPN login review, what the VPN server's own logs show (every uncompressed file under /var/log; FreeRADIUS checks from the server itself left out):\n- VPN login lines (OpenVPN peer connections, strongSwan IKE_SAs, FreeRADIUS Login OK, ocserv logins): {{1}}\n- Failed VPN logins (wrong passwords, unknown users, failed EAP or certificates): {{2}}\n- VPN logins with a system, service or default account name: {{3}}\n- Lines where an account's new connection drops its own session from elsewhere (OpenVPN's previous active sessions, strongSwan's duplicate IKE_SA: a shared account, or a client moving networks): {{4}}\n- Attempts with an expired or locked account, or a revoked certificate: {{5}}\n- OpenVPN clients connected right now from a public address (its status file; other VPNs have none): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "log_logins",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "log_failures",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "svc_logins",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "log_shared",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "log_disabled",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "live_public",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "The alert's source address: VirusTotal engines flagging it malicious {{1}}, its country {{2}}, its network {{3}}; SOCFortress Threat Intel score {{4}}. VPN logins by the alert's user on any host, last 30 days: {{5}}. Earlier cases involving this host: {{6}}.\nWazuh keeps no country for a login, so check new countries and impossible travel by hand: compare this address's country and network with the user's earlier VPN logins (search their name over 30 days) and with where they are. If the login wasn't the account owner's: (1) disable the account in the directory, PAM or RADIUS, revoke its OpenVPN certificate (and publish the CRL) or its strongSwan credential, end its session (OpenVPN's management `kill`, `swanctl --terminate`), then reset its password and MFA. (2) Block the address at the edge and search every host for it. (3) Read what the VPN address the session was given did inside the network (firewall and Wazuh events from that address). (4) A shared account: give each person their own credential and turn `duplicate-cn` off. (5) Service and system accounts never log into a VPN: deny them in PAM or RADIUS. A user on travel, on a new ISP or moving networks is closed as benign. Containing this host disconnects every VPN user.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "ip_vt",
+            "optional": true,
+            "default": "(no source address on the alert)",
+            "path": "last_analysis_stats.malicious"
+          },
+          "value2": {
+            "node": "ip_vt",
+            "optional": true,
+            "default": "",
+            "path": "country"
+          },
+          "value3": {
+            "node": "ip_vt",
+            "optional": true,
+            "default": "",
+            "path": "as_owner"
+          },
+          "value4": {
+            "node": "ip_sf",
+            "optional": true,
+            "default": "",
+            "path": "data.score"
+          },
+          "value5": {
+            "node": "user_vpn",
+            "optional": true,
+            "default": "(no user on the alert)",
+            "path": "total"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "source1": {
+            "node": "brute_success",
+            "path": "events"
+          },
+          "source2": {
+            "node": "account_logins",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_logins",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "vpn-account-compromise-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1133"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1078"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "attack.t1110"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 3680,
+          "y": 910
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Evidence of a VPN account taken over or misused (a login after a brute force, a service or default account logging in, or a login from an address VirusTotal flags) was found on this Linux VPN server (see the findings comments; containing it disconnects every VPN user). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 3680,
+          "y": 1080
+        },
+        "inputs": {
+          "tag": "vpn-login-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "ip_settled",
+        "type": "join",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "vpn_logins",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "vpn_failures",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "brute_success",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "account_logins",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "concurrent",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "vpn_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "svc_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "status",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_login_lines_w1"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_login_lines_w2"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_login_lines_w3"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_login_lines_w4"
+      },
+      {
+        "source": "log_login_lines_w1",
+        "target": "log_login_lines"
+      },
+      {
+        "source": "log_login_lines_w2",
+        "target": "log_login_lines"
+      },
+      {
+        "source": "log_login_lines_w3",
+        "target": "log_login_lines"
+      },
+      {
+        "source": "log_login_lines_w4",
+        "target": "log_login_lines"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_failures_w1"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_failures_w2"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_failures_w3"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_failures_w4"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_failures_w5"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_failures_w6"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_failures_w7"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_failures_w8"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_failures_w9"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_failures_w10"
+      },
+      {
+        "source": "log_failures_w1",
+        "target": "log_failures_m1_1"
+      },
+      {
+        "source": "log_failures_w2",
+        "target": "log_failures_m1_1"
+      },
+      {
+        "source": "log_failures_w3",
+        "target": "log_failures_m1_1"
+      },
+      {
+        "source": "log_failures_w4",
+        "target": "log_failures_m1_1"
+      },
+      {
+        "source": "log_failures_w5",
+        "target": "log_failures_m1_2"
+      },
+      {
+        "source": "log_failures_w6",
+        "target": "log_failures_m1_2"
+      },
+      {
+        "source": "log_failures_w7",
+        "target": "log_failures_m1_2"
+      },
+      {
+        "source": "log_failures_w8",
+        "target": "log_failures_m1_2"
+      },
+      {
+        "source": "log_failures_w9",
+        "target": "log_failures_m1_3"
+      },
+      {
+        "source": "log_failures_w10",
+        "target": "log_failures_m1_3"
+      },
+      {
+        "source": "log_failures_m1_1",
+        "target": "log_failures"
+      },
+      {
+        "source": "log_failures_m1_2",
+        "target": "log_failures"
+      },
+      {
+        "source": "log_failures_m1_3",
+        "target": "log_failures"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_shared_w1"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_shared_w2"
+      },
+      {
+        "source": "log_shared_w1",
+        "target": "log_shared"
+      },
+      {
+        "source": "log_shared_w2",
+        "target": "log_shared"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_disabled_w1"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_disabled_w2"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_disabled_w3"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_disabled_w4"
+      },
+      {
+        "source": "vpn_log",
+        "target": "log_disabled_w5"
+      },
+      {
+        "source": "log_disabled_w1",
+        "target": "log_disabled_m1_1"
+      },
+      {
+        "source": "log_disabled_w2",
+        "target": "log_disabled_m1_1"
+      },
+      {
+        "source": "log_disabled_w3",
+        "target": "log_disabled_m1_1"
+      },
+      {
+        "source": "log_disabled_w4",
+        "target": "log_disabled_m1_1"
+      },
+      {
+        "source": "log_disabled_w5",
+        "target": "log_disabled_m1_2"
+      },
+      {
+        "source": "log_disabled_m1_1",
+        "target": "log_disabled"
+      },
+      {
+        "source": "log_disabled_m1_2",
+        "target": "log_disabled"
+      },
+      {
+        "source": "is_linux",
+        "target": "has_ip",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "src_vpn",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "ip_vt",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "ip_sf",
+        "branch": "true"
+      },
+      {
+        "source": "src_vpn",
+        "target": "src_logged_in"
+      },
+      {
+        "source": "src_logged_in",
+        "target": "ip_bad",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "has_user",
+        "branch": "true"
+      },
+      {
+        "source": "has_user",
+        "target": "user_vpn",
+        "branch": "true"
+      },
+      {
+        "source": "log_login_lines",
+        "target": "log_logins"
+      },
+      {
+        "source": "svc_log",
+        "target": "svc_logins"
+      },
+      {
+        "source": "status",
+        "target": "sessions"
+      },
+      {
+        "source": "sessions",
+        "target": "sessions_x"
+      },
+      {
+        "source": "sessions_x",
+        "target": "live_public"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "has_ip",
+        "target": "ip_settled",
+        "branch": "false"
+      },
+      {
+        "source": "src_logged_in",
+        "target": "ip_settled",
+        "branch": "false"
+      },
+      {
+        "source": "ip_bad",
+        "target": "ip_settled",
+        "branch": "false"
+      },
+      {
+        "source": "ip_settled",
+        "target": "v_clean_tag"
+      },
+      {
+        "source": "ip_bad",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "vpn_logins",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "vpn_failures",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "brute_success",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "account_logins",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "concurrent",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "src_vpn",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "user_vpn",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "vpn_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "svc_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "status",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ip_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      },
+      {
+        "source": "ip_sf",
+        "target": "unread",
+        "branch": "failure"
+      }
+    ]
+  }
+}

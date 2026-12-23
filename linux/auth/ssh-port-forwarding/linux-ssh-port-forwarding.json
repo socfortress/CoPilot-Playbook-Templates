@@ -1,0 +1,2687 @@
+{
+  "schema_version": 1,
+  "slug": "linux-ssh-port-forwarding",
+  "name": "SSH port forwarding and tunnels on Linux (sshd logs, sockets, histories)",
+  "description": "Use it on an sshd port forwarding alert, an SSH tunnel alert or an SSH login alert on a Linux host. It searches the host's last 24 hours in Wazuh for sshd forwarding lines, forwards to other hosts and SSH logins as service accounts (and, when the alert names a source address, whether it logged in before); reads the sockets held by sshd sessions and ssh clients (remote-forward listeners, connections forwarded to other hosts, clients listening on the network), the running ssh and autossh tunnels, the host's sshd log, its sshd forwarding settings and the shell histories; looks up the public addresses sshd forwarded to in VirusTotal; and lists the host's earlier cases. VS Code Remote and admins' tunnels to the loopback, X11 forwarding, scp, rsync and Ansible stay quiet. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "fwd_lines",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "predecoder_program_name:(sshd OR sshd\\-session) AND (rule_id:(5730 OR 5732 OR 5744) OR full_log:(*direct\\-tcpip* OR *tcpip\\-forward* OR *port?forward* OR *to?connect?to?host* OR *connect_to?*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "fwd_internal",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "predecoder_program_name:(sshd OR sshd\\-session) AND (rule_id:5730 OR full_log:(*connect_to?*port*failed* OR *originator?*target?*port*)) AND NOT full_log:(*connect?to?127.* OR *connect_to?127.* OR *connect?to?localhost?* OR *connect_to?localhost?* OR *target?127.* OR *target?localhost?* OR *connect?to?\\:\\:1?* OR *connect_to?\\:\\:1?* OR *target?\\:\\:1?* OR *port?22?failed* OR *port?22??failed* OR *target?*port?22)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "service_logins",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "decoder_name:sshd AND predecoder_program_name:(sshd OR sshd\\-session) AND rule_groups:*authentication_success* AND data_dstuser:(www\\-data OR apache OR nginx OR httpd OR tomcat OR tomcat9 OR nobody OR daemon OR bin OR sys OR mail OR games OR lp OR news OR uucp OR proxy OR list OR irc OR _apt OR sshd OR messagebus OR redis OR mysql)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "has_source",
+        "type": "decision",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "src_seen_before",
+        "type": "event_search",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(decoder_name:sshd AND predecoder_program_name:(sshd OR sshd\\-session) AND rule_groups:*authentication_success* AND timestamp:[* TO now\\-1d])",
+          "timerange": "30d",
+          "phrase": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "ssh_net",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"ProcessNameRegex\", \"value\": \"^(sshd|sshd-session|ssh|autossh)$\"}, {\"key\": \"ConnectionStatusRegex\", \"value\": \"LISTEN|ESTAB\"}]}"
+        }
+      },
+      {
+        "id": "sshd_sockets",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ssh_net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "contains",
+          "compare": "sshd"
+        }
+      },
+      {
+        "id": "session_sockets",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_sockets",
+            "path": "items"
+          },
+          "field": "ProcInfo.CommandLine",
+          "operator": "contains",
+          "compare": "@"
+        }
+      },
+      {
+        "id": "session_listen",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "session_sockets",
+            "path": "items"
+          },
+          "field": "Status",
+          "operator": "contains",
+          "compare": "LISTEN"
+        }
+      },
+      {
+        "id": "listen_below_x11",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "session_listen",
+            "path": "items"
+          },
+          "field": "Lport",
+          "operator": "less_than",
+          "compare": "6010"
+        }
+      },
+      {
+        "id": "listen_above_x11",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "session_listen",
+            "path": "items"
+          },
+          "field": "Lport",
+          "operator": "greater_than",
+          "compare": "6099"
+        }
+      },
+      {
+        "id": "fwd_listeners",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "listen_below_x11",
+            "path": "items"
+          },
+          "source2": {
+            "node": "listen_above_x11",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "fwd_exposed_v4",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "fwd_listeners",
+            "path": "items"
+          },
+          "field": "Laddr",
+          "operator": "not_contains",
+          "compare": "127."
+        }
+      },
+      {
+        "id": "fwd_exposed",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "fwd_exposed_v4",
+            "path": "items"
+          },
+          "field": "Laddr",
+          "operator": "not_equals",
+          "compare": "::1"
+        }
+      },
+      {
+        "id": "session_estab",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "session_sockets",
+            "path": "items"
+          },
+          "field": "Status",
+          "operator": "contains",
+          "compare": "ESTAB"
+        }
+      },
+      {
+        "id": "session_out",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "session_estab",
+            "path": "items"
+          },
+          "field": "Lport",
+          "operator": "greater_than",
+          "compare": "32767"
+        }
+      },
+      {
+        "id": "session_out_not_ssh",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "session_out",
+            "path": "items"
+          },
+          "field": "Rport",
+          "operator": "not_equals",
+          "compare": "22"
+        }
+      },
+      {
+        "id": "fwd_outbound_v4",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "session_out_not_ssh",
+            "path": "items"
+          },
+          "field": "Raddr",
+          "operator": "not_contains",
+          "compare": "127."
+        }
+      },
+      {
+        "id": "fwd_outbound",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "fwd_outbound_v4",
+            "path": "items"
+          },
+          "field": "Raddr",
+          "operator": "not_equals",
+          "compare": "::1"
+        }
+      },
+      {
+        "id": "outbound_x",
+        "type": "extract",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "Raddr"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "fwd_outbound",
+          "path": "items"
+        }
+      },
+      {
+        "id": "outbound_public",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "outbound_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "outbound_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "outbound_public",
+          "path": "items"
+        }
+      },
+      {
+        "id": "outbound_malicious",
+        "type": "filter",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "outbound_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "client_sockets",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ssh_net",
+            "path": "results"
+          },
+          "field": "ProcInfo.Name",
+          "operator": "equals",
+          "compare": "ssh"
+        }
+      },
+      {
+        "id": "client_listen",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "client_sockets",
+            "path": "items"
+          },
+          "field": "Status",
+          "operator": "contains",
+          "compare": "LISTEN"
+        }
+      },
+      {
+        "id": "client_exposed_v4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "client_listen",
+            "path": "items"
+          },
+          "field": "Laddr",
+          "operator": "not_contains",
+          "compare": "127."
+        }
+      },
+      {
+        "id": "client_exposed",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "client_exposed_v4",
+            "path": "items"
+          },
+          "field": "Laddr",
+          "operator": "not_equals",
+          "compare": "::1"
+        }
+      },
+      {
+        "id": "procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"processRegex\", \"value\": \"^(ssh|autossh)$\"}]}"
+        }
+      },
+      {
+        "id": "client_tunnel_words_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": " -R "
+        }
+      },
+      {
+        "id": "client_tunnel_words_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-NR "
+        }
+      },
+      {
+        "id": "client_tunnel_words_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-fNR "
+        }
+      },
+      {
+        "id": "client_tunnel_words_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-NfR "
+        }
+      },
+      {
+        "id": "client_tunnel_words_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-fR "
+        }
+      },
+      {
+        "id": "client_tunnel_words_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": " -D "
+        }
+      },
+      {
+        "id": "client_tunnel_words_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-ND "
+        }
+      },
+      {
+        "id": "client_tunnel_words_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-fND "
+        }
+      },
+      {
+        "id": "client_tunnel_words_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-NfD "
+        }
+      },
+      {
+        "id": "client_tunnel_words_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "-fD "
+        }
+      },
+      {
+        "id": "client_tunnel_words_w11",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "RemoteForward"
+        }
+      },
+      {
+        "id": "client_tunnel_words_w12",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "DynamicForward"
+        }
+      },
+      {
+        "id": "client_tunnel_words_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "client_tunnel_words_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "client_tunnel_words_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "client_tunnel_words_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "client_tunnel_words_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "client_tunnel_words_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "client_tunnel_words_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "client_tunnel_words_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "client_tunnel_words_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "client_tunnel_words_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "client_tunnel_words_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "client_tunnel_words_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "client_tunnel_words_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "client_tunnel_words_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "client_tunnel_words_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "client_tunnel_words",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "client_tunnel_words_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "client_tunnel_words_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "client_tunnel_words_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "not_ansible",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "client_tunnel_words",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": ".ansible"
+        }
+      },
+      {
+        "id": "not_scp",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "not_ansible",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": " scp -"
+        }
+      },
+      {
+        "id": "client_tunnels",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "not_scp",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "rsync --server"
+        }
+      },
+      {
+        "id": "auth_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/var/log/{auth.log,auth.log.1,secure}\"}, {\"key\": \"GrepRegex\", \"value\": \"sshd(-session)?\\\\[[0-9]+\\\\]: .*(direct[-_]tcpip|tcpip-forward|forwarding listening|to connect to host|port forward|connect to \\\\S+ port [0-9]+ failed|connect_to \\\\S+ port)\"}, {\"key\": \"WhitelistRegex\", \"value\": \"target \\\\S+ port 22\\\\s*$|connect(_| )to \\\\S+ port 22(:| failed)\"}]}"
+        }
+      },
+      {
+        "id": "log_fwd",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "auth_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "log_targets_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "auth_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "target "
+        }
+      },
+      {
+        "id": "log_targets_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "auth_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "connect to "
+        }
+      },
+      {
+        "id": "log_targets_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "auth_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "connect_to "
+        }
+      },
+      {
+        "id": "log_targets",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_targets_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_targets_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_targets_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "targets_allowed",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "log_targets",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "was denied"
+        }
+      },
+      {
+        "id": "pivot_t127",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "targets_allowed",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "target 127."
+        }
+      },
+      {
+        "id": "pivot_tlocal",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "pivot_t127",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "target localhost "
+        }
+      },
+      {
+        "id": "pivot_t6",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "pivot_tlocal",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "target ::1 "
+        }
+      },
+      {
+        "id": "pivot_c127",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "pivot_t6",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "to 127."
+        }
+      },
+      {
+        "id": "pivot_clocal",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "pivot_c127",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "to localhost "
+        }
+      },
+      {
+        "id": "pivot_c6",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "pivot_clocal",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "to ::1 "
+        }
+      },
+      {
+        "id": "log_pivot",
+        "type": "filter",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "pivot_c6",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "port 22 failed"
+        }
+      },
+      {
+        "id": "log_denied_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "auth_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "was denied"
+        }
+      },
+      {
+        "id": "log_denied_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "auth_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "refused local port forward"
+        }
+      },
+      {
+        "id": "log_denied_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "auth_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "refused remote port forward"
+        }
+      },
+      {
+        "id": "log_denied",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_denied_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_denied_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_denied_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sshd_cfg",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/etc/ssh/{sshd_config,sshd_config.d/*.conf}\"}, {\"key\": \"GrepRegex\", \"value\": \"(?i)^\\\\s*(GatewayPorts|PermitTunnel|AllowTcpForwarding|PermitListen|PermitOpen)\\\\s\"}]}"
+        }
+      },
+      {
+        "id": "cfg_risky_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "GatewayPorts yes"
+        }
+      },
+      {
+        "id": "cfg_risky_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "GatewayPorts clientspecified"
+        }
+      },
+      {
+        "id": "cfg_risky_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "PermitTunnel yes"
+        }
+      },
+      {
+        "id": "cfg_risky_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "PermitTunnel point"
+        }
+      },
+      {
+        "id": "cfg_risky_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_cfg",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "PermitTunnel ethernet"
+        }
+      },
+      {
+        "id": "cfg_risky_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "cfg_risky_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cfg_risky_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "cfg_risky_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "cfg_risky_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cfg_risky_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "cfg_risky_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "cfg_risky",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "cfg_risky_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cfg_risky_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(^|[\\\\s;&|(])(auto)?ssh\\\\s([^#]*\\\\s)?-[46AaCfGgKkMNnqsTtVvXxYy]*[RDw]\\\\s*(\\\\[[0-9A-Fa-f:.]+\\\\]:|[A-Za-z0-9._-]+:)?[0-9]+(\\\\s|:|$)|(Remote|Dynamic)Forward[= ]\"}]}"
+        }
+      },
+      {
+        "id": "hist_tunnels",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "SSH tunnel review (port forwarding through sshd, reverse and SOCKS tunnels) on this Linux host, in Wazuh (the host's sshd lines; sshd logs a forward's target only when it fails, or at `LogLevel DEBUG`):\n- sshd forwarding lines (a forward's target refused, `direct-tcpip`, `tcpip-forward`, denied forwards), last 24 hours (context): {{1}}\n- sshd forwarding to, or failing to reach, a host that isn't the loopback (another server reached through this one; ProxyJump hops to port 22 left out), last 24 hours: {{2}}\n- SSH logins as a service account (web server, `nobody`, `daemon`, Redis, MySQL, system accounts; git, Jenkins, backup and postgres left out), last 24 hours: {{3}}\n- SSH logins from the alert's source address on any of this customer's hosts in the 30 days before the last 24 hours (0 means a new address): {{4}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "fwd_lines",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "fwd_internal",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "service_logins",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "src_seen_before",
+            "optional": true,
+            "default": "not read (the alert names no source address)",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "SSH tunnel review, the host's sockets and processes now:\n- Ports an sshd session listens on (remote forwards, `ssh -R`; X11 displays left out): {{1}}\n- Of those, listening on the network rather than the loopback (`GatewayPorts`): {{2}}\n- Connections an sshd session opened to another host (local or SOCKS forwards, `ssh -L` or `ssh -D`, to anything but the loopback; ProxyJump hops to port 22 left out): {{3}}\n- Public addresses sshd forwarded to that VirusTotal engines flag as malicious: {{4}}\n- ssh or autossh clients running a reverse or SOCKS tunnel (`-R`, `-D`; Ansible, scp and rsync left out): {{5}}\n- ssh clients listening on the network rather than the loopback (this host made into a proxy): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "fwd_listeners",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "fwd_exposed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "fwd_outbound",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "outbound_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "client_tunnels",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "client_exposed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "SSH tunnel review, the host's log, settings and histories (`auth.log`, `auth.log.1` or `secure`: a host that logs only to the systemd journal has none, and its log lines then read 0), and next steps:\n- sshd forwarding lines in the host's log (ProxyJump hops to port 22 left out; context): {{1}}\n- Of those, forwards to a host that isn't the loopback (denied requests left out): {{2}}\n- Forward requests sshd denied (`AllowTcpForwarding` or `PermitOpen` refused them; context): {{3}}\n- Shell history lines starting ssh or autossh with `-R`, `-D` or `-w` and a port, or writing `RemoteForward` or `DynamicForward`: {{4}}\n- sshd settings that widen forwarding (`GatewayPorts yes` or `clientspecified`, `PermitTunnel`; context): {{5}}\n- Earlier cases involving this host: {{6}}\nIf a tunnel wasn't an admin's: (1) note the targets and listening ports named here, then kill the sshd session or ssh client holding them and the accounts' other sessions. (2) Reset the password and remove the keys of the account that opened them, and check `authorized_keys` for keys nobody owns. (3) Check the targets the tunnel reached (logons, RDP, SMB and database access from this host's address) and the attacker's address on the other hosts. (4) Set `AllowTcpForwarding no`, `GatewayPorts no`, `PermitTunnel no` and `AllowAgentForwarding no` in `sshd_config` (or `Match` blocks allowing forwarding only to the admins who need it), and give service accounts a `nologin` shell. (5) Raise sshd's `LogLevel` to `VERBOSE` so the next session's details are logged. An admin's own tunnel that matched here is closed as benign.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "log_fwd",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "log_pivot",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "log_denied",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "hist_tunnels",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "cfg_risky",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 4990
+        },
+        "inputs": {
+          "source1": {
+            "node": "fwd_internal",
+            "path": "events"
+          },
+          "source2": {
+            "node": "service_logins",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "fwd_listeners",
+            "path": "items"
+          },
+          "source2": {
+            "node": "fwd_outbound",
+            "path": "items"
+          },
+          "source3": {
+            "node": "client_tunnels",
+            "path": "items"
+          },
+          "source4": {
+            "node": "client_exposed",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_pivot",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_tunnels",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "ssh-tunnel-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1572"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1090.001"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1021.004"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 7280,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Evidence of SSH used as a tunnel (sshd forwarding to other hosts, a remote-forward listener, a reverse or SOCKS ssh client, or a service account logging in over SSH) was found on this Linux host (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 8080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 9680,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 8880,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "ssh-tunnel-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 6080,
+          "y": 570
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 6480,
+          "y": 740
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "fwd_lines",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "fwd_internal",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "service_logins",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "ssh_net",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "auth_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "sshd_cfg",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "procs",
+        "target": "client_tunnel_words_w1"
+      },
+      {
+        "source": "procs",
+        "target": "client_tunnel_words_w2"
+      },
+      {
+        "source": "procs",
+        "target": "client_tunnel_words_w3"
+      },
+      {
+        "source": "procs",
+        "target": "client_tunnel_words_w4"
+      },
+      {
+        "source": "procs",
+        "target": "client_tunnel_words_w5"
+      },
+      {
+        "source": "procs",
+        "target": "client_tunnel_words_w6"
+      },
+      {
+        "source": "procs",
+        "target": "client_tunnel_words_w7"
+      },
+      {
+        "source": "procs",
+        "target": "client_tunnel_words_w8"
+      },
+      {
+        "source": "procs",
+        "target": "client_tunnel_words_w9"
+      },
+      {
+        "source": "procs",
+        "target": "client_tunnel_words_w10"
+      },
+      {
+        "source": "procs",
+        "target": "client_tunnel_words_w11"
+      },
+      {
+        "source": "procs",
+        "target": "client_tunnel_words_w12"
+      },
+      {
+        "source": "client_tunnel_words_w1",
+        "target": "client_tunnel_words_m1_1"
+      },
+      {
+        "source": "client_tunnel_words_w2",
+        "target": "client_tunnel_words_m1_1"
+      },
+      {
+        "source": "client_tunnel_words_w3",
+        "target": "client_tunnel_words_m1_1"
+      },
+      {
+        "source": "client_tunnel_words_w4",
+        "target": "client_tunnel_words_m1_1"
+      },
+      {
+        "source": "client_tunnel_words_w5",
+        "target": "client_tunnel_words_m1_2"
+      },
+      {
+        "source": "client_tunnel_words_w6",
+        "target": "client_tunnel_words_m1_2"
+      },
+      {
+        "source": "client_tunnel_words_w7",
+        "target": "client_tunnel_words_m1_2"
+      },
+      {
+        "source": "client_tunnel_words_w8",
+        "target": "client_tunnel_words_m1_2"
+      },
+      {
+        "source": "client_tunnel_words_w9",
+        "target": "client_tunnel_words_m1_3"
+      },
+      {
+        "source": "client_tunnel_words_w10",
+        "target": "client_tunnel_words_m1_3"
+      },
+      {
+        "source": "client_tunnel_words_w11",
+        "target": "client_tunnel_words_m1_3"
+      },
+      {
+        "source": "client_tunnel_words_w12",
+        "target": "client_tunnel_words_m1_3"
+      },
+      {
+        "source": "client_tunnel_words_m1_1",
+        "target": "client_tunnel_words"
+      },
+      {
+        "source": "client_tunnel_words_m1_2",
+        "target": "client_tunnel_words"
+      },
+      {
+        "source": "client_tunnel_words_m1_3",
+        "target": "client_tunnel_words"
+      },
+      {
+        "source": "auth_log",
+        "target": "log_targets_w1"
+      },
+      {
+        "source": "auth_log",
+        "target": "log_targets_w2"
+      },
+      {
+        "source": "auth_log",
+        "target": "log_targets_w3"
+      },
+      {
+        "source": "log_targets_w1",
+        "target": "log_targets"
+      },
+      {
+        "source": "log_targets_w2",
+        "target": "log_targets"
+      },
+      {
+        "source": "log_targets_w3",
+        "target": "log_targets"
+      },
+      {
+        "source": "auth_log",
+        "target": "log_denied_w1"
+      },
+      {
+        "source": "auth_log",
+        "target": "log_denied_w2"
+      },
+      {
+        "source": "auth_log",
+        "target": "log_denied_w3"
+      },
+      {
+        "source": "log_denied_w1",
+        "target": "log_denied"
+      },
+      {
+        "source": "log_denied_w2",
+        "target": "log_denied"
+      },
+      {
+        "source": "log_denied_w3",
+        "target": "log_denied"
+      },
+      {
+        "source": "sshd_cfg",
+        "target": "cfg_risky_w1"
+      },
+      {
+        "source": "sshd_cfg",
+        "target": "cfg_risky_w2"
+      },
+      {
+        "source": "sshd_cfg",
+        "target": "cfg_risky_w3"
+      },
+      {
+        "source": "sshd_cfg",
+        "target": "cfg_risky_w4"
+      },
+      {
+        "source": "sshd_cfg",
+        "target": "cfg_risky_w5"
+      },
+      {
+        "source": "cfg_risky_w1",
+        "target": "cfg_risky_m1_1"
+      },
+      {
+        "source": "cfg_risky_w2",
+        "target": "cfg_risky_m1_1"
+      },
+      {
+        "source": "cfg_risky_w3",
+        "target": "cfg_risky_m1_1"
+      },
+      {
+        "source": "cfg_risky_w4",
+        "target": "cfg_risky_m1_1"
+      },
+      {
+        "source": "cfg_risky_w5",
+        "target": "cfg_risky_m1_2"
+      },
+      {
+        "source": "cfg_risky_m1_1",
+        "target": "cfg_risky"
+      },
+      {
+        "source": "cfg_risky_m1_2",
+        "target": "cfg_risky"
+      },
+      {
+        "source": "is_linux",
+        "target": "has_source",
+        "branch": "true"
+      },
+      {
+        "source": "has_source",
+        "target": "src_seen_before",
+        "branch": "true"
+      },
+      {
+        "source": "ssh_net",
+        "target": "sshd_sockets"
+      },
+      {
+        "source": "sshd_sockets",
+        "target": "session_sockets"
+      },
+      {
+        "source": "session_sockets",
+        "target": "session_listen"
+      },
+      {
+        "source": "session_listen",
+        "target": "listen_below_x11"
+      },
+      {
+        "source": "session_listen",
+        "target": "listen_above_x11"
+      },
+      {
+        "source": "listen_below_x11",
+        "target": "fwd_listeners"
+      },
+      {
+        "source": "listen_above_x11",
+        "target": "fwd_listeners"
+      },
+      {
+        "source": "fwd_listeners",
+        "target": "fwd_exposed_v4"
+      },
+      {
+        "source": "fwd_exposed_v4",
+        "target": "fwd_exposed"
+      },
+      {
+        "source": "session_sockets",
+        "target": "session_estab"
+      },
+      {
+        "source": "session_estab",
+        "target": "session_out"
+      },
+      {
+        "source": "session_out",
+        "target": "session_out_not_ssh"
+      },
+      {
+        "source": "session_out_not_ssh",
+        "target": "fwd_outbound_v4"
+      },
+      {
+        "source": "fwd_outbound_v4",
+        "target": "fwd_outbound"
+      },
+      {
+        "source": "fwd_outbound",
+        "target": "outbound_x"
+      },
+      {
+        "source": "outbound_x",
+        "target": "outbound_public"
+      },
+      {
+        "source": "outbound_public",
+        "target": "outbound_vt"
+      },
+      {
+        "source": "outbound_vt",
+        "target": "outbound_malicious"
+      },
+      {
+        "source": "ssh_net",
+        "target": "client_sockets"
+      },
+      {
+        "source": "client_sockets",
+        "target": "client_listen"
+      },
+      {
+        "source": "client_listen",
+        "target": "client_exposed_v4"
+      },
+      {
+        "source": "client_exposed_v4",
+        "target": "client_exposed"
+      },
+      {
+        "source": "client_tunnel_words",
+        "target": "not_ansible"
+      },
+      {
+        "source": "not_ansible",
+        "target": "not_scp"
+      },
+      {
+        "source": "not_scp",
+        "target": "client_tunnels"
+      },
+      {
+        "source": "log_targets",
+        "target": "targets_allowed"
+      },
+      {
+        "source": "targets_allowed",
+        "target": "pivot_t127"
+      },
+      {
+        "source": "pivot_t127",
+        "target": "pivot_tlocal"
+      },
+      {
+        "source": "pivot_tlocal",
+        "target": "pivot_t6"
+      },
+      {
+        "source": "pivot_t6",
+        "target": "pivot_c127"
+      },
+      {
+        "source": "pivot_c127",
+        "target": "pivot_clocal"
+      },
+      {
+        "source": "pivot_clocal",
+        "target": "pivot_c6"
+      },
+      {
+        "source": "pivot_c6",
+        "target": "log_pivot"
+      },
+      {
+        "source": "history",
+        "target": "hist_tunnels"
+      },
+      {
+        "source": "auth_log",
+        "target": "log_fwd"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "fwd_lines",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "fwd_internal",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "service_logins",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "src_seen_before",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ssh_net",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "auth_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sshd_cfg",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      },
+      {
+        "source": "outbound_vt",
+        "target": "unread",
+        "branch": "failure"
+      }
+    ]
+  }
+}

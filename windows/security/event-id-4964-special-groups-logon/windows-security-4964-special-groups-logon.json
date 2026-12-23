@@ -1,0 +1,2223 @@
+{
+  "schema_version": 1,
+  "slug": "windows-security-4964-special-groups-logon",
+  "name": "Security 4964: Special Groups account logon (admins, break-glass, services)",
+  "description": "Use it on a Security 4964 alert (special groups assigned to a new logon: a watched domain admin, break-glass or service account logged on). It searches the host's last 24 hours in Wazuh for privileged network and Remote Desktop logons, checks each source address across the customer's last 30 days for a new workstation and for a public one, and searches for service-style accounts at a keyboard and credential or domain dumping on a command line; reads the host's own Security log (4964, keyboard logons, password resets), Sysmon log and Remote Desktop logons; and lists credential tools running now, looking them up in VirusTotal. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "identity",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "special_logons",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4964",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "priv_remote",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4624 AND data_win_eventdata_logonType:(3 OR 10) AND data_win_eventdata_elevatedToken:%%1842 AND data_win_eventdata_targetUserSid:(S-1-5-21-* OR S-1-12-1-*) AND NOT data_win_eventdata_targetUserName:*$ AND data_win_eventdata_ipAddress:/(::[fF][fF][fF][fF]:)?[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+/ AND NOT data_win_eventdata_ipAddress:(127.* OR ??ffff?127.* OR ??FFFF?127.*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "svc_interactive",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4624 AND data_win_eventdata_logonType:(2 OR 7 OR 10 OR 11) AND data_win_eventdata_targetUserName:/([sS][vV][cC].*|.*[sS][vV][cC]|[sS][rR][vV][-_.].*|[sS][eE][rR][vV][iI][cC][eE][-_.].*|.*[-_.][sS][eE][rR][vV][iI][cC][eE]|[mM][sS][oO][lL]_.*|[kK][rR][bB][tT][gG][tT]|.*[$])/ AND NOT (data_win_eventdata_logonType:2 AND data_win_eventdata_logonProcessName:(Advapi* OR advapi*)) AND NOT data_win_eventdata_targetDomainName:(Window?Manager OR Font?Driver?Host OR NT?AUTHORITY)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "priv_tooling",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:(*sekurlsa* OR *SEKURLSA* OR *lsadump* OR *LSADUMP* OR *mimikatz* OR *Mimikatz* OR *MIMIKATZ* OR *DCSync* OR *dcsync* OR *comsvcs*MiniDump* OR *comsvcs*minidump* OR *comsvcs*#24* OR *COMSVCS*MiniDump* OR *-ma?lsass* OR *nanodump* OR *ntds.dit* OR *NTDS.dit* OR *NTDS.DIT* OR *ifm*create?full* OR *IFM*create?full* OR *Rubeus* OR *rubeus* OR *secretsdump*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "remote_logons",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "priv_remote",
+            "path": "events"
+          },
+          "dedup": "off"
+        }
+      },
+      {
+        "id": "src_x",
+        "type": "extract",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "data_win_eventdata_ipAddress"
+          },
+          "kind": "ipv4"
+        },
+        "foreach": {
+          "node": "remote_logons",
+          "path": "items"
+        }
+      },
+      {
+        "id": "src_unique",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "src_x",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sources",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "src_unique",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "src_history",
+        "type": "event_search",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:4624 AND data_win_eventdata_logonType:(3 OR 10) AND data_win_eventdata_elevatedToken:%%1842 AND data_win_eventdata_targetUserSid:(S-1-5-21-* OR S-1-12-1-*) AND NOT data_win_eventdata_targetUserName:*$ AND data_win_eventdata_ipAddress:/(::[fF][fF][fF][fF]:)?[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+/ AND NOT data_win_eventdata_ipAddress:(127.* OR ??ffff?127.* OR ??FFFF?127.*) AND data_win_system_systemTime:<now-24h",
+          "timerange": "30d",
+          "phrase": {
+            "item": "match"
+          }
+        },
+        "foreach": {
+          "node": "sources",
+          "path": "items"
+        }
+      },
+      {
+        "id": "new_sources",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "src_history",
+            "path": "items"
+          },
+          "field": "total",
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "pub_x",
+        "type": "extract",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "item": "match"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "sources",
+          "path": "items"
+        }
+      },
+      {
+        "id": "public_sources",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "pub_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "sec_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(4964|4624|4724)$\"}]}"
+        }
+      },
+      {
+        "id": "e_special",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "4964"
+        }
+      },
+      {
+        "id": "e_resets",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "4724"
+        }
+      },
+      {
+        "id": "e_type2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.LogonType",
+          "operator": "equals",
+          "compare": "2"
+        }
+      },
+      {
+        "id": "e_type10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.LogonType",
+          "operator": "equals",
+          "compare": "10"
+        }
+      },
+      {
+        "id": "e_type11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_log",
+            "path": "results"
+          },
+          "field": "EventData.LogonType",
+          "operator": "equals",
+          "compare": "11"
+        }
+      },
+      {
+        "id": "e_keyboard",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_type2",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_type10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_type11",
+            "path": "items"
+          },
+          "dedup": "off"
+        }
+      },
+      {
+        "id": "e_svc_keyboard_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "e_keyboard",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "svc"
+        }
+      },
+      {
+        "id": "e_svc_keyboard_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "e_keyboard",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "service"
+        }
+      },
+      {
+        "id": "e_svc_keyboard_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "e_keyboard",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "srv_"
+        }
+      },
+      {
+        "id": "e_svc_keyboard_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "e_keyboard",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "srv-"
+        }
+      },
+      {
+        "id": "e_svc_keyboard_w5",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "e_keyboard",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "srv."
+        }
+      },
+      {
+        "id": "e_svc_keyboard_w6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "e_keyboard",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "msol_"
+        }
+      },
+      {
+        "id": "e_svc_keyboard_w7",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "e_keyboard",
+            "path": "items"
+          },
+          "field": "EventData.TargetUserName",
+          "operator": "contains",
+          "compare": "krbtgt"
+        }
+      },
+      {
+        "id": "e_svc_keyboard_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_svc_keyboard_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_svc_keyboard_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_svc_keyboard_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "e_svc_keyboard_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_svc_keyboard_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_svc_keyboard_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_svc_keyboard_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_svc_keyboard_w7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_svc_keyboard",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_svc_keyboard_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_svc_keyboard_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_svc_people",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "e_svc_keyboard",
+            "path": "items"
+          },
+          "field": "EventData.LogonProcessName",
+          "operator": "not_contains",
+          "compare": "Advapi"
+        }
+      },
+      {
+        "id": "sysmon_procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Microsoft-Windows-Sysmon%4Operational.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^1$\"}]}"
+        }
+      },
+      {
+        "id": "e_tooling_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "sekurlsa"
+        }
+      },
+      {
+        "id": "e_tooling_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "lsadump"
+        }
+      },
+      {
+        "id": "e_tooling_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "mimikatz"
+        }
+      },
+      {
+        "id": "e_tooling_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "dcsync"
+        }
+      },
+      {
+        "id": "e_tooling_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "minidump"
+        }
+      },
+      {
+        "id": "e_tooling_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-ma lsass"
+        }
+      },
+      {
+        "id": "e_tooling_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "nanodump"
+        }
+      },
+      {
+        "id": "e_tooling_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "ntds.dit"
+        }
+      },
+      {
+        "id": "e_tooling_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "create full"
+        }
+      },
+      {
+        "id": "e_tooling_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "rubeus"
+        }
+      },
+      {
+        "id": "e_tooling_w11",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "sysmon_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "secretsdump"
+        }
+      },
+      {
+        "id": "e_tooling_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_tooling_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_tooling_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_tooling_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "e_tooling_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_tooling_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_tooling_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_tooling_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_tooling_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "e_tooling_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_tooling_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_tooling_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_tooling_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_tooling_w11",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "e_tooling",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_tooling_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "e_tooling_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_tooling_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "rdp_auth",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.RDPAuth",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "rdp_logon",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "rdp_auth",
+            "path": "results"
+          },
+          "field": "Description",
+          "operator": "contains",
+          "compare": "RDP_LOGON_SUCCESSFUL"
+        }
+      },
+      {
+        "id": "rdp_init",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "rdp_auth",
+            "path": "results"
+          },
+          "field": "Description",
+          "operator": "contains",
+          "compare": "RDP_INITIATION_SUCCESSFUL"
+        }
+      },
+      {
+        "id": "rdp_logons",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "rdp_logon",
+            "path": "items"
+          },
+          "source2": {
+            "node": "rdp_init",
+            "path": "items"
+          },
+          "dedup": "off"
+        }
+      },
+      {
+        "id": "rdp_pub_x",
+        "type": "extract",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "value": {
+            "item": "SourceIP"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "rdp_logons",
+          "path": "items"
+        }
+      },
+      {
+        "id": "public_rdp",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "rdp_pub_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "tools",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"ProcessRegex\", \"value\": \"(?i)(mimikatz|nanodump|rubeus|safetykatz|sharpkatz|pypykatz|lazagne|secretsdump)\"}]}"
+        }
+      },
+      {
+        "id": "tools_found",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "tools",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "tools_hashed",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_found",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "tools_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "tools_hashed",
+          "path": "items"
+        }
+      },
+      {
+        "id": "tools_malicious",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "tools_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Special Groups logon review (Security 4964: a watched, privileged account logged on) on this host, last 24 hours, in Wazuh:\n- Logons by members of a Special Groups group (4964): {{1}}, the latest by {{2}}\n- Network or Remote Desktop logons with an administrator token by a person's account from another machine: {{3}}\n- Of their source addresses, ones no privileged logon came from in this customer's previous 29 days (a new workstation for an administrator): {{4}}\n- Of their source addresses, public ones (an administrator token given to the internet): {{5}}\n- Interactive, Remote Desktop, cached or unlock logons by a service-style account (svc, srv_, _service, MSOL_, krbtgt) or a computer account: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "special_logons",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "special_logons",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_targetUserName"
+          },
+          "value3": {
+            "node": "priv_remote",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "new_sources",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "public_sources",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "svc_interactive",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "activity_text",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Who, from where, and what the privileged session did:\n- Credential or domain dumping on a command line in Wazuh (Mimikatz sekurlsa, lsadump or DCSync, an LSASS dump, ntds.dit or ntdsutil ifm, Rubeus, secretsdump), last 24 hours: {{1}}\n- The latest privileged remote logon: account {{2}} from {{3}} at {{4}} (UTC: is that this administrator's working hours and workstation?)\n- Password resets by another account (4724) in this host's Security log: {{5}}, the latest of account {{6}} (an account reset just before its Special Groups logon was likely taken over by whoever reset it)\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "priv_tooling",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "priv_remote",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_targetUserName"
+          },
+          "value3": {
+            "node": "priv_remote",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_ipAddress"
+          },
+          "value4": {
+            "node": "priv_remote",
+            "optional": true,
+            "default": "",
+            "path": "events.0.timestamp"
+          },
+          "value5": {
+            "node": "e_resets",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "e_resets",
+            "optional": true,
+            "default": "",
+            "path": "items.-1.EventData.TargetUserName"
+          }
+        }
+      },
+      {
+        "id": "activity",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "body": {
+            "node": "activity_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "What the host itself shows (its Security, Sysmon and Remote Desktop logs, and its processes now), and next steps:\n- Special Groups logons (4964) in its Security log: {{1}}\n- Keyboard logons (type 2, 10, 11) by a service-style account, leaving out applications checking an account: {{2}}\n- Remote Desktop connection (1149) and logon (4624 type 10) events from a public address: {{3}}\n- Process starts with credential or domain dumping on the command line (Sysmon 1): {{4}}\n- Credential tools running now (Mimikatz, nanodump, Rubeus, SafetyKatz, LaZagne...): {{5}}, of which VirusTotal engines flag as malicious: {{6}}\nFind the 4624 with the 4964's TargetLogonId in this host's Security log: its source address and workstation are where the account was used from. If the use wasn't its owner's: disable the account or reset its password twice (and for a break-glass account, rotate it and check who could read it), log off its sessions on every host, remove it from the Special Groups-listed groups it doesn't need, and search the other hosts for its logons from the same address. If credentials were dumped, reset every account that logged on to this host since, and krbtgt twice for a DCSync or ntds.dit copy.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "e_special",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "e_svc_people",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "public_rdp",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "e_tooling",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "tools_found",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "tools_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "new_sources",
+            "path": "items"
+          },
+          "source2": {
+            "node": "public_sources",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_interactive",
+            "path": "events"
+          },
+          "source4": {
+            "node": "priv_tooling",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "e_svc_people",
+            "path": "items"
+          },
+          "source2": {
+            "node": "public_rdp",
+            "path": "items"
+          },
+          "source3": {
+            "node": "e_tooling",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "tools_found",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "special-groups-account-misuse-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1078.002"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1078.003"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 5280,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "question": "A Special Groups (privileged) account was used from a new or public address, by a person when it is a service account, or to dump credentials on this host (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "special-groups-logon-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 740
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "special_logons",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "priv_remote",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "svc_interactive",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "priv_tooling",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sec_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sysmon_procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "rdp_auth",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "priv_remote",
+        "target": "remote_logons"
+      },
+      {
+        "source": "remote_logons",
+        "target": "src_x"
+      },
+      {
+        "source": "src_x",
+        "target": "src_unique"
+      },
+      {
+        "source": "src_unique",
+        "target": "sources"
+      },
+      {
+        "source": "sources",
+        "target": "src_history"
+      },
+      {
+        "source": "src_history",
+        "target": "new_sources"
+      },
+      {
+        "source": "sources",
+        "target": "pub_x"
+      },
+      {
+        "source": "pub_x",
+        "target": "public_sources"
+      },
+      {
+        "source": "sec_log",
+        "target": "e_special"
+      },
+      {
+        "source": "sec_log",
+        "target": "e_resets"
+      },
+      {
+        "source": "sec_log",
+        "target": "e_type2"
+      },
+      {
+        "source": "sec_log",
+        "target": "e_type10"
+      },
+      {
+        "source": "sec_log",
+        "target": "e_type11"
+      },
+      {
+        "source": "e_type2",
+        "target": "e_keyboard"
+      },
+      {
+        "source": "e_type10",
+        "target": "e_keyboard"
+      },
+      {
+        "source": "e_type11",
+        "target": "e_keyboard"
+      },
+      {
+        "source": "e_keyboard",
+        "target": "e_svc_keyboard_w1"
+      },
+      {
+        "source": "e_keyboard",
+        "target": "e_svc_keyboard_w2"
+      },
+      {
+        "source": "e_keyboard",
+        "target": "e_svc_keyboard_w3"
+      },
+      {
+        "source": "e_keyboard",
+        "target": "e_svc_keyboard_w4"
+      },
+      {
+        "source": "e_keyboard",
+        "target": "e_svc_keyboard_w5"
+      },
+      {
+        "source": "e_keyboard",
+        "target": "e_svc_keyboard_w6"
+      },
+      {
+        "source": "e_keyboard",
+        "target": "e_svc_keyboard_w7"
+      },
+      {
+        "source": "e_svc_keyboard_w1",
+        "target": "e_svc_keyboard_m1_1"
+      },
+      {
+        "source": "e_svc_keyboard_w2",
+        "target": "e_svc_keyboard_m1_1"
+      },
+      {
+        "source": "e_svc_keyboard_w3",
+        "target": "e_svc_keyboard_m1_1"
+      },
+      {
+        "source": "e_svc_keyboard_w4",
+        "target": "e_svc_keyboard_m1_1"
+      },
+      {
+        "source": "e_svc_keyboard_w5",
+        "target": "e_svc_keyboard_m1_2"
+      },
+      {
+        "source": "e_svc_keyboard_w6",
+        "target": "e_svc_keyboard_m1_2"
+      },
+      {
+        "source": "e_svc_keyboard_w7",
+        "target": "e_svc_keyboard_m1_2"
+      },
+      {
+        "source": "e_svc_keyboard_m1_1",
+        "target": "e_svc_keyboard"
+      },
+      {
+        "source": "e_svc_keyboard_m1_2",
+        "target": "e_svc_keyboard"
+      },
+      {
+        "source": "e_svc_keyboard",
+        "target": "e_svc_people"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "e_tooling_w1"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "e_tooling_w2"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "e_tooling_w3"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "e_tooling_w4"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "e_tooling_w5"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "e_tooling_w6"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "e_tooling_w7"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "e_tooling_w8"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "e_tooling_w9"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "e_tooling_w10"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "e_tooling_w11"
+      },
+      {
+        "source": "e_tooling_w1",
+        "target": "e_tooling_m1_1"
+      },
+      {
+        "source": "e_tooling_w2",
+        "target": "e_tooling_m1_1"
+      },
+      {
+        "source": "e_tooling_w3",
+        "target": "e_tooling_m1_1"
+      },
+      {
+        "source": "e_tooling_w4",
+        "target": "e_tooling_m1_1"
+      },
+      {
+        "source": "e_tooling_w5",
+        "target": "e_tooling_m1_2"
+      },
+      {
+        "source": "e_tooling_w6",
+        "target": "e_tooling_m1_2"
+      },
+      {
+        "source": "e_tooling_w7",
+        "target": "e_tooling_m1_2"
+      },
+      {
+        "source": "e_tooling_w8",
+        "target": "e_tooling_m1_2"
+      },
+      {
+        "source": "e_tooling_w9",
+        "target": "e_tooling_m1_3"
+      },
+      {
+        "source": "e_tooling_w10",
+        "target": "e_tooling_m1_3"
+      },
+      {
+        "source": "e_tooling_w11",
+        "target": "e_tooling_m1_3"
+      },
+      {
+        "source": "e_tooling_m1_1",
+        "target": "e_tooling"
+      },
+      {
+        "source": "e_tooling_m1_2",
+        "target": "e_tooling"
+      },
+      {
+        "source": "e_tooling_m1_3",
+        "target": "e_tooling"
+      },
+      {
+        "source": "rdp_auth",
+        "target": "rdp_logon"
+      },
+      {
+        "source": "rdp_auth",
+        "target": "rdp_init"
+      },
+      {
+        "source": "rdp_logon",
+        "target": "rdp_logons"
+      },
+      {
+        "source": "rdp_init",
+        "target": "rdp_logons"
+      },
+      {
+        "source": "rdp_logons",
+        "target": "rdp_pub_x"
+      },
+      {
+        "source": "rdp_pub_x",
+        "target": "public_rdp"
+      },
+      {
+        "source": "tools",
+        "target": "tools_found"
+      },
+      {
+        "source": "tools_found",
+        "target": "tools_hashed"
+      },
+      {
+        "source": "tools_hashed",
+        "target": "tools_vt"
+      },
+      {
+        "source": "tools_vt",
+        "target": "tools_malicious"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "activity_text",
+        "branch": "true"
+      },
+      {
+        "source": "activity_text",
+        "target": "activity"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "special_logons",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "priv_remote",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "svc_interactive",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "priv_tooling",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "src_history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sec_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sysmon_procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "rdp_auth",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      },
+      {
+        "source": "tools_vt",
+        "target": "unread",
+        "branch": "failure"
+      }
+    ]
+  }
+}

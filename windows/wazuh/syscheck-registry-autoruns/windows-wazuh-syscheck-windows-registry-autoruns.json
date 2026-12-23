@@ -1,0 +1,4263 @@
+{
+  "schema_version": 1,
+  "slug": "windows-wazuh-syscheck-windows-registry-autoruns",
+  "name": "Wazuh syscheck: registry autostart changed (Run, Winlogon, services, IFEO)",
+  "description": "Use it on a Wazuh registry integrity alert (syscheck) on a Windows host, with or without Sysmon. It searches the host's last 7 days in Wazuh for Run, Winlogon, AppInit, LSA package, IFEO and service values added or changed and for services installed with a shell or a user-writable binary; reads on the host what each autostart value starts now (Run keys of every user, Userinit, Shell, AppInit_DLLs, IFEO debuggers, registered services, with VirusTotal's verdict on suspicious service binaries) and the System log's service installs; and notes the host's earlier cases. It posts the findings, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "run_value_writes",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:(750 OR 752) AND syscheck_path:(*\\\\CurrentVersion\\\\Run* OR *\\\\currentversion\\\\run* OR *\\\\CURRENTVERSION\\\\RUN* OR *\\\\Explorer\\\\Run OR *\\\\explorer\\\\run OR *\\\\EXPLORER\\\\RUN)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "core_hijack_values",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:(750 OR 752) AND ((syscheck_path:(*\\\\Winlogon OR *\\\\winlogon OR *\\\\WINLOGON) AND syscheck_value_name:(Userinit OR UserInit OR userinit OR USERINIT OR Shell OR shell OR SHELL)) OR (syscheck_path:(*\\\\CurrentVersion\\\\Windows OR *\\\\currentversion\\\\windows OR *\\\\CURRENTVERSION\\\\WINDOWS) AND syscheck_value_name:(AppInit_DLLs OR appinit_dlls OR APPINIT_DLLS)) OR (syscheck_path:(*\\\\Control\\\\Lsa OR *\\\\control\\\\lsa OR *\\\\CONTROL\\\\LSA) AND syscheck_value_name:(Authentication?Packages OR Security?Packages)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ifeo_values",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:(750 OR 752) AND ((syscheck_path:(*Image?File?Execution?Options* OR *image?file?execution?options* OR *IMAGE?FILE?EXECUTION?OPTIONS*) AND syscheck_value_name:(Debugger OR debugger OR GlobalFlag)) OR (syscheck_path:(*SilentProcessExit* OR *silentprocessexit*) AND syscheck_value_name:MonitorProcess))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "service_values",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:(750 OR 752) AND syscheck_path:(*\\\\Services\\\\* OR *\\\\services\\\\* OR *\\\\SERVICES\\\\*) AND syscheck_value_name:(ImagePath OR imagepath OR IMAGEPATH OR ServiceDll OR servicedll OR SERVICEDLL)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "shell_service_installs",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:7045 AND data_win_eventdata_imagePath:((*%COMSPEC%* OR *%comspec%* OR *%ComSpec%* OR *cmd?\\/c* OR *cmd?\\/C* OR *cmd.exe?\\/c* OR *cmd.exe?\\/C* OR *CMD.EXE?\\/C* OR *cmd?\\/k* OR *cmd?\\/K* OR *cmd?\\/q* OR *cmd?\\/Q* OR *powershell* OR *PowerShell* OR *Powershell* OR *POWERSHELL* OR *pwsh* OR *mshta* OR *Mshta* OR *MSHTA* OR *wscript* OR *WScript* OR *WSCRIPT* OR *cscript* OR *CScript* OR *CSCRIPT* OR *regsvr32* OR *Regsvr32* OR *REGSVR32*) OR (*\\\\Users\\\\* OR *\\\\users\\\\* OR *\\\\USERS\\\\* OR *\\\\Temp\\\\* OR *\\\\temp\\\\* OR *\\\\TEMP\\\\* OR *\\\\PerfLogs\\\\* OR *\\\\perflogs\\\\* OR *$Recycle.Bin* OR *$RECYCLE.BIN* OR *%TEMP%* OR *%temp%* OR *%TMP%* OR *%tmp%* OR *%APPDATA%* OR *%appdata%* OR *%LOCALAPPDATA%* OR *%localappdata%* OR *%PUBLIC%* OR *%public%* OR *%USERPROFILE%* OR *%userprofile%*)) AND NOT data_win_eventdata_imagePath:(*AppData??Local??Microsoft??OneDrive* OR *appdata??local??microsoft??onedrive* OR *AppData?Local?Microsoft?OneDrive*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "run_values_now",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Registry.BackupRestore",
+          "parameters": "{\"env\": [{\"key\": \"KeyGlob\", \"value\": \"HKEY_{LOCAL_MACHINE\\\\SOFTWARE\\\\Microsoft,LOCAL_MACHINE\\\\SOFTWARE\\\\WOW6432Node\\\\Microsoft,USERS\\\\*\\\\Software\\\\Microsoft}\\\\Windows\\\\CurrentVersion\\\\{Run,RunOnce,RunServices,RunServicesOnce,Policies\\\\Explorer\\\\Run}\\\\*\"}]}"
+        }
+      },
+      {
+        "id": "run_values",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values_now",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\CurrentVersion\\Run"
+        }
+      },
+      {
+        "id": "hijack_values_now",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Registry.BackupRestore",
+          "parameters": "{\"env\": [{\"key\": \"KeyGlob\", \"value\": \"HKEY_{LOCAL_MACHINE\\\\SOFTWARE\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Winlogon\\\\Userinit,LOCAL_MACHINE\\\\SOFTWARE\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Winlogon\\\\Shell,USERS\\\\*\\\\Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Winlogon\\\\Shell,LOCAL_MACHINE\\\\SOFTWARE\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Windows\\\\AppInit_DLLs,LOCAL_MACHINE\\\\SOFTWARE\\\\WOW6432Node\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Windows\\\\AppInit_DLLs}\"}]}"
+        }
+      },
+      {
+        "id": "ifeo_now",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.Persistence.Debug",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "run_script_marks_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "powershell"
+        }
+      },
+      {
+        "id": "run_script_marks_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "pwsh"
+        }
+      },
+      {
+        "id": "run_script_marks_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "mshta"
+        }
+      },
+      {
+        "id": "run_script_marks_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "wscript"
+        }
+      },
+      {
+        "id": "run_script_marks_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "cscript"
+        }
+      },
+      {
+        "id": "run_script_marks_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "cmd.exe /c"
+        }
+      },
+      {
+        "id": "run_script_marks_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "cmd.exe\" /c"
+        }
+      },
+      {
+        "id": "run_script_marks_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "cmd /c"
+        }
+      },
+      {
+        "id": "run_script_marks_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "javascript:"
+        }
+      },
+      {
+        "id": "run_script_marks_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": ".vbs"
+        }
+      },
+      {
+        "id": "run_script_marks_w11",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": ".vbe"
+        }
+      },
+      {
+        "id": "run_script_marks_w12",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": ".hta"
+        }
+      },
+      {
+        "id": "run_script_marks_w13",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": ".ps1"
+        }
+      },
+      {
+        "id": "run_script_marks_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_script_marks_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_script_marks_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "run_script_marks_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "run_script_marks_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "run_script_marks_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_script_marks_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_script_marks_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "run_script_marks_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "run_script_marks_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "run_script_marks_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_script_marks_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_script_marks_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "run_script_marks_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "run_script_marks_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "run_script_marks_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_script_marks_w13",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "run_script_marks",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_script_marks_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_script_marks_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "run_script_marks_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "run_script_marks_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "run_script_nologon_1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "run_script_marks",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_contains",
+          "compare": "netlogon"
+        }
+      },
+      {
+        "id": "run_script_values",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "run_script_nologon_1",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_contains",
+          "compare": "sysvol"
+        }
+      },
+      {
+        "id": "run_writable_marks_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "\\Temp\\"
+        }
+      },
+      {
+        "id": "run_writable_marks_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "\\Users\\Public\\"
+        }
+      },
+      {
+        "id": "run_writable_marks_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "\\Downloads\\"
+        }
+      },
+      {
+        "id": "run_writable_marks_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "run_writable_marks_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "%temp%"
+        }
+      },
+      {
+        "id": "run_writable_marks_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "%tmp%"
+        }
+      },
+      {
+        "id": "run_writable_marks_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "run_values",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "contains",
+          "compare": "%public%"
+        }
+      },
+      {
+        "id": "run_writable_marks_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_writable_marks_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_writable_marks_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "run_writable_marks_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "run_writable_marks_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "run_writable_marks_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_writable_marks_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_writable_marks_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "run_writable_marks_w7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "run_writable_marks",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_writable_marks_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_writable_marks_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "run_writable_values",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "run_writable_marks",
+            "path": "items"
+          },
+          "field": "OSPath",
+          "operator": "not_contains",
+          "compare": "\\RunOnce"
+        }
+      },
+      {
+        "id": "userinit_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "hijack_values_now",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\Winlogon\\Userinit"
+        }
+      },
+      {
+        "id": "shell_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "hijack_values_now",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\Winlogon\\Shell"
+        }
+      },
+      {
+        "id": "appinit_rows",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "hijack_values_now",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "\\AppInit_DLLs"
+        }
+      },
+      {
+        "id": "appinit_set",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "appinit_rows",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "userinit_odd_1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "userinit_rows",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "C:\\Windows\\system32\\userinit.exe,"
+        }
+      },
+      {
+        "id": "userinit_odd_2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "userinit_odd_1",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "C:\\Windows\\System32\\userinit.exe,"
+        }
+      },
+      {
+        "id": "userinit_odd_3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "userinit_odd_2",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "C:\\WINDOWS\\system32\\userinit.exe,"
+        }
+      },
+      {
+        "id": "userinit_odd_4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "userinit_odd_3",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "C:\\WINDOWS\\System32\\userinit.exe,"
+        }
+      },
+      {
+        "id": "userinit_odd_5",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "userinit_odd_4",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "C:\\windows\\system32\\userinit.exe,"
+        }
+      },
+      {
+        "id": "userinit_changed",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "userinit_odd_5",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "c:\\windows\\system32\\userinit.exe,"
+        }
+      },
+      {
+        "id": "shell_odd_1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_rows",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "explorer.exe"
+        }
+      },
+      {
+        "id": "shell_changed",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "shell_odd_1",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "Explorer.exe"
+        }
+      },
+      {
+        "id": "appinit_odd_1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "appinit_set",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "mfaphook64.dll"
+        }
+      },
+      {
+        "id": "appinit_dll",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "appinit_odd_1",
+            "path": "items"
+          },
+          "field": "KeyValue",
+          "operator": "not_equals",
+          "compare": "mfaphook.dll"
+        }
+      },
+      {
+        "id": "hijack_now",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "userinit_changed",
+            "path": "items"
+          },
+          "source2": {
+            "node": "shell_changed",
+            "path": "items"
+          },
+          "source3": {
+            "node": "appinit_dll",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ifeo_tool_1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ifeo_now",
+            "path": "results"
+          },
+          "field": "Debugger",
+          "operator": "not_contains",
+          "compare": "procexp"
+        }
+      },
+      {
+        "id": "ifeo_tool_2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "ifeo_tool_1",
+            "path": "items"
+          },
+          "field": "Debugger",
+          "operator": "not_contains",
+          "compare": "systeminformer"
+        }
+      },
+      {
+        "id": "ifeo_tool_3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "ifeo_tool_2",
+            "path": "items"
+          },
+          "field": "Debugger",
+          "operator": "not_contains",
+          "compare": "processhacker"
+        }
+      },
+      {
+        "id": "ifeo_tool_4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ifeo_tool_3",
+            "path": "items"
+          },
+          "field": "Debugger",
+          "operator": "not_contains",
+          "compare": "windbg"
+        }
+      },
+      {
+        "id": "ifeo_odd",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ifeo_tool_4",
+            "path": "items"
+          },
+          "field": "Debugger",
+          "operator": "not_contains",
+          "compare": "vsjitdebugger"
+        }
+      },
+      {
+        "id": "services_now",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.Services",
+          "parameters": "{\"env\": [{\"key\": \"Calculate_hashes\", \"value\": \"Y\"}]}"
+        }
+      },
+      {
+        "id": "system_7045",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/System.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^7045$\"}]}"
+        }
+      },
+      {
+        "id": "svc_path_shell_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "%comspec%"
+        }
+      },
+      {
+        "id": "svc_path_shell_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "cmd.exe /"
+        }
+      },
+      {
+        "id": "svc_path_shell_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "cmd /"
+        }
+      },
+      {
+        "id": "svc_path_shell_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "\\cmd.exe"
+        }
+      },
+      {
+        "id": "svc_path_shell_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "powershell"
+        }
+      },
+      {
+        "id": "svc_path_shell_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "pwsh"
+        }
+      },
+      {
+        "id": "svc_path_shell_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "mshta"
+        }
+      },
+      {
+        "id": "svc_path_shell_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "wscript"
+        }
+      },
+      {
+        "id": "svc_path_shell_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "cscript"
+        }
+      },
+      {
+        "id": "svc_path_shell_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "regsvr32"
+        }
+      },
+      {
+        "id": "svc_path_shell_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_path_shell_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_path_shell_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_path_shell_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "svc_path_shell_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_path_shell_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_path_shell_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_path_shell_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_path_shell_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "svc_path_shell_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_path_shell_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_path_shell_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_path_shell_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_path_shell",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_path_shell_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_path_shell_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_path_shell_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_path_user_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "\\Users\\"
+        }
+      },
+      {
+        "id": "svc_path_user_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "\\Temp\\"
+        }
+      },
+      {
+        "id": "svc_path_user_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "svc_path_user_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "$Recycle.Bin"
+        }
+      },
+      {
+        "id": "svc_path_user_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "%temp%"
+        }
+      },
+      {
+        "id": "svc_path_user_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "%tmp%"
+        }
+      },
+      {
+        "id": "svc_path_user_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "%appdata%"
+        }
+      },
+      {
+        "id": "svc_path_user_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "%localappdata%"
+        }
+      },
+      {
+        "id": "svc_path_user_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "%public%"
+        }
+      },
+      {
+        "id": "svc_path_user_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "PathName",
+          "operator": "contains",
+          "compare": "%userprofile%"
+        }
+      },
+      {
+        "id": "svc_path_user_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_path_user_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_path_user_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_path_user_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "svc_path_user_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_path_user_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_path_user_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_path_user_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_path_user_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "svc_path_user_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_path_user_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 4990
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_path_user_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_path_user_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_path_user",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_path_user_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_path_user_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_path_user_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_dll_odd_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "ServiceDll",
+          "operator": "contains",
+          "compare": "\\Users\\"
+        }
+      },
+      {
+        "id": "svc_dll_odd_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "ServiceDll",
+          "operator": "contains",
+          "compare": "\\Temp\\"
+        }
+      },
+      {
+        "id": "svc_dll_odd_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "ServiceDll",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "svc_dll_odd_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "ServiceDll",
+          "operator": "contains",
+          "compare": "$Recycle.Bin"
+        }
+      },
+      {
+        "id": "svc_dll_odd_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "ServiceDll",
+          "operator": "contains",
+          "compare": "%temp%"
+        }
+      },
+      {
+        "id": "svc_dll_odd_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "ServiceDll",
+          "operator": "contains",
+          "compare": "%tmp%"
+        }
+      },
+      {
+        "id": "svc_dll_odd_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "ServiceDll",
+          "operator": "contains",
+          "compare": "%appdata%"
+        }
+      },
+      {
+        "id": "svc_dll_odd_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "ServiceDll",
+          "operator": "contains",
+          "compare": "%localappdata%"
+        }
+      },
+      {
+        "id": "svc_dll_odd_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "ServiceDll",
+          "operator": "contains",
+          "compare": "%public%"
+        }
+      },
+      {
+        "id": "svc_dll_odd_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "services_now",
+            "path": "results"
+          },
+          "field": "ServiceDll",
+          "operator": "contains",
+          "compare": "%userprofile%"
+        }
+      },
+      {
+        "id": "svc_dll_odd_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 5160
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_dll_odd_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_dll_odd_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_dll_odd_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "svc_dll_odd_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_dll_odd_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 5330
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_dll_odd_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_dll_odd_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_dll_odd_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "svc_dll_odd_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_dll_odd_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 5500
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_dll_odd_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_dll_odd_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_dll_odd",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_dll_odd_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_dll_odd_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_dll_odd_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_flagged",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_path_shell",
+            "path": "items"
+          },
+          "source2": {
+            "node": "svc_path_user",
+            "path": "items"
+          },
+          "source3": {
+            "node": "svc_dll_odd",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "svc_odd",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_flagged",
+            "path": "items"
+          },
+          "field": "PathName",
+          "operator": "not_contains",
+          "compare": "\\AppData\\Local\\Microsoft\\OneDrive\\"
+        }
+      },
+      {
+        "id": "svc_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "ioc": {
+            "item": "HashServiceExe.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "svc_odd",
+          "path": "items"
+        }
+      },
+      {
+        "id": "svc_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "svc_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "2"
+        }
+      },
+      {
+        "id": "log_svc_shell_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "%comspec%"
+        }
+      },
+      {
+        "id": "log_svc_shell_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "cmd.exe /"
+        }
+      },
+      {
+        "id": "log_svc_shell_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "cmd /"
+        }
+      },
+      {
+        "id": "log_svc_shell_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "\\cmd.exe"
+        }
+      },
+      {
+        "id": "log_svc_shell_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6690
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "powershell"
+        }
+      },
+      {
+        "id": "log_svc_shell_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 6860
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "pwsh"
+        }
+      },
+      {
+        "id": "log_svc_shell_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7030
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "mshta"
+        }
+      },
+      {
+        "id": "log_svc_shell_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7200
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "wscript"
+        }
+      },
+      {
+        "id": "log_svc_shell_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7370
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "cscript"
+        }
+      },
+      {
+        "id": "log_svc_shell_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7540
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "regsvr32"
+        }
+      },
+      {
+        "id": "log_svc_shell_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 5670
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_svc_shell_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_svc_shell_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_svc_shell_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_svc_shell_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_svc_shell_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 5840
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_svc_shell_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_svc_shell_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_svc_shell_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_svc_shell_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_svc_shell_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 6010
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_svc_shell_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_svc_shell_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_svc_shell",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_svc_shell_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_svc_shell_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_svc_shell_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_svc_user_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7710
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "\\Users\\"
+        }
+      },
+      {
+        "id": "log_svc_user_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 7880
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "\\Temp\\"
+        }
+      },
+      {
+        "id": "log_svc_user_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8050
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "\\PerfLogs\\"
+        }
+      },
+      {
+        "id": "log_svc_user_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8220
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "$Recycle.Bin"
+        }
+      },
+      {
+        "id": "log_svc_user_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8390
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "%temp%"
+        }
+      },
+      {
+        "id": "log_svc_user_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8560
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "%tmp%"
+        }
+      },
+      {
+        "id": "log_svc_user_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8730
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "%appdata%"
+        }
+      },
+      {
+        "id": "log_svc_user_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 8900
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "%localappdata%"
+        }
+      },
+      {
+        "id": "log_svc_user_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9070
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "%public%"
+        }
+      },
+      {
+        "id": "log_svc_user_w10",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 9240
+        },
+        "inputs": {
+          "source": {
+            "node": "system_7045",
+            "path": "results"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "contains",
+          "compare": "%userprofile%"
+        }
+      },
+      {
+        "id": "log_svc_user_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 6180
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_svc_user_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_svc_user_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_svc_user_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_svc_user_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_svc_user_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 6350
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_svc_user_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_svc_user_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_svc_user_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_svc_user_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_svc_user_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 6520
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_svc_user_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_svc_user_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_svc_user",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_svc_user_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_svc_user_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_svc_user_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_svc_flagged",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_svc_shell",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_svc_user",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_bad_services",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "log_svc_flagged",
+            "path": "items"
+          },
+          "field": "EventData.ImagePath",
+          "operator": "not_contains",
+          "compare": "\\AppData\\Local\\Microsoft\\OneDrive\\"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 9410
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Registry autostart review from Wazuh's registry integrity monitoring (syscheck) and the System log, last 7 days:\n- Run, RunOnce or policy Run values added or changed (software installs do this too; what each starts is read on the host below): {{1}}\n- Winlogon Userinit or Shell, AppInit_DLLs, or the LSA Authentication/Security Packages added or changed (nothing on a running Windows rewrites them): {{2}}\n- Image File Execution Options Debugger/GlobalFlag or SilentProcessExit MonitorProcess values added or changed: {{3}}\n- Service ImagePath or ServiceDll values added or changed (updaters rewrite their own; checked on the host below): {{4}}\n- Services installed (System 7045) whose command is a shell, a script host or a binary in a user-writable folder: {{5}}\nWazuh's registry monitoring keeps no value's data, only that it changed, so what each value starts is read on the host (next comment).\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "run_value_writes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "core_hijack_values",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "ifeo_values",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "service_values",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "shell_service_installs",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 6690
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Autostart values on the host now (read by Velociraptor):\n- Run/RunOnce values (machine, 32-bit view, every loaded user) that start PowerShell, mshta, wscript/cscript, cmd /c or a `.vbs`/`.hta`/`.ps1` (logon scripts on NETLOGON/SYSVOL left out): {{1}}\n- Run values pointing into Temp, Users\\Public, Downloads or PerfLogs: {{2}}\n- Winlogon Userinit or Shell other than Windows' own, or AppInit_DLLs naming a DLL: {{3}}\n- Image File Execution Options Debugger values that aren't a debugging tool: {{4}}\n- Services registered now whose command or ServiceDll is a shell, a script host or in a user-writable folder: {{5}}\n- The same service installs in the host's own System log (7045): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "run_script_values",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "run_writable_values",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "hijack_now",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "ifeo_odd",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "svc_odd",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "log_bad_services",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Context for the registry autostart review:\n- Run-type values on the host now, all told: {{1}}\n- Of the suspicious services, binaries 3 or more VirusTotal engines flag as malicious: {{2}}\n- Earlier cases involving this host: {{3}}\nIf the persistence is confirmed: export the key, then delete the Run value, set Userinit back to C:\\Windows\\system32\\userinit.exe, and Shell to explorer.exe, empty AppInit_DLLs, remove the IFEO Debugger, or restore the service's ImagePath/ServiceDll (or delete the service); hash the file the value starts and search every host for that hash, value name and path; look for the attacker's other persistence (scheduled tasks, Startup folder, WMI subscriptions); and reset the password of the account whose hive held the value or that installed the service, since whatever wrote it ran as them.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "run_values",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "svc_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 1680,
+          "y": 9580
+        },
+        "inputs": {
+          "source1": {
+            "node": "core_hijack_values",
+            "path": "events"
+          },
+          "source2": {
+            "node": "shell_service_installs",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 6860
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 7030
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "run_script_values",
+            "path": "items"
+          },
+          "source2": {
+            "node": "run_writable_values",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hijack_now",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ifeo_odd",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "svc_odd",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_bad_services",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "registry-autorun-persistence-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1547.001"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1543.003"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1546.012"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6080,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "question": "A registry autostart (Run key, Winlogon, service, IFEO or AppInit) persistence was found on this host (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 910
+        },
+        "inputs": {
+          "tag": "registry-autorun-change-reviewed-no-persistence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "run_value_writes",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "core_hijack_values",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ifeo_values",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "service_values",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "shell_service_installs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "run_values_now",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "hijack_values_now",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ifeo_now",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "services_now",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "system_7045",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "run_values_now",
+        "target": "run_values"
+      },
+      {
+        "source": "run_values",
+        "target": "run_script_marks_w1"
+      },
+      {
+        "source": "run_values",
+        "target": "run_script_marks_w2"
+      },
+      {
+        "source": "run_values",
+        "target": "run_script_marks_w3"
+      },
+      {
+        "source": "run_values",
+        "target": "run_script_marks_w4"
+      },
+      {
+        "source": "run_values",
+        "target": "run_script_marks_w5"
+      },
+      {
+        "source": "run_values",
+        "target": "run_script_marks_w6"
+      },
+      {
+        "source": "run_values",
+        "target": "run_script_marks_w7"
+      },
+      {
+        "source": "run_values",
+        "target": "run_script_marks_w8"
+      },
+      {
+        "source": "run_values",
+        "target": "run_script_marks_w9"
+      },
+      {
+        "source": "run_values",
+        "target": "run_script_marks_w10"
+      },
+      {
+        "source": "run_values",
+        "target": "run_script_marks_w11"
+      },
+      {
+        "source": "run_values",
+        "target": "run_script_marks_w12"
+      },
+      {
+        "source": "run_values",
+        "target": "run_script_marks_w13"
+      },
+      {
+        "source": "run_script_marks_w1",
+        "target": "run_script_marks_m1_1"
+      },
+      {
+        "source": "run_script_marks_w2",
+        "target": "run_script_marks_m1_1"
+      },
+      {
+        "source": "run_script_marks_w3",
+        "target": "run_script_marks_m1_1"
+      },
+      {
+        "source": "run_script_marks_w4",
+        "target": "run_script_marks_m1_1"
+      },
+      {
+        "source": "run_script_marks_w5",
+        "target": "run_script_marks_m1_2"
+      },
+      {
+        "source": "run_script_marks_w6",
+        "target": "run_script_marks_m1_2"
+      },
+      {
+        "source": "run_script_marks_w7",
+        "target": "run_script_marks_m1_2"
+      },
+      {
+        "source": "run_script_marks_w8",
+        "target": "run_script_marks_m1_2"
+      },
+      {
+        "source": "run_script_marks_w9",
+        "target": "run_script_marks_m1_3"
+      },
+      {
+        "source": "run_script_marks_w10",
+        "target": "run_script_marks_m1_3"
+      },
+      {
+        "source": "run_script_marks_w11",
+        "target": "run_script_marks_m1_3"
+      },
+      {
+        "source": "run_script_marks_w12",
+        "target": "run_script_marks_m1_3"
+      },
+      {
+        "source": "run_script_marks_w13",
+        "target": "run_script_marks_m1_4"
+      },
+      {
+        "source": "run_script_marks_m1_1",
+        "target": "run_script_marks"
+      },
+      {
+        "source": "run_script_marks_m1_2",
+        "target": "run_script_marks"
+      },
+      {
+        "source": "run_script_marks_m1_3",
+        "target": "run_script_marks"
+      },
+      {
+        "source": "run_script_marks_m1_4",
+        "target": "run_script_marks"
+      },
+      {
+        "source": "run_script_marks",
+        "target": "run_script_nologon_1"
+      },
+      {
+        "source": "run_script_nologon_1",
+        "target": "run_script_values"
+      },
+      {
+        "source": "run_values",
+        "target": "run_writable_marks_w1"
+      },
+      {
+        "source": "run_values",
+        "target": "run_writable_marks_w2"
+      },
+      {
+        "source": "run_values",
+        "target": "run_writable_marks_w3"
+      },
+      {
+        "source": "run_values",
+        "target": "run_writable_marks_w4"
+      },
+      {
+        "source": "run_values",
+        "target": "run_writable_marks_w5"
+      },
+      {
+        "source": "run_values",
+        "target": "run_writable_marks_w6"
+      },
+      {
+        "source": "run_values",
+        "target": "run_writable_marks_w7"
+      },
+      {
+        "source": "run_writable_marks_w1",
+        "target": "run_writable_marks_m1_1"
+      },
+      {
+        "source": "run_writable_marks_w2",
+        "target": "run_writable_marks_m1_1"
+      },
+      {
+        "source": "run_writable_marks_w3",
+        "target": "run_writable_marks_m1_1"
+      },
+      {
+        "source": "run_writable_marks_w4",
+        "target": "run_writable_marks_m1_1"
+      },
+      {
+        "source": "run_writable_marks_w5",
+        "target": "run_writable_marks_m1_2"
+      },
+      {
+        "source": "run_writable_marks_w6",
+        "target": "run_writable_marks_m1_2"
+      },
+      {
+        "source": "run_writable_marks_w7",
+        "target": "run_writable_marks_m1_2"
+      },
+      {
+        "source": "run_writable_marks_m1_1",
+        "target": "run_writable_marks"
+      },
+      {
+        "source": "run_writable_marks_m1_2",
+        "target": "run_writable_marks"
+      },
+      {
+        "source": "run_writable_marks",
+        "target": "run_writable_values"
+      },
+      {
+        "source": "hijack_values_now",
+        "target": "userinit_rows"
+      },
+      {
+        "source": "hijack_values_now",
+        "target": "shell_rows"
+      },
+      {
+        "source": "hijack_values_now",
+        "target": "appinit_rows"
+      },
+      {
+        "source": "appinit_rows",
+        "target": "appinit_set"
+      },
+      {
+        "source": "userinit_rows",
+        "target": "userinit_odd_1"
+      },
+      {
+        "source": "userinit_odd_1",
+        "target": "userinit_odd_2"
+      },
+      {
+        "source": "userinit_odd_2",
+        "target": "userinit_odd_3"
+      },
+      {
+        "source": "userinit_odd_3",
+        "target": "userinit_odd_4"
+      },
+      {
+        "source": "userinit_odd_4",
+        "target": "userinit_odd_5"
+      },
+      {
+        "source": "userinit_odd_5",
+        "target": "userinit_changed"
+      },
+      {
+        "source": "shell_rows",
+        "target": "shell_odd_1"
+      },
+      {
+        "source": "shell_odd_1",
+        "target": "shell_changed"
+      },
+      {
+        "source": "appinit_set",
+        "target": "appinit_odd_1"
+      },
+      {
+        "source": "appinit_odd_1",
+        "target": "appinit_dll"
+      },
+      {
+        "source": "userinit_changed",
+        "target": "hijack_now"
+      },
+      {
+        "source": "shell_changed",
+        "target": "hijack_now"
+      },
+      {
+        "source": "appinit_dll",
+        "target": "hijack_now"
+      },
+      {
+        "source": "ifeo_now",
+        "target": "ifeo_tool_1"
+      },
+      {
+        "source": "ifeo_tool_1",
+        "target": "ifeo_tool_2"
+      },
+      {
+        "source": "ifeo_tool_2",
+        "target": "ifeo_tool_3"
+      },
+      {
+        "source": "ifeo_tool_3",
+        "target": "ifeo_tool_4"
+      },
+      {
+        "source": "ifeo_tool_4",
+        "target": "ifeo_odd"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_shell_w1"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_shell_w2"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_shell_w3"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_shell_w4"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_shell_w5"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_shell_w6"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_shell_w7"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_shell_w8"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_shell_w9"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_shell_w10"
+      },
+      {
+        "source": "svc_path_shell_w1",
+        "target": "svc_path_shell_m1_1"
+      },
+      {
+        "source": "svc_path_shell_w2",
+        "target": "svc_path_shell_m1_1"
+      },
+      {
+        "source": "svc_path_shell_w3",
+        "target": "svc_path_shell_m1_1"
+      },
+      {
+        "source": "svc_path_shell_w4",
+        "target": "svc_path_shell_m1_1"
+      },
+      {
+        "source": "svc_path_shell_w5",
+        "target": "svc_path_shell_m1_2"
+      },
+      {
+        "source": "svc_path_shell_w6",
+        "target": "svc_path_shell_m1_2"
+      },
+      {
+        "source": "svc_path_shell_w7",
+        "target": "svc_path_shell_m1_2"
+      },
+      {
+        "source": "svc_path_shell_w8",
+        "target": "svc_path_shell_m1_2"
+      },
+      {
+        "source": "svc_path_shell_w9",
+        "target": "svc_path_shell_m1_3"
+      },
+      {
+        "source": "svc_path_shell_w10",
+        "target": "svc_path_shell_m1_3"
+      },
+      {
+        "source": "svc_path_shell_m1_1",
+        "target": "svc_path_shell"
+      },
+      {
+        "source": "svc_path_shell_m1_2",
+        "target": "svc_path_shell"
+      },
+      {
+        "source": "svc_path_shell_m1_3",
+        "target": "svc_path_shell"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_user_w1"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_user_w2"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_user_w3"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_user_w4"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_user_w5"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_user_w6"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_user_w7"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_user_w8"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_user_w9"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_path_user_w10"
+      },
+      {
+        "source": "svc_path_user_w1",
+        "target": "svc_path_user_m1_1"
+      },
+      {
+        "source": "svc_path_user_w2",
+        "target": "svc_path_user_m1_1"
+      },
+      {
+        "source": "svc_path_user_w3",
+        "target": "svc_path_user_m1_1"
+      },
+      {
+        "source": "svc_path_user_w4",
+        "target": "svc_path_user_m1_1"
+      },
+      {
+        "source": "svc_path_user_w5",
+        "target": "svc_path_user_m1_2"
+      },
+      {
+        "source": "svc_path_user_w6",
+        "target": "svc_path_user_m1_2"
+      },
+      {
+        "source": "svc_path_user_w7",
+        "target": "svc_path_user_m1_2"
+      },
+      {
+        "source": "svc_path_user_w8",
+        "target": "svc_path_user_m1_2"
+      },
+      {
+        "source": "svc_path_user_w9",
+        "target": "svc_path_user_m1_3"
+      },
+      {
+        "source": "svc_path_user_w10",
+        "target": "svc_path_user_m1_3"
+      },
+      {
+        "source": "svc_path_user_m1_1",
+        "target": "svc_path_user"
+      },
+      {
+        "source": "svc_path_user_m1_2",
+        "target": "svc_path_user"
+      },
+      {
+        "source": "svc_path_user_m1_3",
+        "target": "svc_path_user"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_dll_odd_w1"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_dll_odd_w2"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_dll_odd_w3"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_dll_odd_w4"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_dll_odd_w5"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_dll_odd_w6"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_dll_odd_w7"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_dll_odd_w8"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_dll_odd_w9"
+      },
+      {
+        "source": "services_now",
+        "target": "svc_dll_odd_w10"
+      },
+      {
+        "source": "svc_dll_odd_w1",
+        "target": "svc_dll_odd_m1_1"
+      },
+      {
+        "source": "svc_dll_odd_w2",
+        "target": "svc_dll_odd_m1_1"
+      },
+      {
+        "source": "svc_dll_odd_w3",
+        "target": "svc_dll_odd_m1_1"
+      },
+      {
+        "source": "svc_dll_odd_w4",
+        "target": "svc_dll_odd_m1_1"
+      },
+      {
+        "source": "svc_dll_odd_w5",
+        "target": "svc_dll_odd_m1_2"
+      },
+      {
+        "source": "svc_dll_odd_w6",
+        "target": "svc_dll_odd_m1_2"
+      },
+      {
+        "source": "svc_dll_odd_w7",
+        "target": "svc_dll_odd_m1_2"
+      },
+      {
+        "source": "svc_dll_odd_w8",
+        "target": "svc_dll_odd_m1_2"
+      },
+      {
+        "source": "svc_dll_odd_w9",
+        "target": "svc_dll_odd_m1_3"
+      },
+      {
+        "source": "svc_dll_odd_w10",
+        "target": "svc_dll_odd_m1_3"
+      },
+      {
+        "source": "svc_dll_odd_m1_1",
+        "target": "svc_dll_odd"
+      },
+      {
+        "source": "svc_dll_odd_m1_2",
+        "target": "svc_dll_odd"
+      },
+      {
+        "source": "svc_dll_odd_m1_3",
+        "target": "svc_dll_odd"
+      },
+      {
+        "source": "svc_path_shell",
+        "target": "svc_flagged"
+      },
+      {
+        "source": "svc_path_user",
+        "target": "svc_flagged"
+      },
+      {
+        "source": "svc_dll_odd",
+        "target": "svc_flagged"
+      },
+      {
+        "source": "svc_flagged",
+        "target": "svc_odd"
+      },
+      {
+        "source": "svc_odd",
+        "target": "svc_vt"
+      },
+      {
+        "source": "svc_vt",
+        "target": "svc_malicious"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_shell_w1"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_shell_w2"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_shell_w3"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_shell_w4"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_shell_w5"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_shell_w6"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_shell_w7"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_shell_w8"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_shell_w9"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_shell_w10"
+      },
+      {
+        "source": "log_svc_shell_w1",
+        "target": "log_svc_shell_m1_1"
+      },
+      {
+        "source": "log_svc_shell_w2",
+        "target": "log_svc_shell_m1_1"
+      },
+      {
+        "source": "log_svc_shell_w3",
+        "target": "log_svc_shell_m1_1"
+      },
+      {
+        "source": "log_svc_shell_w4",
+        "target": "log_svc_shell_m1_1"
+      },
+      {
+        "source": "log_svc_shell_w5",
+        "target": "log_svc_shell_m1_2"
+      },
+      {
+        "source": "log_svc_shell_w6",
+        "target": "log_svc_shell_m1_2"
+      },
+      {
+        "source": "log_svc_shell_w7",
+        "target": "log_svc_shell_m1_2"
+      },
+      {
+        "source": "log_svc_shell_w8",
+        "target": "log_svc_shell_m1_2"
+      },
+      {
+        "source": "log_svc_shell_w9",
+        "target": "log_svc_shell_m1_3"
+      },
+      {
+        "source": "log_svc_shell_w10",
+        "target": "log_svc_shell_m1_3"
+      },
+      {
+        "source": "log_svc_shell_m1_1",
+        "target": "log_svc_shell"
+      },
+      {
+        "source": "log_svc_shell_m1_2",
+        "target": "log_svc_shell"
+      },
+      {
+        "source": "log_svc_shell_m1_3",
+        "target": "log_svc_shell"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_user_w1"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_user_w2"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_user_w3"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_user_w4"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_user_w5"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_user_w6"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_user_w7"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_user_w8"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_user_w9"
+      },
+      {
+        "source": "system_7045",
+        "target": "log_svc_user_w10"
+      },
+      {
+        "source": "log_svc_user_w1",
+        "target": "log_svc_user_m1_1"
+      },
+      {
+        "source": "log_svc_user_w2",
+        "target": "log_svc_user_m1_1"
+      },
+      {
+        "source": "log_svc_user_w3",
+        "target": "log_svc_user_m1_1"
+      },
+      {
+        "source": "log_svc_user_w4",
+        "target": "log_svc_user_m1_1"
+      },
+      {
+        "source": "log_svc_user_w5",
+        "target": "log_svc_user_m1_2"
+      },
+      {
+        "source": "log_svc_user_w6",
+        "target": "log_svc_user_m1_2"
+      },
+      {
+        "source": "log_svc_user_w7",
+        "target": "log_svc_user_m1_2"
+      },
+      {
+        "source": "log_svc_user_w8",
+        "target": "log_svc_user_m1_2"
+      },
+      {
+        "source": "log_svc_user_w9",
+        "target": "log_svc_user_m1_3"
+      },
+      {
+        "source": "log_svc_user_w10",
+        "target": "log_svc_user_m1_3"
+      },
+      {
+        "source": "log_svc_user_m1_1",
+        "target": "log_svc_user"
+      },
+      {
+        "source": "log_svc_user_m1_2",
+        "target": "log_svc_user"
+      },
+      {
+        "source": "log_svc_user_m1_3",
+        "target": "log_svc_user"
+      },
+      {
+        "source": "log_svc_shell",
+        "target": "log_svc_flagged"
+      },
+      {
+        "source": "log_svc_user",
+        "target": "log_svc_flagged"
+      },
+      {
+        "source": "log_svc_flagged",
+        "target": "log_bad_services"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "run_value_writes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "core_hijack_values",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ifeo_values",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "service_values",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "shell_service_installs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "run_values_now",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "hijack_values_now",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ifeo_now",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "services_now",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "system_7045",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      },
+      {
+        "source": "svc_vt",
+        "target": "unread",
+        "branch": "failure"
+      }
+    ]
+  }
+}

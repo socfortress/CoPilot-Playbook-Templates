@@ -1,0 +1,3469 @@
+{
+  "schema_version": 1,
+  "slug": "linux-kubernetes-audit",
+  "name": "Linux: Kubernetes API abuse in the audit log (secrets, exec, bad pods, admin)",
+  "description": "Use it on a Kubernetes audit alert from a control-plane node: secrets listed in bulk, exec into a pod, a privileged or hostPath pod, a cluster-admin binding, anonymous requests allowed, or a service account acting outside its namespace. It searches the host's last 7 days of API server audit events in Wazuh, leaving out the control plane, kube-system's controllers and the operators that read secrets by design; reads the node's own audit file, the API server's and kubelets' flags, public addresses connected to the API, kubelet or etcd ports, and the shell histories; looks those addresses up in VirusTotal; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "secrets_bulk",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_apiVersion:audit.k8s.io* OR rule_groups:*k8s_audit*) AND NOT data_stage:RequestReceived AND NOT data_responseStatus_code:(401 OR 403 OR 404) AND NOT data_user_username:(system\\:kube\\-controller\\-manager OR system\\:kube\\-scheduler OR system\\:apiserver OR system\\:node\\:*) AND NOT data_user_username:(system\\:serviceaccount\\:*\\:cert\\-manager* OR system\\:serviceaccount\\:*\\:external\\-secrets* OR system\\:serviceaccount\\:*\\:argocd\\-* OR system\\:serviceaccount\\:*\\:sealed\\-secrets* OR system\\:serviceaccount\\:*\\:vault* OR system\\:serviceaccount\\:*\\:kyverno* OR system\\:serviceaccount\\:*\\:gatekeeper* OR system\\:serviceaccount\\:*\\:velero OR system\\:serviceaccount\\:*\\:kube\\-state\\-metrics OR system\\:serviceaccount\\:*\\:prometheus* OR system\\:serviceaccount\\:*\\:metrics\\-server OR system\\:serviceaccount\\:*\\:source\\-controller OR system\\:serviceaccount\\:*\\:kustomize\\-controller OR system\\:serviceaccount\\:*\\:helm\\-controller OR system\\:serviceaccount\\:*\\:ingress\\-nginx* OR system\\:serviceaccount\\:*\\:traefik* OR system\\:serviceaccount\\:*\\:istiod* OR system\\:serviceaccount\\:*\\:linkerd* OR system\\:serviceaccount\\:*\\:contour* OR system\\:serviceaccount\\:*\\:kong* OR system\\:serviceaccount\\:cattle\\-system\\:* OR system\\:serviceaccount\\:*\\:trust\\-manager* OR system\\:serviceaccount\\:*\\:secrets\\-store\\-csi*) AND NOT data_user_username:system\\:serviceaccount\\:kube\\-system\\:* AND data_objectRef_resource:secrets AND data_verb:list AND (data_user_username:(system\\:serviceaccount\\:* OR system\\:anonymous) OR data_requestURI:\\/api\\/v1\\/secrets*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "pod_exec",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_apiVersion:audit.k8s.io* OR rule_groups:*k8s_audit*) AND NOT data_stage:RequestReceived AND NOT data_responseStatus_code:(401 OR 403 OR 404) AND NOT data_user_username:(system\\:kube\\-controller\\-manager OR system\\:kube\\-scheduler OR system\\:apiserver OR system\\:node\\:*) AND data_objectRef_subresource:(exec OR attach) AND (data_user_username:(system\\:serviceaccount\\:* OR system\\:anonymous) OR data_objectRef_namespace:kube\\-system)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "privileged_pod",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_apiVersion:audit.k8s.io* OR rule_groups:*k8s_audit*) AND NOT data_stage:RequestReceived AND NOT data_responseStatus_code:(401 OR 403 OR 404) AND NOT data_user_username:(system\\:kube\\-controller\\-manager OR system\\:kube\\-scheduler OR system\\:apiserver OR system\\:node\\:*) AND NOT data_user_username:(system\\:serviceaccount\\:*\\:cert\\-manager* OR system\\:serviceaccount\\:*\\:external\\-secrets* OR system\\:serviceaccount\\:*\\:argocd\\-* OR system\\:serviceaccount\\:*\\:sealed\\-secrets* OR system\\:serviceaccount\\:*\\:vault* OR system\\:serviceaccount\\:*\\:kyverno* OR system\\:serviceaccount\\:*\\:gatekeeper* OR system\\:serviceaccount\\:*\\:velero OR system\\:serviceaccount\\:*\\:kube\\-state\\-metrics OR system\\:serviceaccount\\:*\\:prometheus* OR system\\:serviceaccount\\:*\\:metrics\\-server OR system\\:serviceaccount\\:*\\:source\\-controller OR system\\:serviceaccount\\:*\\:kustomize\\-controller OR system\\:serviceaccount\\:*\\:helm\\-controller OR system\\:serviceaccount\\:*\\:ingress\\-nginx* OR system\\:serviceaccount\\:*\\:traefik* OR system\\:serviceaccount\\:*\\:istiod* OR system\\:serviceaccount\\:*\\:linkerd* OR system\\:serviceaccount\\:*\\:contour* OR system\\:serviceaccount\\:*\\:kong* OR system\\:serviceaccount\\:cattle\\-system\\:* OR system\\:serviceaccount\\:*\\:trust\\-manager* OR system\\:serviceaccount\\:*\\:secrets\\-store\\-csi*) AND NOT data_user_username:system\\:serviceaccount\\:kube\\-system\\:* AND data_objectRef_resource:pods AND data_verb:create AND NOT _exists_:data_objectRef_subresource AND (data_requestObject_spec_hostPID:true OR data_requestObject_spec_hostNetwork:true OR data_requestObject_spec_hostIPC:true OR data_requestObject_spec_containers_securityContext_privileged:true OR data_requestObject_spec_containers:*privileged* OR _exists_:data_requestObject_spec_volumes_hostPath_path OR data_requestObject_spec_volumes:*hostPath*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "admin_binding",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_apiVersion:audit.k8s.io* OR rule_groups:*k8s_audit*) AND NOT data_stage:RequestReceived AND NOT data_responseStatus_code:(401 OR 403 OR 404) AND NOT data_user_username:(system\\:kube\\-controller\\-manager OR system\\:kube\\-scheduler OR system\\:apiserver OR system\\:node\\:*) AND NOT data_user_username:(system\\:serviceaccount\\:*\\:cert\\-manager* OR system\\:serviceaccount\\:*\\:external\\-secrets* OR system\\:serviceaccount\\:*\\:argocd\\-* OR system\\:serviceaccount\\:*\\:sealed\\-secrets* OR system\\:serviceaccount\\:*\\:vault* OR system\\:serviceaccount\\:*\\:kyverno* OR system\\:serviceaccount\\:*\\:gatekeeper* OR system\\:serviceaccount\\:*\\:velero OR system\\:serviceaccount\\:*\\:kube\\-state\\-metrics OR system\\:serviceaccount\\:*\\:prometheus* OR system\\:serviceaccount\\:*\\:metrics\\-server OR system\\:serviceaccount\\:*\\:source\\-controller OR system\\:serviceaccount\\:*\\:kustomize\\-controller OR system\\:serviceaccount\\:*\\:helm\\-controller OR system\\:serviceaccount\\:*\\:ingress\\-nginx* OR system\\:serviceaccount\\:*\\:traefik* OR system\\:serviceaccount\\:*\\:istiod* OR system\\:serviceaccount\\:*\\:linkerd* OR system\\:serviceaccount\\:*\\:contour* OR system\\:serviceaccount\\:*\\:kong* OR system\\:serviceaccount\\:cattle\\-system\\:* OR system\\:serviceaccount\\:*\\:trust\\-manager* OR system\\:serviceaccount\\:*\\:secrets\\-store\\-csi*) AND data_objectRef_resource:(clusterrolebindings OR rolebindings) AND data_verb:(create OR update OR patch) AND NOT data_objectRef_name:kubeadm\\:* AND (data_requestObject_roleRef_name:cluster\\-admin OR data_objectRef_name:*cluster\\-admin* OR data_requestObject_subjects_name:(system\\:anonymous OR system\\:unauthenticated))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "anon_cross_ns",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_apiVersion:audit.k8s.io* OR rule_groups:*k8s_audit*) AND NOT data_stage:RequestReceived AND NOT data_responseStatus_code:(401 OR 403 OR 404) AND NOT data_user_username:(system\\:kube\\-controller\\-manager OR system\\:kube\\-scheduler OR system\\:apiserver OR system\\:node\\:*) AND NOT data_user_username:(system\\:serviceaccount\\:*\\:cert\\-manager* OR system\\:serviceaccount\\:*\\:external\\-secrets* OR system\\:serviceaccount\\:*\\:argocd\\-* OR system\\:serviceaccount\\:*\\:sealed\\-secrets* OR system\\:serviceaccount\\:*\\:vault* OR system\\:serviceaccount\\:*\\:kyverno* OR system\\:serviceaccount\\:*\\:gatekeeper* OR system\\:serviceaccount\\:*\\:velero OR system\\:serviceaccount\\:*\\:kube\\-state\\-metrics OR system\\:serviceaccount\\:*\\:prometheus* OR system\\:serviceaccount\\:*\\:metrics\\-server OR system\\:serviceaccount\\:*\\:source\\-controller OR system\\:serviceaccount\\:*\\:kustomize\\-controller OR system\\:serviceaccount\\:*\\:helm\\-controller OR system\\:serviceaccount\\:*\\:ingress\\-nginx* OR system\\:serviceaccount\\:*\\:traefik* OR system\\:serviceaccount\\:*\\:istiod* OR system\\:serviceaccount\\:*\\:linkerd* OR system\\:serviceaccount\\:*\\:contour* OR system\\:serviceaccount\\:*\\:kong* OR system\\:serviceaccount\\:cattle\\-system\\:* OR system\\:serviceaccount\\:*\\:trust\\-manager* OR system\\:serviceaccount\\:*\\:secrets\\-store\\-csi*) AND NOT data_user_username:system\\:serviceaccount\\:kube\\-system\\:* AND ((data_user_username:system\\:anonymous AND NOT data_requestURI:(\\/healthz* OR \\/livez* OR \\/readyz* OR \\/version* OR \\/.well\\-known\\/* OR \\/openid\\/*)) OR (data_user_username:system\\:serviceaccount\\:* AND data_objectRef_namespace:kube\\-system AND NOT data_objectRef_name:extension\\-apiserver\\-authentication AND NOT data_objectRef_resource:(leases OR events)))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "forbidden_probes",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_apiVersion:audit.k8s.io* OR rule_groups:*k8s_audit*) AND NOT data_stage:RequestReceived AND data_responseStatus_code:403 AND data_user_username:(system\\:serviceaccount\\:* OR system\\:anonymous) AND NOT data_user_username:(system\\:serviceaccount\\:*\\:cert\\-manager* OR system\\:serviceaccount\\:*\\:external\\-secrets* OR system\\:serviceaccount\\:*\\:argocd\\-* OR system\\:serviceaccount\\:*\\:sealed\\-secrets* OR system\\:serviceaccount\\:*\\:vault* OR system\\:serviceaccount\\:*\\:kyverno* OR system\\:serviceaccount\\:*\\:gatekeeper* OR system\\:serviceaccount\\:*\\:velero OR system\\:serviceaccount\\:*\\:kube\\-state\\-metrics OR system\\:serviceaccount\\:*\\:prometheus* OR system\\:serviceaccount\\:*\\:metrics\\-server OR system\\:serviceaccount\\:*\\:source\\-controller OR system\\:serviceaccount\\:*\\:kustomize\\-controller OR system\\:serviceaccount\\:*\\:helm\\-controller OR system\\:serviceaccount\\:*\\:ingress\\-nginx* OR system\\:serviceaccount\\:*\\:traefik* OR system\\:serviceaccount\\:*\\:istiod* OR system\\:serviceaccount\\:*\\:linkerd* OR system\\:serviceaccount\\:*\\:contour* OR system\\:serviceaccount\\:*\\:kong* OR system\\:serviceaccount\\:cattle\\-system\\:* OR system\\:serviceaccount\\:*\\:trust\\-manager* OR system\\:serviceaccount\\:*\\:secrets\\-store\\-csi*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "audit_activity",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_apiVersion:audit.k8s.io* OR rule_groups:*k8s_audit*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "audit_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{var/log/kubernetes/**,var/log/kube-apiserver/**,var/lib/rancher/k3s/server/logs/*,var/lib/rancher/rke2/server/logs/*}\"}, {\"key\": \"GrepRegex\", \"value\": \"\\\"subresource\\\":\\\"(exec|attach)\\\"|\\\"resource\\\":\\\"(secrets|clusterrolebindings|rolebindings)\\\"|\\\"username\\\":\\\"system:(anonymous|serviceaccount:)|\\\"privileged\\\":true|\\\"hostPath\\\"|\\\"host(PID|Network|IPC)\\\":true\"}, {\"key\": \"WhitelistRegex\", \"value\": \"\\\"stage\\\":\\\"RequestReceived\\\"|\\\"code\\\":40[1349]|\\\"username\\\":\\\"system:(kube-controller-manager|kube-scheduler|apiserver|node:[^\\\"]*|serviceaccount:kube-system:[^\\\"]*|serviceaccount:[^\\\":]*:(cert-manager[^\\\"]*|external-secrets[^\\\"]*|argocd-[^\\\"]*|sealed-secrets[^\\\"]*|vault[^\\\"]*|kyverno[^\\\"]*|gatekeeper[^\\\"]*|velero|kube-state-metrics|prometheus[^\\\"]*|metrics-server|source-controller|kustomize-controller|helm-controller|ingress-nginx[^\\\"]*|traefik[^\\\"]*|istiod[^\\\"]*|linkerd[^\\\"]*|contour[^\\\"]*|kong[^\\\"]*|trust-manager[^\\\"]*|secrets-store-csi[^\\\"]*)|serviceaccount:cattle-system:[^\\\"]*)\\\"|\\\"requestURI\\\":\\\"/(healthz|livez|readyz|version|\\\\.well-known/|openid/)\"}]}"
+        }
+      },
+      {
+        "id": "a_secrets",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "audit_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"resource\":\"secrets\""
+        }
+      },
+      {
+        "id": "a_secrets_list",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "a_secrets",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"verb\":\"list\""
+        }
+      },
+      {
+        "id": "a_secret_bulk_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "a_secrets_list",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"username\":\"system:serviceaccount:"
+        }
+      },
+      {
+        "id": "a_secret_bulk_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "a_secrets_list",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"username\":\"system:anonymous\""
+        }
+      },
+      {
+        "id": "a_secret_bulk_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "a_secrets_list",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"requestURI\":\"/api/v1/secrets"
+        }
+      },
+      {
+        "id": "a_secret_bulk",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "a_secret_bulk_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "a_secret_bulk_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "a_secret_bulk_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "a_exec_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "audit_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"subresource\":\"exec\""
+        }
+      },
+      {
+        "id": "a_exec_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "audit_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"subresource\":\"attach\""
+        }
+      },
+      {
+        "id": "a_exec",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "a_exec_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "a_exec_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "a_exec_strong_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "a_exec",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"username\":\"system:serviceaccount:"
+        }
+      },
+      {
+        "id": "a_exec_strong_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "a_exec",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"username\":\"system:anonymous\""
+        }
+      },
+      {
+        "id": "a_exec_strong_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "a_exec",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"namespace\":\"kube-system\""
+        }
+      },
+      {
+        "id": "a_exec_strong",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "a_exec_strong_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "a_exec_strong_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "a_exec_strong_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "a_pods",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "audit_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"resource\":\"pods\""
+        }
+      },
+      {
+        "id": "a_pod_create",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "a_pods",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"verb\":\"create\""
+        }
+      },
+      {
+        "id": "a_pod_bare",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "a_pod_create",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "\"subresource\""
+        }
+      },
+      {
+        "id": "a_priv_pod_w1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "a_pod_bare",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"privileged\":true"
+        }
+      },
+      {
+        "id": "a_priv_pod_w2",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "a_pod_bare",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"hostPath\""
+        }
+      },
+      {
+        "id": "a_priv_pod_w3",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "a_pod_bare",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"hostPID\":true"
+        }
+      },
+      {
+        "id": "a_priv_pod_w4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "a_pod_bare",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"hostNetwork\":true"
+        }
+      },
+      {
+        "id": "a_priv_pod_w5",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "a_pod_bare",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"hostIPC\":true"
+        }
+      },
+      {
+        "id": "a_priv_pod_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "a_priv_pod_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "a_priv_pod_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "a_priv_pod_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "a_priv_pod_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "a_priv_pod_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "a_priv_pod_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "a_priv_pod",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "a_priv_pod_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "a_priv_pod_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "a_bind_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "audit_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"resource\":\"clusterrolebindings\""
+        }
+      },
+      {
+        "id": "a_bind_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "audit_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"resource\":\"rolebindings\""
+        }
+      },
+      {
+        "id": "a_bind",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "a_bind_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "a_bind_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "a_bind_write_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "a_bind",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"verb\":\"create\""
+        }
+      },
+      {
+        "id": "a_bind_write_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "a_bind",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"verb\":\"update\""
+        }
+      },
+      {
+        "id": "a_bind_write_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "a_bind",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"verb\":\"patch\""
+        }
+      },
+      {
+        "id": "a_bind_write",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "a_bind_write_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "a_bind_write_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "a_bind_write_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "a_grant_w1",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "a_bind_write",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "cluster-admin"
+        }
+      },
+      {
+        "id": "a_grant_w2",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "a_bind_write",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"name\":\"system:anonymous\""
+        }
+      },
+      {
+        "id": "a_grant_w3",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "a_bind_write",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"name\":\"system:unauthenticated\""
+        }
+      },
+      {
+        "id": "a_grant",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "a_grant_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "a_grant_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "a_grant_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "a_admin_bind",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "a_grant",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "\"name\":\"kubeadm:"
+        }
+      },
+      {
+        "id": "audit_ks",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{var/log/kubernetes/**,var/log/kube-apiserver/**,var/lib/rancher/k3s/server/logs/*,var/lib/rancher/rke2/server/logs/*}\"}, {\"key\": \"GrepRegex\", \"value\": \"\\\"username\\\":\\\"system:serviceaccount:[^\\\"]*\\\".*\\\"subresource\\\":\\\"(exec|attach)\\\"|\\\"username\\\":\\\"system:serviceaccount:kube-system:[^\\\"]*\\\".*\\\"resource\\\":\\\"(clusterrolebindings|rolebindings)\\\"\"}, {\"key\": \"WhitelistRegex\", \"value\": \"\\\"stage\\\":\\\"RequestReceived\\\"|\\\"code\\\":40[1349]\"}]}"
+        }
+      },
+      {
+        "id": "ks_exec_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "audit_ks",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"subresource\":\"exec\""
+        }
+      },
+      {
+        "id": "ks_exec_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "audit_ks",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"subresource\":\"attach\""
+        }
+      },
+      {
+        "id": "ks_exec",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "ks_exec_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ks_exec_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ks_nosub",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "audit_ks",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "\"subresource\""
+        }
+      },
+      {
+        "id": "ks_bind_write_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ks_nosub",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"verb\":\"create\""
+        }
+      },
+      {
+        "id": "ks_bind_write_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "ks_nosub",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"verb\":\"update\""
+        }
+      },
+      {
+        "id": "ks_bind_write_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "ks_nosub",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"verb\":\"patch\""
+        }
+      },
+      {
+        "id": "ks_bind_write",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "ks_bind_write_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ks_bind_write_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ks_bind_write_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ks_grant_w1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "ks_bind_write",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "cluster-admin"
+        }
+      },
+      {
+        "id": "ks_grant_w2",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "ks_bind_write",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"name\":\"system:anonymous\""
+        }
+      },
+      {
+        "id": "ks_grant_w3",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "ks_bind_write",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"name\":\"system:unauthenticated\""
+        }
+      },
+      {
+        "id": "ks_grant",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "ks_grant_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ks_grant_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ks_grant_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ks_admin_bind",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ks_grant",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "\"name\":\"kubeadm:"
+        }
+      },
+      {
+        "id": "a_exec_all",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "a_exec_strong",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ks_exec",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "a_bind_all",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "a_admin_bind",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ks_admin_bind",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "a_anon",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "audit_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"username\":\"system:anonymous\""
+        }
+      },
+      {
+        "id": "a_sa",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "audit_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"username\":\"system:serviceaccount:"
+        }
+      },
+      {
+        "id": "a_sa_ks",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "a_sa",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"namespace\":\"kube-system\""
+        }
+      },
+      {
+        "id": "a_cross",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "a_sa_ks",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "\"name\":\"extension-apiserver-authentication\""
+        }
+      },
+      {
+        "id": "a_identity",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "a_anon",
+            "path": "items"
+          },
+          "source2": {
+            "node": "a_cross",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "siem_rbac",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "admin_binding",
+            "path": "events"
+          },
+          "source2": {
+            "node": "anon_cross_ns",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "a_access",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "a_secret_bulk",
+            "path": "items"
+          },
+          "source2": {
+            "node": "a_exec_all",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "a_rbac",
+        "type": "merge",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "a_bind_all",
+            "path": "items"
+          },
+          "source2": {
+            "node": "a_identity",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"processRegex\", \"value\": \"^(kube-apiserver|kubelet|k3s|k3s-server|k3s-agent|rke2)$\"}]}"
+        }
+      },
+      {
+        "id": "wide_open_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "AlwaysAllow"
+        }
+      },
+      {
+        "id": "wide_open_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "--insecure-bind-address"
+        }
+      },
+      {
+        "id": "wide_open",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "wide_open_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "wide_open_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "kubelets",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "equals",
+          "compare": "kubelet"
+        }
+      },
+      {
+        "id": "kubelet_anon",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "kubelets",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": "--anonymous-auth=true"
+        }
+      },
+      {
+        "id": "api_insecure",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "wide_open",
+            "path": "items"
+          },
+          "source2": {
+            "node": "kubelet_anon",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "apiservers",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Name",
+          "operator": "equals",
+          "compare": "kube-apiserver"
+        }
+      },
+      {
+        "id": "api_no_log",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "apiservers",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "audit-log-path"
+        }
+      },
+      {
+        "id": "api_no_audit",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "api_no_log",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "audit-webhook-config-file"
+        }
+      },
+      {
+        "id": "kube_conns",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"PortRegex\", \"value\": \"^(6443|10250|10255|2379)$\"}, {\"key\": \"IPRegex\", \"value\": \"^([1-9]|1[1-9]|[2-9][0-9]|1[01][0-9]|12[0-689]|1[3-6][0-9]|17[013-9]|18[0-9]|19[013-9]|2[0-4][0-9]|25[0-5])\\\\.[0-9]+\\\\.[0-9]+\\\\.[0-9]+$\"}, {\"key\": \"ConnectionStatusRegex\", \"value\": \"ESTAB\"}]}"
+        }
+      },
+      {
+        "id": "kube_public",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "kube_conns",
+            "path": "results"
+          },
+          "field": "Raddr",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "public_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Raddr"
+          }
+        },
+        "foreach": {
+          "node": "kube_public",
+          "path": "items"
+        }
+      },
+      {
+        "id": "public_malicious",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "public_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)(kubectl\\\\s|\\\\boc\\\\s|:(6443|10250|10255)/|serviceaccount/token|kubernetes\\\\.io~projected)\"}]}"
+        }
+      },
+      {
+        "id": "hist_strong_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "clusterrole=cluster-admin"
+        }
+      },
+      {
+        "id": "hist_strong_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "--clusterrole cluster-admin"
+        }
+      },
+      {
+        "id": "hist_strong_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "get secrets -a"
+        }
+      },
+      {
+        "id": "hist_strong_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "get secret -a"
+        }
+      },
+      {
+        "id": "hist_strong_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "get secrets --all-namespaces"
+        }
+      },
+      {
+        "id": "hist_strong_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "get secret --all-namespaces"
+        }
+      },
+      {
+        "id": "hist_strong_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "--as=system:serviceaccount"
+        }
+      },
+      {
+        "id": "hist_strong_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ":10250/run"
+        }
+      },
+      {
+        "id": "hist_strong_w9",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ":10250/exec"
+        }
+      },
+      {
+        "id": "hist_strong_w10",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ":10250/pods"
+        }
+      },
+      {
+        "id": "hist_strong_w11",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": ":10255/pods"
+        }
+      },
+      {
+        "id": "hist_strong_w12",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "serviceaccount/token"
+        }
+      },
+      {
+        "id": "hist_strong_w13",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "kubernetes.io~projected"
+        }
+      },
+      {
+        "id": "hist_strong_w14",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "--privileged"
+        }
+      },
+      {
+        "id": "hist_strong_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_strong_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_strong_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_strong_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_strong_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_strong_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_strong_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_strong_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_strong_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_strong_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_strong_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2610
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_strong_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_strong_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_strong_w11",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_strong_w12",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_strong_m1_4",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2780
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_strong_w13",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_strong_w14",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_strong",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 2610
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_strong_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_strong_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_strong_m1_3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_strong_m1_4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 5500
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Kubernetes API abuse review (the API server's audit log) on this host, Wazuh over the last 7 days (allowed requests only; the control plane, kube-system's service accounts and secret-reading operators left out):\n- Secrets listed by a service account or system:anonymous, or across all namespaces: {{1}}\n- exec or attach into a pod by a service account or system:anonymous, or into kube-system: {{2}}\n- Bare pods created privileged, with the host's PID, network or IPC namespace, or a hostPath volume: {{3}}\n- Role bindings created or changed granting cluster-admin, or granting to system:anonymous or system:unauthenticated: {{4}}\n- Anonymous requests allowed beyond the health and discovery endpoints, or an application's service account acting in kube-system: {{5}}\n- Requests by service accounts or system:anonymous refused with 403 (someone probing what a token may do): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "secrets_bulk",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "pod_exec",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "privileged_pod",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "admin_binding",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "anon_cross_ns",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "forbidden_probes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 2950
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Kubernetes API abuse review, the node's own audit file (same rules) and its processes now:\n- Secrets listed by a service account or system:anonymous, or across all namespaces: {{1}}\n- exec or attach into a pod by a service account or system:anonymous, or into kube-system: {{2}}\n- Bare pods created privileged or with host namespaces or a hostPath volume: {{3}}\n- Role bindings granting cluster-admin or granting to anonymous users (kubeadm's own left out): {{4}}\n- Anonymous requests allowed, or an application's service account acting in kube-system: {{5}}\n- kube-apiserver or a kubelet running with AlwaysAllow authorization, an insecure bind address, or a kubelet with anonymous access on: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "a_secret_bulk",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "a_exec_all",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "a_priv_pod",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "a_bind_all",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "a_identity",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "api_insecure",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 2100
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Shell history lines granting cluster-admin, listing secrets across all namespaces, impersonating a service account, calling the kubelet's API or reading the token file of a service account: {{1}}. Public addresses connected to the API server, the kubelet or etcd: {{2}}, of which VirusTotal engines flag as malicious: {{3}}. Kubernetes audit events of this host in Wazuh: {{4}} (0 means Wazuh holds no audit telemetry for it, so the Wazuh counts above prove nothing; with only Wazuh's documented rules, which alert on create and delete requests, secret listings and anonymous reads reach Wazuh only if a local rule alerts on them, so the node's audit file counts above are the ones to trust for those). kube-apiserver processes running without an audit log or audit webhook: {{5}}. Earlier cases involving this host: {{6}}.\nIf the abuse is confirmed: (1) find the identity in the audit events (user, source IP, user agent) and revoke it: delete the service account's token Secrets and restart the pods using it (projected tokens are bound to the pod), remove the user's client certificate or OIDC access, and delete any ClusterRoleBinding or RoleBinding it created. (2) Rotate every secret it could list or read (database passwords, registry credentials, TLS keys, cloud keys) and the service account tokens of kube-system. (3) Delete pods it created or exec'd into after keeping their spec (`kubectl get pod -o yaml`), and treat the nodes that ran a privileged or hostPath pod as compromised. (4) Turn anonymous access off (`--anonymous-auth=false` on the kubelets, no RBAC bindings to system:anonymous or system:unauthenticated), keep the API server off the internet, and log pods, secrets and bindings at Request level in the audit policy. A platform team's documented automation (a GitOps controller, a backup tool, a CNI rollout) is the same technique: confirm it with its owner and close the alert as benign.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "hist_strong",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "kube_public",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "public_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "audit_activity",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "api_no_audit",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 1250
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 3120
+        },
+        "inputs": {
+          "source1": {
+            "node": "secrets_bulk",
+            "path": "events"
+          },
+          "source2": {
+            "node": "pod_exec",
+            "path": "events"
+          },
+          "source3": {
+            "node": "privileged_pod",
+            "path": "events"
+          },
+          "source4": {
+            "node": "siem_rbac",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 2780
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 2950
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "api_insecure",
+            "path": "items"
+          },
+          "source2": {
+            "node": "public_malicious",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 1420
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 1590
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "a_access",
+            "path": "items"
+          },
+          "source2": {
+            "node": "a_priv_pod",
+            "path": "items"
+          },
+          "source3": {
+            "node": "a_rbac",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_strong",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "kubernetes-api-abuse-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1613"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1609"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1552.007"
+        }
+      },
+      {
+        "id": "v_technique_4",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "attack.t1098"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 910
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Kubernetes API abuse (secrets listed in bulk, exec into pods, a privileged or hostPath pod, a cluster-admin binding, or anonymous or out-of-namespace access) was found on this cluster node (see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "kubernetes-api-abuse-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 3680,
+          "y": 1760
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 4080,
+          "y": 740
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      },
+      {
+        "id": "public_vt_none_failed",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 3120
+        },
+        "inputs": {
+          "value": {
+            "node": "public_vt",
+            "path": "failed"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "public_vt_none_left",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 2440
+        },
+        "inputs": {
+          "value": {
+            "node": "public_vt",
+            "path": "truncated"
+          },
+          "operator": "is_empty",
+          "compare": ""
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "secrets_bulk",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "pod_exec",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "privileged_pod",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "admin_binding",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "anon_cross_ns",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "forbidden_probes",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "audit_activity",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "audit_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "audit_ks",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "kube_conns",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "a_secrets_list",
+        "target": "a_secret_bulk_w1"
+      },
+      {
+        "source": "a_secrets_list",
+        "target": "a_secret_bulk_w2"
+      },
+      {
+        "source": "a_secrets_list",
+        "target": "a_secret_bulk_w3"
+      },
+      {
+        "source": "a_secret_bulk_w1",
+        "target": "a_secret_bulk"
+      },
+      {
+        "source": "a_secret_bulk_w2",
+        "target": "a_secret_bulk"
+      },
+      {
+        "source": "a_secret_bulk_w3",
+        "target": "a_secret_bulk"
+      },
+      {
+        "source": "audit_log",
+        "target": "a_exec_w1"
+      },
+      {
+        "source": "audit_log",
+        "target": "a_exec_w2"
+      },
+      {
+        "source": "a_exec_w1",
+        "target": "a_exec"
+      },
+      {
+        "source": "a_exec_w2",
+        "target": "a_exec"
+      },
+      {
+        "source": "a_exec",
+        "target": "a_exec_strong_w1"
+      },
+      {
+        "source": "a_exec",
+        "target": "a_exec_strong_w2"
+      },
+      {
+        "source": "a_exec",
+        "target": "a_exec_strong_w3"
+      },
+      {
+        "source": "a_exec_strong_w1",
+        "target": "a_exec_strong"
+      },
+      {
+        "source": "a_exec_strong_w2",
+        "target": "a_exec_strong"
+      },
+      {
+        "source": "a_exec_strong_w3",
+        "target": "a_exec_strong"
+      },
+      {
+        "source": "a_pod_bare",
+        "target": "a_priv_pod_w1"
+      },
+      {
+        "source": "a_pod_bare",
+        "target": "a_priv_pod_w2"
+      },
+      {
+        "source": "a_pod_bare",
+        "target": "a_priv_pod_w3"
+      },
+      {
+        "source": "a_pod_bare",
+        "target": "a_priv_pod_w4"
+      },
+      {
+        "source": "a_pod_bare",
+        "target": "a_priv_pod_w5"
+      },
+      {
+        "source": "a_priv_pod_w1",
+        "target": "a_priv_pod_m1_1"
+      },
+      {
+        "source": "a_priv_pod_w2",
+        "target": "a_priv_pod_m1_1"
+      },
+      {
+        "source": "a_priv_pod_w3",
+        "target": "a_priv_pod_m1_1"
+      },
+      {
+        "source": "a_priv_pod_w4",
+        "target": "a_priv_pod_m1_1"
+      },
+      {
+        "source": "a_priv_pod_w5",
+        "target": "a_priv_pod_m1_2"
+      },
+      {
+        "source": "a_priv_pod_m1_1",
+        "target": "a_priv_pod"
+      },
+      {
+        "source": "a_priv_pod_m1_2",
+        "target": "a_priv_pod"
+      },
+      {
+        "source": "audit_log",
+        "target": "a_bind_w1"
+      },
+      {
+        "source": "audit_log",
+        "target": "a_bind_w2"
+      },
+      {
+        "source": "a_bind_w1",
+        "target": "a_bind"
+      },
+      {
+        "source": "a_bind_w2",
+        "target": "a_bind"
+      },
+      {
+        "source": "a_bind",
+        "target": "a_bind_write_w1"
+      },
+      {
+        "source": "a_bind",
+        "target": "a_bind_write_w2"
+      },
+      {
+        "source": "a_bind",
+        "target": "a_bind_write_w3"
+      },
+      {
+        "source": "a_bind_write_w1",
+        "target": "a_bind_write"
+      },
+      {
+        "source": "a_bind_write_w2",
+        "target": "a_bind_write"
+      },
+      {
+        "source": "a_bind_write_w3",
+        "target": "a_bind_write"
+      },
+      {
+        "source": "a_bind_write",
+        "target": "a_grant_w1"
+      },
+      {
+        "source": "a_bind_write",
+        "target": "a_grant_w2"
+      },
+      {
+        "source": "a_bind_write",
+        "target": "a_grant_w3"
+      },
+      {
+        "source": "a_grant_w1",
+        "target": "a_grant"
+      },
+      {
+        "source": "a_grant_w2",
+        "target": "a_grant"
+      },
+      {
+        "source": "a_grant_w3",
+        "target": "a_grant"
+      },
+      {
+        "source": "procs",
+        "target": "wide_open_w1"
+      },
+      {
+        "source": "procs",
+        "target": "wide_open_w2"
+      },
+      {
+        "source": "wide_open_w1",
+        "target": "wide_open"
+      },
+      {
+        "source": "wide_open_w2",
+        "target": "wide_open"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w1"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w2"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w3"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w4"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w5"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w6"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w7"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w8"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w9"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w10"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w11"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w12"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w13"
+      },
+      {
+        "source": "history",
+        "target": "hist_strong_w14"
+      },
+      {
+        "source": "hist_strong_w1",
+        "target": "hist_strong_m1_1"
+      },
+      {
+        "source": "hist_strong_w2",
+        "target": "hist_strong_m1_1"
+      },
+      {
+        "source": "hist_strong_w3",
+        "target": "hist_strong_m1_1"
+      },
+      {
+        "source": "hist_strong_w4",
+        "target": "hist_strong_m1_1"
+      },
+      {
+        "source": "hist_strong_w5",
+        "target": "hist_strong_m1_2"
+      },
+      {
+        "source": "hist_strong_w6",
+        "target": "hist_strong_m1_2"
+      },
+      {
+        "source": "hist_strong_w7",
+        "target": "hist_strong_m1_2"
+      },
+      {
+        "source": "hist_strong_w8",
+        "target": "hist_strong_m1_2"
+      },
+      {
+        "source": "hist_strong_w9",
+        "target": "hist_strong_m1_3"
+      },
+      {
+        "source": "hist_strong_w10",
+        "target": "hist_strong_m1_3"
+      },
+      {
+        "source": "hist_strong_w11",
+        "target": "hist_strong_m1_3"
+      },
+      {
+        "source": "hist_strong_w12",
+        "target": "hist_strong_m1_3"
+      },
+      {
+        "source": "hist_strong_w13",
+        "target": "hist_strong_m1_4"
+      },
+      {
+        "source": "hist_strong_w14",
+        "target": "hist_strong_m1_4"
+      },
+      {
+        "source": "hist_strong_m1_1",
+        "target": "hist_strong"
+      },
+      {
+        "source": "hist_strong_m1_2",
+        "target": "hist_strong"
+      },
+      {
+        "source": "hist_strong_m1_3",
+        "target": "hist_strong"
+      },
+      {
+        "source": "hist_strong_m1_4",
+        "target": "hist_strong"
+      },
+      {
+        "source": "audit_ks",
+        "target": "ks_exec_w1"
+      },
+      {
+        "source": "audit_ks",
+        "target": "ks_exec_w2"
+      },
+      {
+        "source": "ks_exec_w1",
+        "target": "ks_exec"
+      },
+      {
+        "source": "ks_exec_w2",
+        "target": "ks_exec"
+      },
+      {
+        "source": "ks_nosub",
+        "target": "ks_bind_write_w1"
+      },
+      {
+        "source": "ks_nosub",
+        "target": "ks_bind_write_w2"
+      },
+      {
+        "source": "ks_nosub",
+        "target": "ks_bind_write_w3"
+      },
+      {
+        "source": "ks_bind_write_w1",
+        "target": "ks_bind_write"
+      },
+      {
+        "source": "ks_bind_write_w2",
+        "target": "ks_bind_write"
+      },
+      {
+        "source": "ks_bind_write_w3",
+        "target": "ks_bind_write"
+      },
+      {
+        "source": "ks_bind_write",
+        "target": "ks_grant_w1"
+      },
+      {
+        "source": "ks_bind_write",
+        "target": "ks_grant_w2"
+      },
+      {
+        "source": "ks_bind_write",
+        "target": "ks_grant_w3"
+      },
+      {
+        "source": "ks_grant_w1",
+        "target": "ks_grant"
+      },
+      {
+        "source": "ks_grant_w2",
+        "target": "ks_grant"
+      },
+      {
+        "source": "ks_grant_w3",
+        "target": "ks_grant"
+      },
+      {
+        "source": "audit_log",
+        "target": "a_secrets"
+      },
+      {
+        "source": "a_secrets",
+        "target": "a_secrets_list"
+      },
+      {
+        "source": "audit_log",
+        "target": "a_pods"
+      },
+      {
+        "source": "a_pods",
+        "target": "a_pod_create"
+      },
+      {
+        "source": "a_pod_create",
+        "target": "a_pod_bare"
+      },
+      {
+        "source": "a_grant",
+        "target": "a_admin_bind"
+      },
+      {
+        "source": "audit_log",
+        "target": "a_anon"
+      },
+      {
+        "source": "audit_log",
+        "target": "a_sa"
+      },
+      {
+        "source": "a_sa",
+        "target": "a_sa_ks"
+      },
+      {
+        "source": "a_sa_ks",
+        "target": "a_cross"
+      },
+      {
+        "source": "a_anon",
+        "target": "a_identity"
+      },
+      {
+        "source": "a_cross",
+        "target": "a_identity"
+      },
+      {
+        "source": "admin_binding",
+        "target": "siem_rbac"
+      },
+      {
+        "source": "anon_cross_ns",
+        "target": "siem_rbac"
+      },
+      {
+        "source": "audit_ks",
+        "target": "ks_nosub"
+      },
+      {
+        "source": "ks_grant",
+        "target": "ks_admin_bind"
+      },
+      {
+        "source": "a_exec_strong",
+        "target": "a_exec_all"
+      },
+      {
+        "source": "ks_exec",
+        "target": "a_exec_all"
+      },
+      {
+        "source": "a_admin_bind",
+        "target": "a_bind_all"
+      },
+      {
+        "source": "ks_admin_bind",
+        "target": "a_bind_all"
+      },
+      {
+        "source": "a_secret_bulk",
+        "target": "a_access"
+      },
+      {
+        "source": "a_exec_all",
+        "target": "a_access"
+      },
+      {
+        "source": "a_bind_all",
+        "target": "a_rbac"
+      },
+      {
+        "source": "a_identity",
+        "target": "a_rbac"
+      },
+      {
+        "source": "procs",
+        "target": "kubelets"
+      },
+      {
+        "source": "kubelets",
+        "target": "kubelet_anon"
+      },
+      {
+        "source": "wide_open",
+        "target": "api_insecure"
+      },
+      {
+        "source": "kubelet_anon",
+        "target": "api_insecure"
+      },
+      {
+        "source": "procs",
+        "target": "apiservers"
+      },
+      {
+        "source": "apiservers",
+        "target": "api_no_log"
+      },
+      {
+        "source": "api_no_log",
+        "target": "api_no_audit"
+      },
+      {
+        "source": "kube_conns",
+        "target": "kube_public"
+      },
+      {
+        "source": "kube_public",
+        "target": "public_vt"
+      },
+      {
+        "source": "public_vt",
+        "target": "public_malicious"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_4"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "secrets_bulk",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "pod_exec",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "privileged_pod",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "admin_binding",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "anon_cross_ns",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "forbidden_probes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "audit_activity",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "audit_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "audit_ks",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "kube_conns",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      },
+      {
+        "source": "public_vt",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "public_vt",
+        "target": "public_vt_none_failed"
+      },
+      {
+        "source": "public_vt_none_failed",
+        "target": "public_vt_none_left",
+        "branch": "true"
+      },
+      {
+        "source": "public_vt_none_failed",
+        "target": "unread",
+        "branch": "false"
+      },
+      {
+        "source": "public_vt_none_left",
+        "target": "unread",
+        "branch": "false"
+      },
+      {
+        "source": "public_vt_none_left",
+        "target": "v_clean_tag",
+        "branch": "true"
+      }
+    ]
+  }
+}

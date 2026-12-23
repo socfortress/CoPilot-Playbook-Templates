@@ -1,0 +1,1865 @@
+{
+  "schema_version": 1,
+  "slug": "linux-wazuh-syscheck-persistence-files",
+  "name": "Wazuh file integrity: Linux persistence files changed (cron, systemd, rc)",
+  "description": "Use it on a Wazuh file integrity (syscheck) or crontab alert for /etc/crontab, /etc/cron.*, /var/spool/cron, a systemd unit or drop-in, /etc/init.d, /etc/rc.local, /etc/profile.d, /etc/ld.so.conf.d or /etc/update-motd.d on a Linux host without Tetragon. It searches the host's last 7 days in Wazuh for payloads in those files' diffs, hidden files added there, sudo writing them with a payload and service accounts' crontabs replaced, and counts every change, package manager activity and who touched schedules; reads the host's cron, at, RC, init, profile and motd files, its systemd units and loader paths, the shell histories, the cron daemon's log, the immutable files among them and the programs running from staging folders, looking those up in VirusTotal; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "persist_tamper",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(rule_id:(550 OR 554) AND syscheck_path:(\\/etc\\/crontab OR \\/etc\\/anacrontab OR \\/etc\\/cron.d\\/* OR \\/etc\\/cron.hourly\\/* OR \\/etc\\/cron.daily\\/* OR \\/etc\\/cron.weekly\\/* OR \\/etc\\/cron.monthly\\/* OR \\/var\\/spool\\/cron\\/* OR \\/etc\\/systemd\\/* OR \\/lib\\/systemd\\/system\\/* OR \\/usr\\/lib\\/systemd\\/system\\/* OR *\\/.config\\/systemd\\/user\\/* OR \\/etc\\/init.d\\/* OR \\/etc\\/rc.local OR \\/etc\\/rc.d\\/* OR \\/etc\\/profile.d\\/* OR \\/etc\\/ld.so.conf OR \\/etc\\/ld.so.conf.d\\/* OR \\/etc\\/update\\-motd.d\\/*) AND syscheck_diff:(*\\/dev\\/tcp\\/* OR *\\/dev\\/udp\\/* OR *base64* OR *mkfifo* OR *bash?\\-i* OR *nc?\\-e* OR *ncat?\\-e* OR *\\|?sh* OR *\\|sh* OR *\\|?bash* OR *\\|bash* OR *\\/dev\\/shm\\/*)) OR (rule_id:554 AND syscheck_path:(\\/etc\\/cron.d\\/.* OR \\/etc\\/cron.hourly\\/.* OR \\/etc\\/cron.daily\\/.* OR \\/etc\\/cron.weekly\\/.* OR \\/etc\\/cron.monthly\\/.* OR \\/var\\/spool\\/cron\\/crontabs\\/.* OR \\/etc\\/systemd\\/system\\/.* OR \\/etc\\/init.d\\/.* OR \\/etc\\/profile.d\\/.* OR \\/etc\\/ld.so.conf.d\\/.* OR \\/etc\\/update\\-motd.d\\/.*) AND NOT syscheck_path:*.placeholder) OR (decoder_name:sudo AND data_command:(*crontab* OR *\\/etc\\/cron* OR *\\/var\\/spool\\/cron* OR *\\/etc\\/systemd\\/* OR *systemd\\-run* OR *rc.local* OR *\\/etc\\/init.d\\/* OR *\\/etc\\/profile.d\\/* OR *ld.so.conf* OR *update\\-motd.d*) AND data_command:(*\\/dev\\/tcp\\/* OR *\\/dev\\/udp\\/* OR *base64* OR *mkfifo* OR *bash?\\-i* OR *nc?\\-e* OR *ncat?\\-e* OR *\\|?sh* OR *\\|sh* OR *\\|?bash* OR *\\|bash* OR *\\/dev\\/shm\\/*)) OR (predecoder_program_name:crontab AND full_log:(*REPLACE* OR *BEGIN?EDIT*) AND full_log:(*\\]\\:?\\(www\\-data\\)?* OR *\\]\\:?\\(apache\\)?* OR *\\]\\:?\\(nginx\\)?* OR *\\]\\:?\\(httpd\\)?* OR *\\]\\:?\\(lighttpd\\)?* OR *\\]\\:?\\(nobody\\)?* OR *\\]\\:?\\(tomcat* OR *\\]\\:?\\(mysql\\)?* OR *\\]\\:?\\(postgres\\)?* OR *\\]\\:?\\(redis\\)?* OR *\\]\\:?\\(daemon\\)?*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "persist_changes",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:(550 OR 553 OR 554) AND syscheck_path:(\\/etc\\/crontab OR \\/etc\\/anacrontab OR \\/etc\\/cron.d\\/* OR \\/etc\\/cron.hourly\\/* OR \\/etc\\/cron.daily\\/* OR \\/etc\\/cron.weekly\\/* OR \\/etc\\/cron.monthly\\/* OR \\/var\\/spool\\/cron\\/* OR \\/etc\\/systemd\\/* OR \\/lib\\/systemd\\/system\\/* OR \\/usr\\/lib\\/systemd\\/system\\/* OR *\\/.config\\/systemd\\/user\\/* OR \\/etc\\/init.d\\/* OR \\/etc\\/rc.local OR \\/etc\\/rc.d\\/* OR \\/etc\\/profile.d\\/* OR \\/etc\\/ld.so.conf OR \\/etc\\/ld.so.conf.d\\/* OR \\/etc\\/update\\-motd.d\\/*) AND (syscheck_event:(added OR deleted) OR syscheck_changed_attributes:(*md5* OR *sha256* OR *size* OR *permission* OR *uid*)) AND NOT syscheck_path:(*\\/snap\\-*.mount OR *\\/snap.*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "pkg_activity",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:(2901 OR 2902 OR 2903 OR 2904 OR 2932 OR 2933 OR 2934) OR rule_groups:(*dpkg* OR *yum*) OR decoder_name:(dpkg\\-decoder OR yum) OR (decoder_name:sudo AND data_command:(\\/usr\\/bin\\/apt* OR \\/bin\\/apt* OR \\/usr\\/bin\\/dpkg* OR \\/usr\\/bin\\/yum* OR \\/usr\\/bin\\/dnf* OR \\/usr\\/bin\\/rpm* OR \\/bin\\/rpm* OR \\/usr\\/bin\\/zypper* OR \\/usr\\/bin\\/snap* OR \\/usr\\/bin\\/unattended\\-upgrade*)) OR (rule_id:(550 OR 553 OR 554) AND syscheck_path:(\\/var\\/lib\\/dpkg\\/* OR \\/var\\/lib\\/rpm\\/* OR \\/usr\\/lib\\/sysimage\\/rpm\\/*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "persist_admin",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(decoder_name:sudo AND data_command:(*crontab* OR *\\/etc\\/cron* OR *\\/var\\/spool\\/cron* OR *systemctl?enable* OR *systemctl?daemon\\-reload* OR *\\/etc\\/systemd\\/* OR *systemd\\-run* OR *rc.local* OR *\\/etc\\/init.d\\/* OR *update\\-rc.d* OR *\\/etc\\/profile.d\\/* OR *ld.so.conf* OR *update\\-motd.d*)) OR predecoder_program_name:crontab OR rule_id:(2832 OR 2833 OR 2834 OR 200170 OR 200184)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "no_pkg",
+        "type": "decision",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "pkg_activity",
+            "path": "total"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "unexplained",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "persist_changes",
+            "path": "events"
+          },
+          "field": "syscheck_path",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "sched_files",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{etc/crontab,etc/anacrontab,etc/cron.d/*,etc/cron.hourly/*,etc/cron.daily/*,etc/cron.weekly/*,etc/cron.monthly/*,var/spool/cron/*,var/spool/cron/crontabs/*,var/spool/cron/atjobs/*,var/spool/at/*,etc/rc.local,etc/rc.d/rc.local,etc/init.d/*,etc/rc.d/init.d/*,etc/profile.d/*,etc/update-motd.d/*}\"}, {\"key\": \"GrepRegex\", \"value\": \"(?i)(\\\\b(curl|wget)\\\\b[^|]*\\\\|\\\\s*(sudo(\\\\s+-\\\\S+)*\\\\s+)?(/usr)?(/bin/)?(ba|da|z)?sh\\\\b|\\\\b(curl|wget)\\\\b.*\\\\s(-o|-O|--output|>)\\\\s*/(tmp|dev/shm|var/tmp)/|/dev/(tcp|udp)/|\\\\bbase64\\\\s+(-\\\\S+\\\\s+)*(-d|--decode|-D)\\\\b|\\\\bmkfifo\\\\b|\\\\bsocat\\\\b.*\\\\b(exec|system):|\\\\bbash\\\\s+-i\\\\b|(^|[^a-z0-9])n(c|cat|etcat)\\\\s([^|;&]*\\\\s)?-[ec]\\\\b|python[0-9.]*\\\\s+-c\\\\s.*(socket|pty|urllib|urlopen)|chmod\\\\s+\\\\S+\\\\s+/(tmp|dev/shm|var/tmp)/|^\\\\s*(\\\\S+\\\\s+){5}(\\\\S+\\\\s+)?/(tmp|dev/shm|var/tmp)/|^\\\\s*@[a-z]+\\\\s+(\\\\S+\\\\s+)?/(tmp|dev/shm|var/tmp)/|^\\\\s*/(tmp|dev/shm|var/tmp)/|[;&|(]\\\\s*/(tmp|dev/shm|var/tmp)/|-c\\\\s+['\\\\\\\"]?/(tmp|dev/shm|var/tmp)/|\\\\b(nohup|setsid|exec)\\\\s+/(tmp|dev/shm|var/tmp)/)\"}, {\"key\": \"WhitelistRegex\", \"value\": \"^\\\\s*#\"}]}"
+        }
+      },
+      {
+        "id": "cron_bad_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sched_files",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "cron"
+        }
+      },
+      {
+        "id": "cron_bad_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sched_files",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "/spool/at/"
+        }
+      },
+      {
+        "id": "cron_bad",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "cron_bad_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "cron_bad_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "boot_login_bad_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sched_files",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "rc.local"
+        }
+      },
+      {
+        "id": "boot_login_bad_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sched_files",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "/init.d/"
+        }
+      },
+      {
+        "id": "boot_login_bad_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sched_files",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "/profile.d/"
+        }
+      },
+      {
+        "id": "boot_login_bad_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sched_files",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "/update-motd.d/"
+        }
+      },
+      {
+        "id": "boot_login_bad",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "boot_login_bad_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "boot_login_bad_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "boot_login_bad_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "boot_login_bad_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sched_bad",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "cron_bad",
+            "path": "items"
+          },
+          "source2": {
+            "node": "boot_login_bad",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "unit_files",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{etc/systemd/system/**,run/systemd/system/**,etc/systemd/user/**,usr/lib/systemd/system/**,lib/systemd/system/**,usr/lib/systemd/user/**,root/.config/systemd/user/**,home/*/.config/systemd/user/**,etc/ld.so.conf,etc/ld.so.conf.d/*}\"}, {\"key\": \"GrepRegex\", \"value\": \"(?i)(^\\\\s*Exec[a-z]*\\\\s*=(\\\\s*[-@+!:]*/(tmp|dev/shm|var/tmp)/|.*(\\\\b(curl|wget)\\\\b[^|]*\\\\|\\\\s*(sudo(\\\\s+-\\\\S+)*\\\\s+)?(/usr)?(/bin/)?(ba|da|z)?sh\\\\b|\\\\b(curl|wget)\\\\b.*\\\\s(-o|-O|--output|>)\\\\s*/(tmp|dev/shm|var/tmp)/|/dev/(tcp|udp)/|\\\\bbase64\\\\s+(-\\\\S+\\\\s+)*(-d|--decode|-D)\\\\b|\\\\bmkfifo\\\\b|\\\\bsocat\\\\b.*\\\\b(exec|system):|\\\\bbash\\\\s+-i\\\\b|(^|[^a-z0-9])n(c|cat|etcat)\\\\s([^|;&]*\\\\s)?-[ec]\\\\b|python[0-9.]*\\\\s+-c\\\\s.*(socket|pty|urllib|urlopen)|chmod\\\\s+\\\\S+\\\\s+/(tmp|dev/shm|var/tmp)/|-c\\\\s+['\\\\\\\"]?/(tmp|dev/shm|var/tmp)/))|^\\\\s*(include\\\\s+)?/(tmp|dev/shm|var/tmp|run/user|var/www|home|root)(/|\\\\s*$))\"}, {\"key\": \"WhitelistRegex\", \"value\": \"^\\\\s*#\"}]}"
+        }
+      },
+      {
+        "id": "units_bad",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "unit_files",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "/systemd/"
+        }
+      },
+      {
+        "id": "ld_bad",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "unit_files",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "contains",
+          "compare": "ld.so.conf"
+        }
+      },
+      {
+        "id": "unit_ld_bad",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "units_bad",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ld_bad",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)((crontab|/etc/cron|/var/spool/cron|systemd-run|/etc/systemd/|/lib/systemd/system/|\\\\.config/systemd/|/etc/rc\\\\.local|/etc/init\\\\.d/|/etc/rc\\\\.d/|/etc/profile\\\\.d/|/etc/update-motd\\\\.d/|\\\\|\\\\s*at\\\\b|\\\\bat\\\\s+(now|midnight|noon|teatime|-f)\\\\b).*(\\\\b(curl|wget)\\\\b[^|]*\\\\|\\\\s*(sudo(\\\\s+-\\\\S+)*\\\\s+)?(/usr)?(/bin/)?(ba|da|z)?sh\\\\b|\\\\b(curl|wget)\\\\b.*\\\\s(-o|-O|--output|>)\\\\s*/(tmp|dev/shm|var/tmp)/|/dev/(tcp|udp)/|\\\\bbase64\\\\s+(-\\\\S+\\\\s+)*(-d|--decode|-D)\\\\b|\\\\bmkfifo\\\\b|\\\\bsocat\\\\b.*\\\\b(exec|system):|\\\\bbash\\\\s+-i\\\\b|(^|[^a-z0-9])n(c|cat|etcat)\\\\s([^|;&]*\\\\s)?-[ec]\\\\b|python[0-9.]*\\\\s+-c\\\\s.*(socket|pty|urllib|urlopen)|chmod\\\\s+\\\\S+\\\\s+/(tmp|dev/shm|var/tmp)/)|(\\\\b(curl|wget)\\\\b[^|]*\\\\|\\\\s*(sudo(\\\\s+-\\\\S+)*\\\\s+)?(/usr)?(/bin/)?(ba|da|z)?sh\\\\b|\\\\b(curl|wget)\\\\b.*\\\\s(-o|-O|--output|>)\\\\s*/(tmp|dev/shm|var/tmp)/|/dev/(tcp|udp)/|\\\\bbase64\\\\s+(-\\\\S+\\\\s+)*(-d|--decode|-D)\\\\b|\\\\bmkfifo\\\\b|\\\\bsocat\\\\b.*\\\\b(exec|system):|\\\\bbash\\\\s+-i\\\\b|(^|[^a-z0-9])n(c|cat|etcat)\\\\s([^|;&]*\\\\s)?-[ec]\\\\b|python[0-9.]*\\\\s+-c\\\\s.*(socket|pty|urllib|urlopen)|chmod\\\\s+\\\\S+\\\\s+/(tmp|dev/shm|var/tmp)/).*(crontab|/etc/cron|/var/spool/cron|systemd-run|/etc/systemd/|/lib/systemd/system/|\\\\.config/systemd/|/etc/rc\\\\.local|/etc/init\\\\.d/|/etc/rc\\\\.d/|/etc/profile\\\\.d/|/etc/update-motd\\\\.d/|\\\\|\\\\s*at\\\\b|\\\\bat\\\\s+(now|midnight|noon|teatime|-f)\\\\b)|(crontab|/etc/cron|/var/spool/cron|systemd-run|/etc/systemd/|/lib/systemd/system/|\\\\.config/systemd/|/etc/rc\\\\.local|/etc/init\\\\.d/|/etc/rc\\\\.d/|/etc/profile\\\\.d/|/etc/update-motd\\\\.d/|\\\\|\\\\s*at\\\\b|\\\\bat\\\\s+(now|midnight|noon|teatime|-f)\\\\b).*(/dev/shm/|/(tmp|var/tmp)/\\\\.)|(/dev/shm/|/(tmp|var/tmp)/\\\\.).*(crontab|/etc/cron|/var/spool/cron|systemd-run|/etc/systemd/|/lib/systemd/system/|\\\\.config/systemd/|/etc/rc\\\\.local|/etc/init\\\\.d/|/etc/rc\\\\.d/|/etc/profile\\\\.d/|/etc/update-motd\\\\.d/|\\\\|\\\\s*at\\\\b|\\\\bat\\\\s+(now|midnight|noon|teatime|-f)\\\\b)|ld\\\\.so\\\\.conf.*/(tmp|dev/shm|var/tmp)/|/(tmp|dev/shm|var/tmp)/.*ld\\\\.so\\\\.conf|chattr\\\\s+(-\\\\S+\\\\s+)*\\\\+\\\\S*i.*(/etc/cron|/var/spool/cron|/etc/systemd/|rc\\\\.local|/etc/init\\\\.d/|/etc/profile\\\\.d/|update-motd|ld\\\\.so\\\\.conf))\"}]}"
+        }
+      },
+      {
+        "id": "hist_hits",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "cron_log",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogHunter",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(?i)(cron[d]?\\\\[[0-9]+\\\\]:\\\\s+\\\\([^)]*\\\\)\\\\s+CMD\\\\s+\\\\(.*(\\\\b(curl|wget)\\\\b[^|]*\\\\|\\\\s*(sudo(\\\\s+-\\\\S+)*\\\\s+)?(/usr)?(/bin/)?(ba|da|z)?sh\\\\b|\\\\b(curl|wget)\\\\b.*\\\\s(-o|-O|--output|>)\\\\s*/(tmp|dev/shm|var/tmp)/|/dev/(tcp|udp)/|\\\\bbase64\\\\s+(-\\\\S+\\\\s+)*(-d|--decode|-D)\\\\b|\\\\bmkfifo\\\\b|\\\\bsocat\\\\b.*\\\\b(exec|system):|\\\\bbash\\\\s+-i\\\\b|(^|[^a-z0-9])n(c|cat|etcat)\\\\s([^|;&]*\\\\s)?-[ec]\\\\b|python[0-9.]*\\\\s+-c\\\\s.*(socket|pty|urllib|urlopen)|chmod\\\\s+\\\\S+\\\\s+/(tmp|dev/shm|var/tmp)/)|cron[d]?\\\\[[0-9]+\\\\]:\\\\s+\\\\([^)]*\\\\)\\\\s+CMD\\\\s+\\\\(\\\\s*/(tmp|dev/shm|var/tmp)/|cron[d]?\\\\[[0-9]+\\\\]:\\\\s+\\\\([^)]*\\\\)\\\\s+CMD\\\\s+\\\\(.*[;&|]\\\\s*/(tmp|dev/shm|var/tmp)/|crontab\\\\[[0-9]+\\\\]:\\\\s+\\\\((www-data|apache|nginx|httpd|lighttpd|nobody|tomcat[0-9]*|mysql|postgres|redis|daemon)\\\\)\\\\s+(REPLACE|BEGIN EDIT))\"}]}"
+        }
+      },
+      {
+        "id": "log_cron_ran",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "cron_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "CMD"
+        }
+      },
+      {
+        "id": "log_svc_crontab_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "cron_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "REPLACE"
+        }
+      },
+      {
+        "id": "log_svc_crontab_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "cron_log",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "BEGIN EDIT"
+        }
+      },
+      {
+        "id": "log_svc_crontab",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_svc_crontab_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_svc_crontab_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_bad",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_cron_ran",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_svc_crontab",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "immutable",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Forensics.ImmutableFiles",
+          "parameters": "{\"env\": [{\"key\": \"SearchFilesGlob\", \"value\": \"/{etc/crontab,etc/cron.d/*,etc/cron.hourly/*,etc/cron.daily/*,etc/cron.weekly/*,etc/cron.monthly/*,var/spool/cron/*,var/spool/cron/crontabs/*,etc/systemd/system/*,etc/systemd/system/*/*,etc/rc.local,etc/init.d/*,etc/profile.d/*,etc/update-motd.d/*,etc/ld.so.conf,etc/ld.so.conf.d/*}\"}]}"
+        }
+      },
+      {
+        "id": "immutable_files",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "immutable",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "staged_any_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/tmp/"
+        }
+      },
+      {
+        "id": "staged_any_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "staged_any_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/var/tmp/"
+        }
+      },
+      {
+        "id": "staged_any_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "memfd:"
+        }
+      },
+      {
+        "id": "staged_any",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "staged_any_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "staged_any_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "staged_any_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "staged_any_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "staged_running",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "staged_any",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "/.mount_"
+        }
+      },
+      {
+        "id": "staged_hashes",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "staged_running",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "staged_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "staged_hashes",
+          "path": "items"
+        }
+      },
+      {
+        "id": "staged_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "staged_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Persistence files review (cron, systemd units, RC and init scripts, profile.d, update-motd.d, ld.so.conf) on this host; a payload here means a download piped into a shell or saved into /tmp, /dev/shm or /var/tmp, a base64 decode, a reverse shell (/dev/tcp, nc -e, mkfifo, a socat exec, bash -i), a Python socket or downloader, or a program run from a staging folder:\n- In Wazuh over the last 7 days, a persistence file's diff holding a payload, a hidden file added into a persistence folder, sudo writing a persistence location with a payload, or a service account's crontab replaced: {{1}}\n- Lines in the host's cron and at files holding a payload or running a staged program now: {{2}}\n- Lines in `rc.local`, init.d, profile.d or update-motd.d scripts doing the same now: {{3}}\n- Exec lines in the host's systemd units and drop-ins running a payload or a staged program now: {{4}}\n- `ld.so.conf` lines pointing the loader at a staging, home or web folder now: {{5}}\n- Persistence files made immutable (chattr +i, so they can't be removed; read on ext4 only): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "persist_tamper",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "cron_bad",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "boot_login_bad",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "units_bad",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "ld_bad",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "immutable_files",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "activity_text",
+        "type": "format",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Persistence files review, what ran and what is running:\n- Shell history lines that set up a crontab, cron file, unit, boot, login or motd script or at job with a payload, pointed `ld.so.conf` at a staging folder, or made a persistence file immutable: {{1}}\n- Cron log lines of a job that ran a payload or a staged program (the job fired): {{2}}\n- Cron log lines of a service account's crontab replaced or edited (www-data, apache, nginx, nobody, tomcat, mysql, postgres, redis): {{3}}\n- Programs running now from /tmp, /dev/shm, /var/tmp or from memory only (memfd): {{4}}\n- Of those programs, the ones VirusTotal engines flag as malicious: {{5}}\n- Earlier cases involving this host: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "hist_hits",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "log_cron_ran",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "log_svc_crontab",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "staged_running",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "staged_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "activity",
+        "type": "alert_comment",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "activity_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Persistence files review, what changed and what explains it, in Wazuh over the last 7 days: content changes of persistence files (snapd's units left out): {{1}}. Of them, those while no package manager ran: {{2}}. Package manager activity (dpkg, yum, sudo running apt, dnf, rpm, zypper or snap): {{3}}. Who touched schedules (sudo running crontab, systemctl enable or an editor on a persistence file, crontab and auditd systemd events): {{4}}.\nA cron file or unit written by a package, by configuration management or by an admin's `crontab -e`, holding nothing above, is routine: confirm it with its owner and close the alert. If persistence is found: (1) keep copies of the files with their hashes, and read their lines for the payload's URL, file and remote address. (2) Remove every schedule: `crontab -l -u <user>` for every user, /etc/crontab, /etc/cron.d and /etc/cron.*, /var/spool/cron, `atq`, `systemctl list-timers --all` and the units in /etc/systemd/system and ~/.config/systemd/user (`systemctl disable --now`, delete, `systemctl daemon-reload`), `rc.local`, init.d, profile.d and update-motd.d scripts, the `ld.so.conf.d` entry (then `ldconfig`); run `chattr -i` first on an immutable file. (3) Kill the payload and keep a copy (/proc/<pid>/exe works even when the file is deleted); block its domains and addresses. (4) A service account's crontab means a web or database service was exploited: read its logs for the way in. (5) Look for the rest of the foothold (`authorized_keys`, new users, sudoers, /etc/ld.so.preload) and search every host for the same file names, lines and hashes.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "persist_changes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "unexplained",
+            "optional": true,
+            "default": "not counted (a package manager ran in those 7 days, or a search couldn't be read)",
+            "path": "count"
+          },
+          "value3": {
+            "node": "pkg_activity",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "persist_admin",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source1": {
+            "node": "persist_tamper",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "sched_bad",
+            "path": "items"
+          },
+          "source2": {
+            "node": "unit_ld_bad",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_hits",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_bad",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "immutable_files",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "persistence-file-tampering-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1053.003"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1543.002"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 740
+        },
+        "inputs": {
+          "tag": "attack.t1037.004"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 4480,
+          "y": 910
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "question": "Persistence on this Linux host (a cron job, systemd unit, RC, profile or motd script or loader path running a payload, or made immutable; see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 4480,
+          "y": 1080
+        },
+        "inputs": {
+          "tag": "persistence-file-change-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 1250
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "persist_tamper",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "persist_changes",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "pkg_activity",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "persist_admin",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "sched_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "unit_files",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "cron_log",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "immutable",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sched_files",
+        "target": "cron_bad_w1"
+      },
+      {
+        "source": "sched_files",
+        "target": "cron_bad_w2"
+      },
+      {
+        "source": "cron_bad_w1",
+        "target": "cron_bad"
+      },
+      {
+        "source": "cron_bad_w2",
+        "target": "cron_bad"
+      },
+      {
+        "source": "sched_files",
+        "target": "boot_login_bad_w1"
+      },
+      {
+        "source": "sched_files",
+        "target": "boot_login_bad_w2"
+      },
+      {
+        "source": "sched_files",
+        "target": "boot_login_bad_w3"
+      },
+      {
+        "source": "sched_files",
+        "target": "boot_login_bad_w4"
+      },
+      {
+        "source": "boot_login_bad_w1",
+        "target": "boot_login_bad"
+      },
+      {
+        "source": "boot_login_bad_w2",
+        "target": "boot_login_bad"
+      },
+      {
+        "source": "boot_login_bad_w3",
+        "target": "boot_login_bad"
+      },
+      {
+        "source": "boot_login_bad_w4",
+        "target": "boot_login_bad"
+      },
+      {
+        "source": "cron_log",
+        "target": "log_svc_crontab_w1"
+      },
+      {
+        "source": "cron_log",
+        "target": "log_svc_crontab_w2"
+      },
+      {
+        "source": "log_svc_crontab_w1",
+        "target": "log_svc_crontab"
+      },
+      {
+        "source": "log_svc_crontab_w2",
+        "target": "log_svc_crontab"
+      },
+      {
+        "source": "procs",
+        "target": "staged_any_w1"
+      },
+      {
+        "source": "procs",
+        "target": "staged_any_w2"
+      },
+      {
+        "source": "procs",
+        "target": "staged_any_w3"
+      },
+      {
+        "source": "procs",
+        "target": "staged_any_w4"
+      },
+      {
+        "source": "staged_any_w1",
+        "target": "staged_any"
+      },
+      {
+        "source": "staged_any_w2",
+        "target": "staged_any"
+      },
+      {
+        "source": "staged_any_w3",
+        "target": "staged_any"
+      },
+      {
+        "source": "staged_any_w4",
+        "target": "staged_any"
+      },
+      {
+        "source": "pkg_activity",
+        "target": "no_pkg"
+      },
+      {
+        "source": "persist_changes",
+        "target": "unexplained"
+      },
+      {
+        "source": "no_pkg",
+        "target": "unexplained",
+        "branch": "true"
+      },
+      {
+        "source": "cron_bad",
+        "target": "sched_bad"
+      },
+      {
+        "source": "boot_login_bad",
+        "target": "sched_bad"
+      },
+      {
+        "source": "unit_files",
+        "target": "units_bad"
+      },
+      {
+        "source": "unit_files",
+        "target": "ld_bad"
+      },
+      {
+        "source": "units_bad",
+        "target": "unit_ld_bad"
+      },
+      {
+        "source": "ld_bad",
+        "target": "unit_ld_bad"
+      },
+      {
+        "source": "history",
+        "target": "hist_hits"
+      },
+      {
+        "source": "cron_log",
+        "target": "log_cron_ran"
+      },
+      {
+        "source": "log_cron_ran",
+        "target": "log_bad"
+      },
+      {
+        "source": "log_svc_crontab",
+        "target": "log_bad"
+      },
+      {
+        "source": "immutable",
+        "target": "immutable_files"
+      },
+      {
+        "source": "staged_any",
+        "target": "staged_running"
+      },
+      {
+        "source": "staged_running",
+        "target": "staged_hashes"
+      },
+      {
+        "source": "staged_hashes",
+        "target": "staged_vt"
+      },
+      {
+        "source": "staged_vt",
+        "target": "staged_malicious"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "activity_text",
+        "branch": "true"
+      },
+      {
+        "source": "activity_text",
+        "target": "activity"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "persist_tamper",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "persist_changes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "pkg_activity",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "persist_admin",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sched_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unit_files",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "cron_log",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "immutable",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      },
+      {
+        "source": "staged_vt",
+        "target": "unread",
+        "branch": "failure"
+      }
+    ]
+  }
+}

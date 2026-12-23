@@ -98,8 +98,9 @@ Sub-playbook blocks may name only templates (`"playbook": "template:<slug>"`), n
 <!-- windows-attack-playbooks:start -->
 ## Windows attack playbooks
 
-200 playbooks, one per attack as a Windows event ID reveals it:
+212 playbooks, one per attack as a Windows event ID reveals it:
 
+- [`windows/application/event-id-1000-crash-exploitation`](windows/application/event-id-1000-crash-exploitation/): Application 1000: crashes that point at exploitation
 - [`windows/applocker/event-id-8004-execution-blocked`](windows/applocker/event-id-8004-execution-blocked/): AppLocker 8004: blocked execution, bypasses and what got through
 - [`windows/bits-client/event-id-59-60-bits-jobs`](windows/bits-client/event-id-59-60-bits-jobs/): BITS-Client 59/60: BITS jobs abused to download or persist
 - [`windows/code-integrity/event-id-3077-image-blocked`](windows/code-integrity/event-id-3077-image-blocked/): Code Integrity 3077: blocked driver (BYOVD) and protected process tampering
@@ -111,6 +112,7 @@ Sub-playbook blocks may name only templates (`"playbook": "template:<slug>"`), n
 - [`windows/defender/event-id-5001-5007-5013-tampering`](windows/defender/event-id-5001-5007-5013-tampering/): Defender 5001/5007/5013: protection disabled or weakened
 - [`windows/defender/event-id-5007-configuration-changed`](windows/defender/event-id-5007-configuration-changed/): Defender 5007: exclusion added or protection setting changed
 - [`windows/firewall/event-id-2003-2006-firewall-changes`](windows/firewall/event-id-2003-2006-firewall-changes/): Windows Firewall 2003-2006: firewall turned off or opened
+- [`windows/iis/access-log-attacks`](windows/iis/access-log-attacks/): IIS W3C: web attacks, Exchange exploits and web shells in IIS logs
 - [`windows/msi-installer/event-id-11707-software-installed`](windows/msi-installer/event-id-11707-software-installed/): MsiInstaller 11707: remote access or tunnelling software installed outside IT
 - [`windows/ntlm/event-id-8001-outbound-ntlm`](windows/ntlm/event-id-8001-outbound-ntlm/): NTLM 8001: outbound NTLM, coercion, relay and hash leakage
 - [`windows/openssh/event-id-4-sshd`](windows/openssh/event-id-4-sshd/): OpenSSH 4: inbound SSH logons, guessed passwords and sshd on a workstation
@@ -152,12 +154,17 @@ Sub-playbook blocks may name only templates (`"playbook": "template:<slug>"`), n
 - [`windows/security-log/event-id-4886-4887-certificate-services`](windows/security-log/event-id-4886-4887-certificate-services/): Security 4887: AD CS certificate abuse (ESC1, ESC4, ESC6, PKINIT)
 - [`windows/security-log/event-id-5136-directory-object-modified`](windows/security-log/event-id-5136-directory-object-modified/): Security 5136: GPO abuse, shadow credentials, RBCD and AdminSDHolder
 - [`windows/security-log/event-id-5140-5145-share-access`](windows/security-log/event-id-5140-5145-share-access/): Security 5140/5145: admin share lateral movement (ADMIN$, C$, PsExec, Impacket)
+- [`windows/security/event-id-4656-lsass-handle-request`](windows/security/event-id-4656-lsass-handle-request/): Security 4656/4663: LSASS memory access without Sysmon
+- [`windows/security/event-id-4662-gmsa-password-read`](windows/security/event-id-4662-gmsa-password-read/): Security 4662: gMSA password and KDS root key theft
 - [`windows/security/event-id-4662-laps-password-read`](windows/security/event-id-4662-laps-password-read/): Security 4662: LAPS passwords read in bulk
 - [`windows/security/event-id-4768-user-enumeration`](windows/security/event-id-4768-user-enumeration/): Security 4768: Kerberos user enumeration and password spraying
 - [`windows/security/event-id-4769-delegation-abuse`](windows/security/event-id-4769-delegation-abuse/): Security 4769: Kerberos delegation abuse (S4U tickets, RBCD)
 - [`windows/security/event-id-4769-forged-tickets`](windows/security/event-id-4769-forged-tickets/): Security 4769: forged Kerberos tickets (golden and silver tickets)
+- [`windows/security/event-id-4794-dsrm-password-set`](windows/security/event-id-4794-dsrm-password-set/): Security 4794: DSRM administrator password set (DSRM backdoor)
+- [`windows/security/event-id-4964-special-groups-logon`](windows/security/event-id-4964-special-groups-logon/): Security 4964: Special Groups account logon (admins, break-glass, services)
 - [`windows/security/event-id-5136-adminsdholder-acl-abuse`](windows/security/event-id-5136-adminsdholder-acl-abuse/): Security 5136: AdminSDHolder and domain ACL abuse (DCSync rights granted)
 - [`windows/security/event-id-5136-shadow-credentials`](windows/security/event-id-5136-shadow-credentials/): Security 5136: Shadow Credentials (msDS-KeyCredentialLink written, then PKINIT)
+- [`windows/security/event-id-5141-ad-object-mass-deletion`](windows/security/event-id-5141-ad-object-mass-deletion/): Security 5141: mass deletion of Active Directory objects
 - [`windows/sysmon/event-id-1-audio-video-capture`](windows/sysmon/event-id-1-audio-video-capture/): Sysmon 1: microphone and webcam capture with ffmpeg, recorders or capture APIs
 - [`windows/sysmon/event-id-1-backup-credential-theft`](windows/sysmon/event-id-1-backup-credential-theft/): Sysmon 1: backup software credentials stolen (Veeam, Backup Exec, Commvault)
 - [`windows/sysmon/event-id-1-browser-extension-install`](windows/sysmon/event-id-1-browser-extension-install/): Sysmon 1: malicious browser extension side-loaded or force-installed
@@ -198,9 +205,14 @@ Sub-playbook blocks may name only templates (`"playbook": "template:<slug>"`), n
 - [`windows/system-log/event-id-7036-7040-service-state`](windows/system-log/event-id-7036-7040-service-state/): System 7036 / 7040: security, logging or backup service stopped or disabled
 - [`windows/system-log/event-id-7040-start-type-changed`](windows/system-log/event-id-7040-start-type-changed/): System 7040: security, logging or backup service set to Disabled
 - [`windows/system/event-id-5829-zerologon`](windows/system/event-id-5829-zerologon/): System 5829: Zerologon (CVE-2020-1472) and Netlogon abuse on a DC
+- [`windows/system/event-id-7031-service-crash-loop`](windows/system/event-id-7031-service-crash-loop/): System 7031: service crash loop (exploitation, agent crash, recovery program)
 - [`windows/task-scheduler/event-id-106-task-registered`](windows/task-scheduler/event-id-106-task-registered/): Task Scheduler 106: suspicious, hidden or SYSTEM scheduled task registered
+- [`windows/taskscheduler/event-id-141-task-deleted`](windows/taskscheduler/event-id-141-task-deleted/): Task Scheduler 141: scheduled task deleted to cover tracks
 - [`windows/terminal-services/event-id-1149-rdp-authentication`](windows/terminal-services/event-id-1149-rdp-authentication/): TerminalServices 1149: RDP authentication from a public or tunnelled address
 - [`windows/usb/event-id-2003-1006-usb-storage`](windows/usb/event-id-2003-1006-usb-storage/): USB storage connected: mass copy or autorun execution
+- [`windows/wazuh/syscheck-registry-autoruns`](windows/wazuh/syscheck-registry-autoruns/): Wazuh syscheck: registry autostart changed (Run, Winlogon, services, IFEO)
+- [`windows/wazuh/syscheck-startup-tasks`](windows/wazuh/syscheck-startup-tasks/): Wazuh file integrity: Startup folder and scheduled task files changed
+- [`windows/wazuh/syscheck-system-files`](windows/wazuh/syscheck-system-files/): Wazuh file integrity: Windows system files changed
 - [`windows/winrm/event-id-91-remote-shell`](windows/winrm/event-id-91-remote-shell/): WinRM 91: remote shell and lateral movement (PowerShell remoting, Evil-WinRM)
 - [`windows/wmi-activity/event-id-5861-permanent-consumer`](windows/wmi-activity/event-id-5861-permanent-consumer/): WMI-Activity 5861: permanent WMI event consumer persistence
 <!-- windows-attack-playbooks:end -->
@@ -208,11 +220,25 @@ Sub-playbook blocks may name only templates (`"playbook": "template:<slug>"`), n
 <!-- linux-attack-playbooks:start -->
 ## Linux attack playbooks
 
-52 playbooks, one per attack as Tetragon or the Linux logs reveal it:
+70 playbooks, one per attack as Tetragon or the Linux logs reveal it:
 
+- [`linux/auditd/suspicious-execve`](linux/auditd/suspicious-execve/): Suspicious commands on Linux without Tetragon (auditd execve, sudo, history)
 - [`linux/auth/account-changes`](linux/auth/account-changes/): Linux accounts and groups changed (useradd, usermod, passwd, sudo, FIM)
+- [`linux/auth/ftp-mail-bruteforce`](linux/auth/ftp-mail-bruteforce/): FTP and mail brute force (vsftpd, proftpd, Postfix SASL, Dovecot, Courier)
+- [`linux/auth/ssh-key-auth-anomalies`](linux/auth/ssh-key-auth-anomalies/): SSH key login anomalies and authorized_keys backdoors on Linux (sshd, FIM)
+- [`linux/auth/ssh-port-forwarding`](linux/auth/ssh-port-forwarding/): SSH port forwarding and tunnels on Linux (sshd logs, sockets, histories)
 - [`linux/auth/sudo-su-abuse`](linux/auth/sudo-su-abuse/): Unusual sudo or su elevation to root on Linux (auth.log, sudo and PAM)
+- [`linux/database/auth-bruteforce`](linux/database/auth-bruteforce/): Database login brute force (MySQL, MariaDB, PostgreSQL, MongoDB, Redis)
+- [`linux/dns/dns-tunneling`](linux/dns/dns-tunneling/): Linux DNS tunneling: long labels, TXT and NULL bursts, callback domains
+- [`linux/docker/docker-abuse`](linux/docker/docker-abuse/): Linux: Docker misuse (host escape, untrusted images, docker exec, open API)
+- [`linux/firewall/port-scan`](linux/firewall/port-scan/): Linux: port scans and probing in the firewall logs (iptables, ufw, firewalld)
+- [`linux/kubernetes/api-audit`](linux/kubernetes/api-audit/): Linux: Kubernetes API abuse in the audit log (secrets, exec, bad pods, admin)
+- [`linux/mail/mail-relay-abuse`](linux/mail/mail-relay-abuse/): Linux mail server abused to send spam (Postfix, Exim, Sendmail)
+- [`linux/proxy/squid-proxy-abuse`](linux/proxy/squid-proxy-abuse/): Linux Squid proxy: payloads from bare IPs, C2 check-ins, tunnels and uploads
+- [`linux/samba/share-access`](linux/samba/share-access/): Samba share abuse: mass file access, admin shares, ransomware over SMB
 - [`linux/sshd/compromise-after-bruteforce`](linux/sshd/compromise-after-bruteforce/): SSH account takeover after brute force (sshd, PAM and Tetragon)
+- [`linux/syslog/kernel-log-anomalies`](linux/syslog/kernel-log-anomalies/): Linux kernel log anomalies: unsigned modules, crashes, promiscuous mode, denials
+- [`linux/syslog/security-service-stopped`](linux/syslog/security-service-stopped/): Linux: security and logging services stopped (auditd, rsyslog, Wazuh agent)
 - [`linux/tetragon/collection-data-staging`](linux/tetragon/collection-data-staging/): Tetragon: data staged for theft (archives into /tmp, database dumps, split)
 - [`linux/tetragon/collection-input-screen-capture`](linux/tetragon/collection-input-screen-capture/): Tetragon: keylogger, screen and clipboard capture, browser stores
 - [`linux/tetragon/collection-remote-share-mount`](linux/tetragon/collection-remote-share-mount/): Tetragon: remote file share mounted or pulled (cifs, nfs, sshfs, smbclient)
@@ -258,8 +284,12 @@ Sub-playbook blocks may name only templates (`"playbook": "template:<slug>"`), n
 - [`linux/tetragon/privilege-escalation-sudo-suid`](linux/tetragon/privilege-escalation-sudo-suid/): Tetragon: sudo and setuid privilege escalation (sudoers, chmod +s, linpeas)
 - [`linux/tetragon/reverse-shell`](linux/tetragon/reverse-shell/): Tetragon: reverse shell or interactive shell upgrade on a Linux host
 - [`linux/tetragon/rootkit-kernel-module-ld-preload`](linux/tetragon/rootkit-kernel-module-ld-preload/): Tetragon: kernel and user-space rootkit (insmod, ld.so.preload, process hiding)
+- [`linux/vpn/vpn-logins`](linux/vpn/vpn-logins/): VPN logins: brute force, service accounts, shared accounts (OpenVPN, strongSwan)
 - [`linux/wazuh/package-install-tools`](linux/wazuh/package-install-tools/): Linux: attack tools or remote access software installed (dpkg, yum, sudo)
 - [`linux/wazuh/rootcheck-anomalies`](linux/wazuh/rootcheck-anomalies/): Wazuh rootcheck: trojaned binaries, rootkit files, hidden processes (Linux)
 - [`linux/wazuh/syscheck-auth-files`](linux/wazuh/syscheck-auth-files/): Wazuh FIM: authentication and access files changed (passwd, sudoers, PAM, SSH)
+- [`linux/wazuh/syscheck-persistence-files`](linux/wazuh/syscheck-persistence-files/): Wazuh file integrity: Linux persistence files changed (cron, systemd, rc)
 - [`linux/wazuh/syscheck-system-binaries`](linux/wazuh/syscheck-system-binaries/): Wazuh file integrity: Linux system binaries replaced (trojaned tools, ld.so)
+- [`linux/wazuh/syscheck-web-root`](linux/wazuh/syscheck-web-root/): Wazuh file integrity: web shell or defacement in a Linux web root
+- [`linux/web/access-log-attacks`](linux/web/access-log-attacks/): Linux web server: SQL injection, traversal, Log4Shell and scans in access logs
 <!-- linux-attack-playbooks:end -->

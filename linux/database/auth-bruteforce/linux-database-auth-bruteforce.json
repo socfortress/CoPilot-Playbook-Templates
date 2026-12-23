@@ -1,0 +1,3717 @@
+{
+  "schema_version": 1,
+  "slug": "linux-database-auth-bruteforce",
+  "name": "Database login brute force (MySQL, MariaDB, PostgreSQL, MongoDB, Redis)",
+  "description": "Use it on a database authentication failure or brute-force alert on a Linux host (MySQL or MariaDB access denied, PostgreSQL password authentication failed, MongoDB failed or multiple authentication failures, the Percona or McAfee MySQL audit plugins). It searches the host's last 24 hours in Wazuh for the databases' failures, brute-force rules, superuser logins, Wazuh's success-after-failures correlation and accounts created or granted; when the alert names a source address, its failures and logins on every host and its VirusTotal verdict; reads the host's database logs (superuser logins from public addresses, global grants and superuser roles), its SSH keys and crontabs for a planted Redis dump, its processes (shells run by the database accounts), its shell histories and who is connected to the database. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "failures",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(rule_id:(50106 OR 50512 OR 85759 OR 88003 OR 89053) OR ((decoder_name:(mysql_log OR postgresql_log OR mongodb* OR redis* OR mariadb*) OR rule_groups:(*mysql_log* OR *postgresql_log* OR *mongodb* OR *redis* OR *mariadb* OR *mysql_audit*)) AND rule_groups:*authentication_failed*) OR (rule_groups:*mariadb* AND data_mariadb_log:*Access?denied?for?user*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "bursts",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(rule_id:85760 OR ((decoder_name:(mysql_log OR postgresql_log OR mongodb* OR redis* OR mariadb*) OR rule_groups:(*mysql_log* OR *postgresql_log* OR *mongodb* OR *redis* OR *mariadb* OR *mysql_audit*)) AND rule_groups:*authentication_failures*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "superuser_logins",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "((rule_id:(50105 OR 50511 OR 85758 OR 88001) OR ((decoder_name:(mysql_log OR postgresql_log OR mongodb* OR redis* OR mariadb*) OR rule_groups:(*mysql_log* OR *postgresql_log* OR *mongodb* OR *redis* OR *mariadb* OR *mysql_audit*)) AND rule_groups:*authentication_success*)) AND NOT rule_id:40112) AND (data_srcuser:(root OR postgres OR admin OR sa) OR data_dstuser:(root OR postgres OR admin OR sa) OR data_audit_record_user:(root OR postgres OR admin) OR full_log:(*user\\=postgres?database* OR *principal?root?on* OR *principal?admin?on* OR *principalName???root?* OR *principalName???admin?* OR *Connect?root@*)) AND NOT full_log:(*127.0.0.1* OR *localhost* OR *\\[local\\]*) AND NOT data_srcip:127.0.0.1 AND NOT data_audit_record_ip:127.0.0.1",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "brute_success",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_id:40112 AND (decoder_name:(mysql_log OR postgresql_log OR mongodb* OR redis* OR mariadb*) OR rule_groups:(*mysql_log* OR *postgresql_log* OR *mongodb* OR *redis* OR *mariadb* OR *mysql_audit*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "account_changes",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "((rule_id:(88004 OR 88005) AND data_audit_record_command_class:(create_user OR grant OR create_role OR alter_user OR rename_user)) OR (rule_id:(89054 OR 89055) AND data_cmd:(create_user OR grant OR alter_user OR rename_user)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "priv_changes",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "((rule_id:(88004 OR 88005) AND data_audit_record_command_class:(create_user OR grant OR create_role OR alter_user OR rename_user)) OR (rule_id:(89054 OR 89055) AND data_cmd:(create_user OR grant OR alter_user OR rename_user))) AND (data_audit_record_sqltext:(*ALL?PRIVILEGES?ON?\\*.\\** OR *all?privileges?on?\\*.\\** OR *ALL?ON?\\*.\\** OR *all?on?\\*.\\** OR *SUPER?ON?\\*.\\** OR *super?on?\\*.\\** OR *GRANT?SUPER* OR *grant?super*) OR data_query:(*ALL?PRIVILEGES?ON?\\*.\\** OR *all?privileges?on?\\*.\\** OR *ALL?ON?\\*.\\** OR *all?on?\\*.\\** OR *SUPER?ON?\\*.\\** OR *super?on?\\*.\\** OR *GRANT?SUPER* OR *grant?super*)) AND NOT data_audit_record_sqltext:(*localhost* OR *127.0.0.1*) AND NOT data_query:(*localhost* OR *127.0.0.1*)",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "has_source",
+        "type": "decision",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "src_failures",
+        "type": "event_search",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "((rule_id:(50106 OR 50512 OR 85759 OR 88003 OR 89053) OR ((decoder_name:(mysql_log OR postgresql_log OR mongodb* OR redis* OR mariadb*) OR rule_groups:(*mysql_log* OR *postgresql_log* OR *mongodb* OR *redis* OR *mariadb* OR *mysql_audit*)) AND rule_groups:*authentication_failed*) OR (rule_groups:*mariadb* AND data_mariadb_log:*Access?denied?for?user*)))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "src_burst",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "src_failures",
+            "path": "total"
+          },
+          "operator": "greater_than",
+          "compare": "7"
+        }
+      },
+      {
+        "id": "src_success",
+        "type": "event_search",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(((rule_id:(50105 OR 50511 OR 85758 OR 88001) OR ((decoder_name:(mysql_log OR postgresql_log OR mongodb* OR redis* OR mariadb*) OR rule_groups:(*mysql_log* OR *postgresql_log* OR *mongodb* OR *redis* OR *mariadb* OR *mysql_audit*)) AND rule_groups:*authentication_success*)) AND NOT rule_id:40112) OR (rule_id:40112 AND (decoder_name:(mysql_log OR postgresql_log OR mongodb* OR redis* OR mariadb*) OR rule_groups:(*mysql_log* OR *postgresql_log* OR *mongodb* OR *redis* OR *mariadb* OR *mysql_audit*))))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "ip"
+          }
+        }
+      },
+      {
+        "id": "src_hit",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "src_success",
+            "path": "total"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "src_public",
+        "type": "extract",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "entity": "ip"
+          },
+          "kind": "external_ipv4"
+        }
+      },
+      {
+        "id": "src_is_public",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "src_public",
+            "path": "match"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "src_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "ioc": {
+            "node": "src_public",
+            "path": "match"
+          }
+        }
+      },
+      {
+        "id": "db_logs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogHunter",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(Access denied for user|password authentication failed for user|no pg_hba\\\\.conf entry for host|connection authorized: user=|role \\\"[^\\\"]{1,64}\\\" does not exist|authentication failed for|Successfully authenticated as|\\\"msg\\\":\\\"Authentication (failed|succeeded)\\\"|UserNotFound|Could not find user|createUser|grantRolesToUser|(?i:create (user|role) |alter (user|role) |grant [a-z_, ]{1,64} (on|to) |with superuser))\"}, {\"key\": \"ExcludeDirectoryRegex\", \"value\": \"^/(shared|proc|snap)|^/var/log/(journal|nginx|apache2|httpd|installer|wazuh|velociraptor|mail)\"}]}"
+        }
+      },
+      {
+        "id": "log_failed_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "Access denied for user"
+        }
+      },
+      {
+        "id": "log_failed_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "password authentication failed"
+        }
+      },
+      {
+        "id": "log_failed_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "no pg_hba.conf entry"
+        }
+      },
+      {
+        "id": "log_failed_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "authentication failed for"
+        }
+      },
+      {
+        "id": "log_failed_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"msg\":\"Authentication failed\""
+        }
+      },
+      {
+        "id": "log_failed_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_failed_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_failed_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_failed_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_failed_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_failed_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_failed_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_failed",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_failed_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_failed_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_unknown_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "does not exist"
+        }
+      },
+      {
+        "id": "log_unknown_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "UserNotFound"
+        }
+      },
+      {
+        "id": "log_unknown_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "Could not find user"
+        }
+      },
+      {
+        "id": "log_unknown",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_unknown_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_unknown_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_unknown_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_success_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "connection authorized: user="
+        }
+      },
+      {
+        "id": "log_success_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "Successfully authenticated as"
+        }
+      },
+      {
+        "id": "log_success_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"msg\":\"Authentication succeeded\""
+        }
+      },
+      {
+        "id": "log_success",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_success_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_success_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_success_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "super_success_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "log_success",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "user=postgres "
+        }
+      },
+      {
+        "id": "super_success_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "log_success",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "principal root "
+        }
+      },
+      {
+        "id": "super_success_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "log_success",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "principal admin "
+        }
+      },
+      {
+        "id": "super_success_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "log_success",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"principalName\":\"root\""
+        }
+      },
+      {
+        "id": "super_success_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "log_success",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"principalName\":\"admin\""
+        }
+      },
+      {
+        "id": "super_success_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "super_success_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "super_success_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "super_success_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "super_success_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "super_success_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "super_success_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "super_success",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "super_success_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "super_success_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "super_x",
+        "type": "extract",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "item": "Line"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "super_success",
+          "path": "items"
+        }
+      },
+      {
+        "id": "super_public",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "super_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "log_grants_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "CREATE USER"
+        }
+      },
+      {
+        "id": "log_grants_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "CREATE ROLE"
+        }
+      },
+      {
+        "id": "log_grants_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "ALTER USER"
+        }
+      },
+      {
+        "id": "log_grants_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "ALTER ROLE"
+        }
+      },
+      {
+        "id": "log_grants_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "GRANT "
+        }
+      },
+      {
+        "id": "log_grants_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "createUser"
+        }
+      },
+      {
+        "id": "log_grants_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "db_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "grantRolesToUser"
+        }
+      },
+      {
+        "id": "log_grants_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_grants_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_grants_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_grants_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_grants_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_grants_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_grants_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_grants_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_grants_w7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_grants",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_grants_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_grants_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "priv_grants_w1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "log_grants",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "ALL PRIVILEGES ON *.* TO"
+        }
+      },
+      {
+        "id": "priv_grants_w2",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "log_grants",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "ALL ON *.* TO"
+        }
+      },
+      {
+        "id": "priv_grants_w3",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "log_grants",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "SUPER ON *.* TO"
+        }
+      },
+      {
+        "id": "priv_grants_w4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "log_grants",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "GRANT SUPER"
+        }
+      },
+      {
+        "id": "priv_grants_w5",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "log_grants",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "WITH SUPERUSER"
+        }
+      },
+      {
+        "id": "priv_grants_w6",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "log_grants",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": " SUPERUSER LOGIN"
+        }
+      },
+      {
+        "id": "priv_grants_w7",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "log_grants",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": " LOGIN SUPERUSER"
+        }
+      },
+      {
+        "id": "priv_grants_w8",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "log_grants",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "role: \"root\""
+        }
+      },
+      {
+        "id": "priv_grants_w9",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "log_grants",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "\"role\":\"root\""
+        }
+      },
+      {
+        "id": "priv_grants_w10",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "log_grants",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "userAdminAnyDatabase"
+        }
+      },
+      {
+        "id": "priv_grants_w11",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "log_grants",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "dbAdminAnyDatabase"
+        }
+      },
+      {
+        "id": "priv_grants_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "priv_grants_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "priv_grants_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "priv_grants_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "priv_grants_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "priv_grants_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "priv_grants_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "priv_grants_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "priv_grants_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "priv_grants_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "priv_grants_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "priv_grants_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "priv_grants_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "priv_grants_w11",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "priv_grants",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "priv_grants_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "priv_grants_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "priv_grants_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "priv_nonlocal",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "priv_grants",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "localhost"
+        }
+      },
+      {
+        "id": "priv_nonloop",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "priv_nonlocal",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "127.0.0.1"
+        }
+      },
+      {
+        "id": "priv_remote",
+        "type": "filter",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "priv_nonloop",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "not authorized"
+        }
+      },
+      {
+        "id": "redis_drop",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{root/.ssh/authorized_keys*,home/*/.ssh/authorized_keys*,var/lib/redis/.ssh/authorized_keys*,var/spool/cron/*,var/spool/cron/crontabs/*,etc/cron.d/*,etc/crontab}\"}, {\"key\": \"SearchRegex\", \"value\": \"REDIS0[0-9][0-9][0-9]|redis-ver|redis-bits\"}]}"
+        }
+      },
+      {
+        "id": "redis_dumps",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "redis_drop",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "db_procs_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "mysql"
+        }
+      },
+      {
+        "id": "db_procs_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "postgres"
+        }
+      },
+      {
+        "id": "db_procs_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "mongodb"
+        }
+      },
+      {
+        "id": "db_procs_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "procs",
+            "path": "results"
+          },
+          "field": "Username",
+          "operator": "contains",
+          "compare": "redis"
+        }
+      },
+      {
+        "id": "db_procs",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "db_procs_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "db_procs_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "db_procs_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "db_procs_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "db_odd_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "db_procs",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/tmp/"
+        }
+      },
+      {
+        "id": "db_odd_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "db_procs",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "db_odd_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "db_procs",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/var/tmp/"
+        }
+      },
+      {
+        "id": "db_odd_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "db_procs",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/curl"
+        }
+      },
+      {
+        "id": "db_odd_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "db_procs",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/wget"
+        }
+      },
+      {
+        "id": "db_odd_w6",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "db_procs",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/nc"
+        }
+      },
+      {
+        "id": "db_odd_w7",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "db_procs",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/socat"
+        }
+      },
+      {
+        "id": "db_odd_w8",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "db_procs",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/bash"
+        }
+      },
+      {
+        "id": "db_odd_w9",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "db_procs",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/dash"
+        }
+      },
+      {
+        "id": "db_odd_w10",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "db_procs",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "contains",
+          "compare": "/sh"
+        }
+      },
+      {
+        "id": "db_odd_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 2440
+        },
+        "inputs": {
+          "source1": {
+            "node": "db_odd_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "db_odd_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "db_odd_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "db_odd_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "db_odd_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 2610
+        },
+        "inputs": {
+          "source1": {
+            "node": "db_odd_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "db_odd_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "db_odd_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "db_odd_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "db_odd_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 2780
+        },
+        "inputs": {
+          "source1": {
+            "node": "db_odd_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "db_odd_w10",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "db_odd",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "db_odd_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "db_odd_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "db_odd_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "db_odd_noarchive",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "db_odd",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "archive"
+        }
+      },
+      {
+        "id": "db_shells",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "db_odd_noarchive",
+            "path": "items"
+          },
+          "field": "CommandLine",
+          "operator": "not_contains",
+          "compare": "wal-g"
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{root,home/*,var/lib/postgresql,var/lib/mysql,var/lib/redis}/.*_history\"}, {\"key\": \"SearchRegex\", \"value\": \"(?i)(hydra|medusa|ncrack|patator|nxc|crackmapexec|config set (dir|dbfilename))\"}]}"
+        }
+      },
+      {
+        "id": "attack_tools_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "hydra "
+        }
+      },
+      {
+        "id": "attack_tools_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "medusa "
+        }
+      },
+      {
+        "id": "attack_tools_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "ncrack "
+        }
+      },
+      {
+        "id": "attack_tools_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "patator "
+        }
+      },
+      {
+        "id": "attack_tools_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "nxc "
+        }
+      },
+      {
+        "id": "attack_tools_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "crackmapexec "
+        }
+      },
+      {
+        "id": "attack_tools_w7",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "config set dir"
+        }
+      },
+      {
+        "id": "attack_tools_w8",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "config set dbfilename"
+        }
+      },
+      {
+        "id": "attack_tools_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "attack_tools_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "attack_tools_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "attack_tools_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "attack_tools_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "attack_tools_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "attack_tools_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "attack_tools_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "attack_tools_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "attack_tools_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "attack_tools",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 3290
+        },
+        "inputs": {
+          "source1": {
+            "node": "attack_tools_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "attack_tools_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "db_net",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Network.NetstatEnriched",
+          "parameters": "{\"env\": [{\"key\": \"ProcessNameRegex\", \"value\": \"^(mysqld|mariadbd|postgres|mongod|redis-server)$\"}]}"
+        }
+      },
+      {
+        "id": "db_estab",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "db_net",
+            "path": "results"
+          },
+          "field": "Status",
+          "operator": "equals",
+          "compare": "ESTAB"
+        }
+      },
+      {
+        "id": "peer_x",
+        "type": "extract",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "value": {
+            "item": "Raddr"
+          },
+          "kind": "external_ipv4"
+        },
+        "foreach": {
+          "node": "db_estab",
+          "path": "items"
+        }
+      },
+      {
+        "id": "public_peers",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "peer_x",
+            "path": "items"
+          },
+          "field": "match",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "db_listen",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "db_net",
+            "path": "results"
+          },
+          "field": "Status",
+          "operator": "equals",
+          "compare": "LISTEN"
+        }
+      },
+      {
+        "id": "listen_v4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "db_listen",
+            "path": "items"
+          },
+          "field": "Laddr",
+          "operator": "equals",
+          "compare": "0.0.0.0"
+        }
+      },
+      {
+        "id": "listen_v6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "db_listen",
+            "path": "items"
+          },
+          "field": "Laddr",
+          "operator": "equals",
+          "compare": "::"
+        }
+      },
+      {
+        "id": "listen_all",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 3630
+        },
+        "inputs": {
+          "source1": {
+            "node": "listen_v4",
+            "path": "items"
+          },
+          "source2": {
+            "node": "listen_v6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 2080,
+          "y": 6180
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Database brute force review (MySQL, MariaDB, PostgreSQL, MongoDB, Redis and the MySQL audit plugins) on this host, last 24 hours, in Wazuh:\n- Failed database logins: {{1}}\n- Wazuh's brute-force rules for them (many failures from one address in a short time): {{2}}\n- Successful superuser logins (root, postgres, admin, sa) not from the host itself: {{3}}\n- A success right after a burst of failures from the same address (Wazuh rule 40112): {{4}}\n- Database accounts created or granted, in the audit plugins' records: {{5}}\n- Of them, the whole server (ALL ON *.* or SUPER) handed to an account allowed from other hosts: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "failures",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "bursts",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "superuser_logins",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "brute_success",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "account_changes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value6": {
+            "node": "priv_changes",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Database brute force review, what the host itself shows (its database logs under /var/log, its SSH keys and crontabs, its processes now):\n- Failed login lines in the database logs: {{1}}\n- Logins for accounts or databases the server doesn't have (a list being walked): {{2}}\n- Superuser logins (postgres, MongoDB root or admin) that succeeded from a public address: {{3}}\n- The whole server (ALL ON *.*, SUPER) or a superuser role granted to an account not bound to localhost (database statements in the logs): {{4}}\n- Redis dumps in `authorized_keys` or a crontab (Redis `CONFIG SET dir` used to plant a key or a job): {{5}}\n- Shells, downloaders or programs from /tmp run by the database accounts (mysql, postgres, mongodb, redis): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "log_failed",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "log_unknown",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "super_public",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "priv_remote",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "redis_dumps",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "db_shells",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 3280,
+          "y": 2950
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Database brute force review, the source address, exposure and next steps:\n- Failed database logins Wazuh recorded with the alert's source address as a field of its own (the MySQL audit plugins, custom decoders; MySQL's, PostgreSQL's and MongoDB's stock decoders don't, so read the host's lines above), on any of this customer's hosts, last 24 hours: {{1}}\n- Successful database logins from that address on any host, last 24 hours (read only after 8 failures or more): {{2}}\n- VirusTotal engines that flag that address as malicious: {{3}}\n- Connections to the database from a public address now: {{4}}\n- Database ports listening on every address (reachable from other hosts): {{5}}\n- Brute-force tools or Redis `config set dir` in this host's shell histories (this host used against others): {{6}}\nIf an account was taken over: (1) change its password and end its sessions (PostgreSQL `pg_terminate_backend`, MySQL `KILL`), then list the accounts and grants created since the first failure (`mysql.user`, `pg_roles`, MongoDB `db.getUsers` in the mongo shell) and drop any nobody asked for (`DROP USER`, `DROP ROLE`, `dropUser`). (2) Read the database logs for what the account did: data read in bulk (exfiltration, ransom notes in a new table), `COPY FROM PROGRAM`, `INTO OUTFILE`, UDFs. (3) For Redis: remove any dump from `authorized_keys` and the crontabs, then set `requirepass` or ACLs, `protected-mode yes` and rename `CONFIG`. (4) Bind the database to localhost or the private network, close 3306, 5432, 27017 and 6379 at the firewall, drop `0.0.0.0/0` from `pg_hba.conf`, turn on MongoDB `security.authorization`, and put superuser logins behind the VPN. (5) Block the source address and search the other hosts for logins from it. A DBA's own login that matched here is closed as benign.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "src_failures",
+            "optional": true,
+            "default": "(no source address on the alert)",
+            "path": "total"
+          },
+          "value2": {
+            "node": "src_success",
+            "optional": true,
+            "default": "not read (no source address on the alert, or fewer than 8 failures from it)",
+            "path": "total"
+          },
+          "value3": {
+            "node": "src_vt",
+            "optional": true,
+            "default": "not looked up (no public source address on the alert)",
+            "path": "last_analysis_stats.malicious"
+          },
+          "value4": {
+            "node": "public_peers",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "listen_all",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "attack_tools",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 910
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 6350
+        },
+        "inputs": {
+          "source1": {
+            "node": "brute_success",
+            "path": "events"
+          },
+          "source2": {
+            "node": "priv_changes",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2610
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2780
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "super_public",
+            "path": "items"
+          },
+          "source2": {
+            "node": "priv_remote",
+            "path": "items"
+          },
+          "source3": {
+            "node": "redis_dumps",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "db_shells",
+            "path": "items"
+          },
+          "source2": {
+            "node": "attack_tools",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "database-account-compromise-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1110.001"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1078"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1136"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6880,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "question": "Evidence of a database login guessed or abused (a login after the failures, a superuser login from the internet, a privileged account created, a Redis dump planted or a shell run by the database account) was found on this Linux host (see the findings comments). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 7680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 9280,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 8480,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6880,
+          "y": 910
+        },
+        "inputs": {
+          "tag": "database-bruteforce-reviewed-no-compromise"
+        }
+      },
+      {
+        "id": "src_clear",
+        "type": "decision",
+        "position": {
+          "x": 3280,
+          "y": 3120
+        },
+        "inputs": {
+          "value": {
+            "node": "src_success",
+            "path": "total"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "src_settled",
+        "type": "join",
+        "position": {
+          "x": 3680,
+          "y": 1080
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 3280,
+          "y": 3290
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 3680,
+          "y": 1250
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "failures",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "bursts",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "superuser_logins",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "brute_success",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "account_changes",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "priv_changes",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "db_logs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "redis_drop",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "db_net",
+        "branch": "true"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_failed_w1"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_failed_w2"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_failed_w3"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_failed_w4"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_failed_w5"
+      },
+      {
+        "source": "log_failed_w1",
+        "target": "log_failed_m1_1"
+      },
+      {
+        "source": "log_failed_w2",
+        "target": "log_failed_m1_1"
+      },
+      {
+        "source": "log_failed_w3",
+        "target": "log_failed_m1_1"
+      },
+      {
+        "source": "log_failed_w4",
+        "target": "log_failed_m1_1"
+      },
+      {
+        "source": "log_failed_w5",
+        "target": "log_failed_m1_2"
+      },
+      {
+        "source": "log_failed_m1_1",
+        "target": "log_failed"
+      },
+      {
+        "source": "log_failed_m1_2",
+        "target": "log_failed"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_unknown_w1"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_unknown_w2"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_unknown_w3"
+      },
+      {
+        "source": "log_unknown_w1",
+        "target": "log_unknown"
+      },
+      {
+        "source": "log_unknown_w2",
+        "target": "log_unknown"
+      },
+      {
+        "source": "log_unknown_w3",
+        "target": "log_unknown"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_success_w1"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_success_w2"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_success_w3"
+      },
+      {
+        "source": "log_success_w1",
+        "target": "log_success"
+      },
+      {
+        "source": "log_success_w2",
+        "target": "log_success"
+      },
+      {
+        "source": "log_success_w3",
+        "target": "log_success"
+      },
+      {
+        "source": "log_success",
+        "target": "super_success_w1"
+      },
+      {
+        "source": "log_success",
+        "target": "super_success_w2"
+      },
+      {
+        "source": "log_success",
+        "target": "super_success_w3"
+      },
+      {
+        "source": "log_success",
+        "target": "super_success_w4"
+      },
+      {
+        "source": "log_success",
+        "target": "super_success_w5"
+      },
+      {
+        "source": "super_success_w1",
+        "target": "super_success_m1_1"
+      },
+      {
+        "source": "super_success_w2",
+        "target": "super_success_m1_1"
+      },
+      {
+        "source": "super_success_w3",
+        "target": "super_success_m1_1"
+      },
+      {
+        "source": "super_success_w4",
+        "target": "super_success_m1_1"
+      },
+      {
+        "source": "super_success_w5",
+        "target": "super_success_m1_2"
+      },
+      {
+        "source": "super_success_m1_1",
+        "target": "super_success"
+      },
+      {
+        "source": "super_success_m1_2",
+        "target": "super_success"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_grants_w1"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_grants_w2"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_grants_w3"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_grants_w4"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_grants_w5"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_grants_w6"
+      },
+      {
+        "source": "db_logs",
+        "target": "log_grants_w7"
+      },
+      {
+        "source": "log_grants_w1",
+        "target": "log_grants_m1_1"
+      },
+      {
+        "source": "log_grants_w2",
+        "target": "log_grants_m1_1"
+      },
+      {
+        "source": "log_grants_w3",
+        "target": "log_grants_m1_1"
+      },
+      {
+        "source": "log_grants_w4",
+        "target": "log_grants_m1_1"
+      },
+      {
+        "source": "log_grants_w5",
+        "target": "log_grants_m1_2"
+      },
+      {
+        "source": "log_grants_w6",
+        "target": "log_grants_m1_2"
+      },
+      {
+        "source": "log_grants_w7",
+        "target": "log_grants_m1_2"
+      },
+      {
+        "source": "log_grants_m1_1",
+        "target": "log_grants"
+      },
+      {
+        "source": "log_grants_m1_2",
+        "target": "log_grants"
+      },
+      {
+        "source": "log_grants",
+        "target": "priv_grants_w1"
+      },
+      {
+        "source": "log_grants",
+        "target": "priv_grants_w2"
+      },
+      {
+        "source": "log_grants",
+        "target": "priv_grants_w3"
+      },
+      {
+        "source": "log_grants",
+        "target": "priv_grants_w4"
+      },
+      {
+        "source": "log_grants",
+        "target": "priv_grants_w5"
+      },
+      {
+        "source": "log_grants",
+        "target": "priv_grants_w6"
+      },
+      {
+        "source": "log_grants",
+        "target": "priv_grants_w7"
+      },
+      {
+        "source": "log_grants",
+        "target": "priv_grants_w8"
+      },
+      {
+        "source": "log_grants",
+        "target": "priv_grants_w9"
+      },
+      {
+        "source": "log_grants",
+        "target": "priv_grants_w10"
+      },
+      {
+        "source": "log_grants",
+        "target": "priv_grants_w11"
+      },
+      {
+        "source": "priv_grants_w1",
+        "target": "priv_grants_m1_1"
+      },
+      {
+        "source": "priv_grants_w2",
+        "target": "priv_grants_m1_1"
+      },
+      {
+        "source": "priv_grants_w3",
+        "target": "priv_grants_m1_1"
+      },
+      {
+        "source": "priv_grants_w4",
+        "target": "priv_grants_m1_1"
+      },
+      {
+        "source": "priv_grants_w5",
+        "target": "priv_grants_m1_2"
+      },
+      {
+        "source": "priv_grants_w6",
+        "target": "priv_grants_m1_2"
+      },
+      {
+        "source": "priv_grants_w7",
+        "target": "priv_grants_m1_2"
+      },
+      {
+        "source": "priv_grants_w8",
+        "target": "priv_grants_m1_2"
+      },
+      {
+        "source": "priv_grants_w9",
+        "target": "priv_grants_m1_3"
+      },
+      {
+        "source": "priv_grants_w10",
+        "target": "priv_grants_m1_3"
+      },
+      {
+        "source": "priv_grants_w11",
+        "target": "priv_grants_m1_3"
+      },
+      {
+        "source": "priv_grants_m1_1",
+        "target": "priv_grants"
+      },
+      {
+        "source": "priv_grants_m1_2",
+        "target": "priv_grants"
+      },
+      {
+        "source": "priv_grants_m1_3",
+        "target": "priv_grants"
+      },
+      {
+        "source": "procs",
+        "target": "db_procs_w1"
+      },
+      {
+        "source": "procs",
+        "target": "db_procs_w2"
+      },
+      {
+        "source": "procs",
+        "target": "db_procs_w3"
+      },
+      {
+        "source": "procs",
+        "target": "db_procs_w4"
+      },
+      {
+        "source": "db_procs_w1",
+        "target": "db_procs"
+      },
+      {
+        "source": "db_procs_w2",
+        "target": "db_procs"
+      },
+      {
+        "source": "db_procs_w3",
+        "target": "db_procs"
+      },
+      {
+        "source": "db_procs_w4",
+        "target": "db_procs"
+      },
+      {
+        "source": "db_procs",
+        "target": "db_odd_w1"
+      },
+      {
+        "source": "db_procs",
+        "target": "db_odd_w2"
+      },
+      {
+        "source": "db_procs",
+        "target": "db_odd_w3"
+      },
+      {
+        "source": "db_procs",
+        "target": "db_odd_w4"
+      },
+      {
+        "source": "db_procs",
+        "target": "db_odd_w5"
+      },
+      {
+        "source": "db_procs",
+        "target": "db_odd_w6"
+      },
+      {
+        "source": "db_procs",
+        "target": "db_odd_w7"
+      },
+      {
+        "source": "db_procs",
+        "target": "db_odd_w8"
+      },
+      {
+        "source": "db_procs",
+        "target": "db_odd_w9"
+      },
+      {
+        "source": "db_procs",
+        "target": "db_odd_w10"
+      },
+      {
+        "source": "db_odd_w1",
+        "target": "db_odd_m1_1"
+      },
+      {
+        "source": "db_odd_w2",
+        "target": "db_odd_m1_1"
+      },
+      {
+        "source": "db_odd_w3",
+        "target": "db_odd_m1_1"
+      },
+      {
+        "source": "db_odd_w4",
+        "target": "db_odd_m1_1"
+      },
+      {
+        "source": "db_odd_w5",
+        "target": "db_odd_m1_2"
+      },
+      {
+        "source": "db_odd_w6",
+        "target": "db_odd_m1_2"
+      },
+      {
+        "source": "db_odd_w7",
+        "target": "db_odd_m1_2"
+      },
+      {
+        "source": "db_odd_w8",
+        "target": "db_odd_m1_2"
+      },
+      {
+        "source": "db_odd_w9",
+        "target": "db_odd_m1_3"
+      },
+      {
+        "source": "db_odd_w10",
+        "target": "db_odd_m1_3"
+      },
+      {
+        "source": "db_odd_m1_1",
+        "target": "db_odd"
+      },
+      {
+        "source": "db_odd_m1_2",
+        "target": "db_odd"
+      },
+      {
+        "source": "db_odd_m1_3",
+        "target": "db_odd"
+      },
+      {
+        "source": "history",
+        "target": "attack_tools_w1"
+      },
+      {
+        "source": "history",
+        "target": "attack_tools_w2"
+      },
+      {
+        "source": "history",
+        "target": "attack_tools_w3"
+      },
+      {
+        "source": "history",
+        "target": "attack_tools_w4"
+      },
+      {
+        "source": "history",
+        "target": "attack_tools_w5"
+      },
+      {
+        "source": "history",
+        "target": "attack_tools_w6"
+      },
+      {
+        "source": "history",
+        "target": "attack_tools_w7"
+      },
+      {
+        "source": "history",
+        "target": "attack_tools_w8"
+      },
+      {
+        "source": "attack_tools_w1",
+        "target": "attack_tools_m1_1"
+      },
+      {
+        "source": "attack_tools_w2",
+        "target": "attack_tools_m1_1"
+      },
+      {
+        "source": "attack_tools_w3",
+        "target": "attack_tools_m1_1"
+      },
+      {
+        "source": "attack_tools_w4",
+        "target": "attack_tools_m1_1"
+      },
+      {
+        "source": "attack_tools_w5",
+        "target": "attack_tools_m1_2"
+      },
+      {
+        "source": "attack_tools_w6",
+        "target": "attack_tools_m1_2"
+      },
+      {
+        "source": "attack_tools_w7",
+        "target": "attack_tools_m1_2"
+      },
+      {
+        "source": "attack_tools_w8",
+        "target": "attack_tools_m1_2"
+      },
+      {
+        "source": "attack_tools_m1_1",
+        "target": "attack_tools"
+      },
+      {
+        "source": "attack_tools_m1_2",
+        "target": "attack_tools"
+      },
+      {
+        "source": "is_linux",
+        "target": "has_source",
+        "branch": "true"
+      },
+      {
+        "source": "has_source",
+        "target": "src_failures",
+        "branch": "true"
+      },
+      {
+        "source": "src_failures",
+        "target": "src_burst"
+      },
+      {
+        "source": "src_burst",
+        "target": "src_success",
+        "branch": "true"
+      },
+      {
+        "source": "src_success",
+        "target": "src_hit"
+      },
+      {
+        "source": "has_source",
+        "target": "src_public",
+        "branch": "true"
+      },
+      {
+        "source": "src_public",
+        "target": "src_is_public"
+      },
+      {
+        "source": "src_is_public",
+        "target": "src_vt",
+        "branch": "true"
+      },
+      {
+        "source": "redis_drop",
+        "target": "redis_dumps"
+      },
+      {
+        "source": "super_success",
+        "target": "super_x"
+      },
+      {
+        "source": "super_x",
+        "target": "super_public"
+      },
+      {
+        "source": "priv_grants",
+        "target": "priv_nonlocal"
+      },
+      {
+        "source": "priv_nonlocal",
+        "target": "priv_nonloop"
+      },
+      {
+        "source": "priv_nonloop",
+        "target": "priv_remote"
+      },
+      {
+        "source": "db_odd",
+        "target": "db_odd_noarchive"
+      },
+      {
+        "source": "db_odd_noarchive",
+        "target": "db_shells"
+      },
+      {
+        "source": "db_net",
+        "target": "db_estab"
+      },
+      {
+        "source": "db_estab",
+        "target": "peer_x"
+      },
+      {
+        "source": "peer_x",
+        "target": "public_peers"
+      },
+      {
+        "source": "db_net",
+        "target": "db_listen"
+      },
+      {
+        "source": "db_listen",
+        "target": "listen_v4"
+      },
+      {
+        "source": "db_listen",
+        "target": "listen_v6"
+      },
+      {
+        "source": "listen_v4",
+        "target": "listen_all"
+      },
+      {
+        "source": "listen_v6",
+        "target": "listen_all"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "src_success",
+        "target": "src_clear"
+      },
+      {
+        "source": "has_source",
+        "target": "src_settled",
+        "branch": "false"
+      },
+      {
+        "source": "src_burst",
+        "target": "src_settled",
+        "branch": "false"
+      },
+      {
+        "source": "src_clear",
+        "target": "src_settled",
+        "branch": "true"
+      },
+      {
+        "source": "src_settled",
+        "target": "v_clean_tag"
+      },
+      {
+        "source": "src_hit",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "failures",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "bursts",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "superuser_logins",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "brute_success",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "account_changes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "priv_changes",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "src_failures",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "src_success",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "db_logs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "redis_drop",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "db_net",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      },
+      {
+        "source": "src_vt",
+        "target": "unread",
+        "branch": "failure"
+      }
+    ]
+  }
+}

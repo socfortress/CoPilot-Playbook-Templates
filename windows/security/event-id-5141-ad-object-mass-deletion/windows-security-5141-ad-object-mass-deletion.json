@@ -1,0 +1,3323 @@
+{
+  "schema_version": 1,
+  "slug": "windows-security-5141-ad-object-mass-deletion",
+  "name": "Security 5141: mass deletion of Active Directory objects",
+  "description": "Use it on an Active Directory deletion alert (Security 5141, a directory object deleted; 4743, a computer account deleted; 4730, 4734 or 4758, a group deleted) on a domain controller. It counts the last 24 hours' deletions in Wazuh (40 or more users, groups and OUs, or 200 or more objects of any kind, is a bulk deletion), searches 7 days for protected objects deleted (GPOs, OUs, trusts, DNS zones, domain controllers, AdminSDHolder, subtree deletes, objects purged from the AD Recycle Bin, the tombstone lifetime changed) and 24 hours for bulk deletion commands and scripts (Remove-ADObject -Recursive, Remove-ADUser over -Filter *, Get-GPO -All piped to Remove-GPO, dsquery piped to dsrm, ProtectedFromAccidentalDeletion turned off); reads the same in the host's own Security log and PowerShell log; and notes the AD Recycle Bin turned on or used, the log cleared, the host's role and earlier cases. It posts the findings with how to restore the objects, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "identity",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:windows"
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "not_windows_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Windows host, so this playbook read nothing from it: it reads Windows event logs and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "ad_deletions",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(4726 OR 4743 OR 4730 OR 4734 OR 4758 OR 4744 OR 4748 OR 4753 OR 4763) OR (data_win_system_eventID:5141 AND NOT data_win_eventdata_objectClass:(dnsNode OR msExchActiveSyncDevice OR msExchActiveSyncDevices))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "mass_deletions",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "data_win_system_eventID:(4726 OR 4730 OR 4734 OR 4758 OR 4744 OR 4748 OR 4753 OR 4763) OR (data_win_system_eventID:5141 AND NOT data_win_eventdata_objectClass:(dnsNode OR msExchActiveSyncDevice OR msExchActiveSyncDevices OR computer))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "protected_deletions",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:5141 AND (data_win_eventdata_objectClass:(groupPolicyContainer OR organizationalUnit OR trustedDomain OR dnsZone OR domainDNS OR crossRef) OR data_win_eventdata_objectDN:(*OU=Domain?Controllers* OR *CN=AdminSDHolder* OR *CN=Deleted?Objects*) OR data_win_eventdata_treeDelete:(%%14680 OR Yes))) OR (data_win_system_eventID:5136 AND data_win_eventdata_attributeLDAPDisplayName:(msDS-DeletedObjectLifetime OR tombstoneLifetime)) OR (data_win_system_eventID:4726 AND data_win_eventdata_targetSid:*-500)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "deletion_tools",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:(1 OR 4688) AND (data_win_eventdata_commandLine:((*Remove-ADObject* OR *remove-adobject* OR *Remove-ADUser* OR *remove-aduser* OR *Remove-ADComputer* OR *remove-adcomputer* OR *Remove-ADGroup* OR *remove-adgroup* OR *Remove-ADOrganizationalUnit* OR *remove-adorganizationalunit* OR *Remove-GPO* OR *remove-gpo* OR *Remove-GPLink* OR *remove-gplink*) AND (*-Recursive* OR *-recursive* OR *-Filter?\\** OR *-filter?\\** OR *-Filter??\\** OR *-SearchBase* OR *-LDAPFilter* OR *Get-GPO?-All* OR *get-gpo?-all*)) OR data_win_eventdata_commandLine:(*dsquery*dsrm* OR *dsrm?*-subtree* OR *ProtectedFromAccidentalDeletion?$false* OR *ProtectedFromAccidentalDeletion\\:$false* OR *protectedfromaccidentaldeletion?$false* OR *protectedfromaccidentaldeletion\\:$false*)) AND NOT data_win_eventdata_commandLine:(*LastLogon* OR *lastlogon* OR *AccountInactive* OR *accountinactive* OR *PasswordLastSet* OR *passwordlastset* OR *New-ADOrganizationalUnit* OR *new-adorganizationalunit*)) OR (data_win_system_eventID:4104 AND (data_win_eventdata_scriptBlockText:((*Remove-ADObject* OR *remove-adobject* OR *Remove-ADUser* OR *remove-aduser* OR *Remove-ADComputer* OR *remove-adcomputer* OR *Remove-ADGroup* OR *remove-adgroup* OR *Remove-ADOrganizationalUnit* OR *remove-adorganizationalunit* OR *Remove-GPO* OR *remove-gpo* OR *Remove-GPLink* OR *remove-gplink*) AND (*-Recursive* OR *-recursive* OR *-Filter?\\** OR *-filter?\\** OR *-Filter??\\** OR *-SearchBase* OR *-LDAPFilter* OR *Get-GPO?-All* OR *get-gpo?-all*)) OR data_win_eventdata_scriptBlockText:(*dsquery*dsrm* OR *dsrm?*-subtree* OR *ProtectedFromAccidentalDeletion?$false* OR *ProtectedFromAccidentalDeletion\\:$false* OR *protectedfromaccidentaldeletion?$false* OR *protectedfromaccidentaldeletion\\:$false*)) AND NOT data_win_eventdata_scriptBlockText:(*LastLogon* OR *lastlogon* OR *AccountInactive* OR *accountinactive* OR *PasswordLastSet* OR *passwordlastset* OR *New-ADOrganizationalUnit* OR *new-adorganizationalunit*))",
+          "timerange": "24h",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "recycle_bin",
+        "type": "event_search",
+        "position": {
+          "x": 1280,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(data_win_system_eventID:5136 AND data_win_eventdata_attributeLDAPDisplayName:(msDS-EnabledFeature OR msds-EnabledFeature)) OR (data_win_system_eventID:(1 OR 4688) AND data_win_eventdata_commandLine:(*Restore-ADObject* OR *restore-adobject* OR *Enable-ADOptionalFeature* OR *enable-adoptionalfeature*)) OR (data_win_system_eventID:4104 AND data_win_eventdata_scriptBlockText:(*Restore-ADObject* OR *restore-adobject* OR *Enable-ADOptionalFeature* OR *enable-adoptionalfeature*))",
+          "timerange": "30d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "sec_dir",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^5141$\"}]}"
+        }
+      },
+      {
+        "id": "ep_dir_objects",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_dir",
+            "path": "results"
+          },
+          "field": "",
+          "operator": "not_contains",
+          "compare": "dnsNode"
+        }
+      },
+      {
+        "id": "sec_acct",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^(4726|4743|4730|4734|4758|4744|4748|4753|4763|5136|1102)$\"}]}"
+        }
+      },
+      {
+        "id": "ep_cleared",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_acct",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "equals",
+          "compare": "1102"
+        }
+      },
+      {
+        "id": "ep_deleted",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_dir_objects",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_acct_deleted",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_by_person",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_deleted",
+            "path": "items"
+          },
+          "field": "EventData.SubjectUserName",
+          "operator": "not_contains",
+          "compare": "$"
+        }
+      },
+      {
+        "id": "ep_protected_obj",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_prot_class",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_prot_place",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_prot_tree",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_protected",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_protected_obj",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_lifetime",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "sec_procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.Evtx",
+          "parameters": "{\"env\": [{\"key\": \"EvtxGlob\", \"value\": \"%SystemRoot%/System32/winevt/Logs/Security.evtx\"}, {\"key\": \"IDRegex\", \"value\": \"^4688$\"}]}"
+        }
+      },
+      {
+        "id": "ps_blocks",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.EventLogs.PowershellScriptblock",
+          "parameters": "{\"env\": [{\"key\": \"SearchStrings\", \"value\": \"(?i)(remove-ad(object|user|computer|group|organizationalunit)|remove-gp(o|link)|\\\\bdsrm\\\\b|protectedfromaccidentaldeletion)\"}, {\"key\": \"StringWhitelist\", \"value\": \"(?i)(lastlogon|accountinactive|passwordlastset)\"}, {\"key\": \"LogLevel\", \"value\": \"All\"}]}"
+        }
+      },
+      {
+        "id": "domain_role",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1280,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Windows.System.DomainRole",
+          "parameters": ""
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1280,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ep_acct_deleted_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_acct",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "4726"
+        }
+      },
+      {
+        "id": "ep_acct_deleted_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_acct",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "4743"
+        }
+      },
+      {
+        "id": "ep_acct_deleted_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_acct",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "4730"
+        }
+      },
+      {
+        "id": "ep_acct_deleted_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_acct",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "4734"
+        }
+      },
+      {
+        "id": "ep_acct_deleted_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_acct",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "4758"
+        }
+      },
+      {
+        "id": "ep_acct_deleted_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_acct",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "4744"
+        }
+      },
+      {
+        "id": "ep_acct_deleted_w7",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_acct",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "4748"
+        }
+      },
+      {
+        "id": "ep_acct_deleted_w8",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_acct",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "4753"
+        }
+      },
+      {
+        "id": "ep_acct_deleted_w9",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_acct",
+            "path": "results"
+          },
+          "field": "EventID",
+          "operator": "contains",
+          "compare": "4763"
+        }
+      },
+      {
+        "id": "ep_acct_deleted_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_acct_deleted_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_acct_deleted_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_acct_deleted_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_acct_deleted_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_acct_deleted_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_acct_deleted_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_acct_deleted_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_acct_deleted_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_acct_deleted_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_acct_deleted_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_acct_deleted_w9",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_acct_deleted",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_acct_deleted_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_acct_deleted_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_acct_deleted_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_prot_class_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_dir",
+            "path": "results"
+          },
+          "field": "EventData.ObjectClass",
+          "operator": "contains",
+          "compare": "groupPolicyContainer"
+        }
+      },
+      {
+        "id": "ep_prot_class_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_dir",
+            "path": "results"
+          },
+          "field": "EventData.ObjectClass",
+          "operator": "contains",
+          "compare": "organizationalUnit"
+        }
+      },
+      {
+        "id": "ep_prot_class_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_dir",
+            "path": "results"
+          },
+          "field": "EventData.ObjectClass",
+          "operator": "contains",
+          "compare": "trustedDomain"
+        }
+      },
+      {
+        "id": "ep_prot_class_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_dir",
+            "path": "results"
+          },
+          "field": "EventData.ObjectClass",
+          "operator": "contains",
+          "compare": "dnsZone"
+        }
+      },
+      {
+        "id": "ep_prot_class_w5",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_dir",
+            "path": "results"
+          },
+          "field": "EventData.ObjectClass",
+          "operator": "contains",
+          "compare": "domainDNS"
+        }
+      },
+      {
+        "id": "ep_prot_class_w6",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_dir",
+            "path": "results"
+          },
+          "field": "EventData.ObjectClass",
+          "operator": "contains",
+          "compare": "crossRef"
+        }
+      },
+      {
+        "id": "ep_prot_class_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_prot_class_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_prot_class_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_prot_class_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_prot_class_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_prot_class_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_prot_class_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_prot_class_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_prot_class",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_prot_class_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_prot_class_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_prot_place_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_dir",
+            "path": "results"
+          },
+          "field": "EventData.ObjectDN",
+          "operator": "contains",
+          "compare": "OU=Domain Controllers"
+        }
+      },
+      {
+        "id": "ep_prot_place_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_dir",
+            "path": "results"
+          },
+          "field": "EventData.ObjectDN",
+          "operator": "contains",
+          "compare": "CN=AdminSDHolder"
+        }
+      },
+      {
+        "id": "ep_prot_place_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_dir",
+            "path": "results"
+          },
+          "field": "EventData.ObjectDN",
+          "operator": "contains",
+          "compare": "CN=Deleted Objects"
+        }
+      },
+      {
+        "id": "ep_prot_place",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_prot_place_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_prot_place_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_prot_place_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_prot_tree_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_dir",
+            "path": "results"
+          },
+          "field": "EventData.TreeDelete",
+          "operator": "contains",
+          "compare": "%%14680"
+        }
+      },
+      {
+        "id": "ep_prot_tree_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_dir",
+            "path": "results"
+          },
+          "field": "EventData.TreeDelete",
+          "operator": "contains",
+          "compare": "Yes"
+        }
+      },
+      {
+        "id": "ep_prot_tree",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_prot_tree_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_prot_tree_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_lifetime_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_acct",
+            "path": "results"
+          },
+          "field": "EventData.AttributeLDAPDisplayName",
+          "operator": "contains",
+          "compare": "DeletedObjectLifetime"
+        }
+      },
+      {
+        "id": "ep_lifetime_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_acct",
+            "path": "results"
+          },
+          "field": "EventData.AttributeLDAPDisplayName",
+          "operator": "contains",
+          "compare": "tombstoneLifetime"
+        }
+      },
+      {
+        "id": "ep_lifetime",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_lifetime_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_lifetime_w2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_cmd_tool_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Remove-AD"
+        }
+      },
+      {
+        "id": "ep_cmd_tool_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Remove-GP"
+        }
+      },
+      {
+        "id": "ep_cmd_tool_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "dsrm"
+        }
+      },
+      {
+        "id": "ep_cmd_tool_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "sec_procs",
+            "path": "results"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "ProtectedFromAccidentalDeletion"
+        }
+      },
+      {
+        "id": "ep_cmd_tool",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_cmd_tool_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_cmd_tool_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_cmd_tool_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_cmd_tool_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_cmd_mass_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_cmd_tool",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-Recursive"
+        }
+      },
+      {
+        "id": "ep_cmd_mass_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_cmd_tool",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-Filter *"
+        }
+      },
+      {
+        "id": "ep_cmd_mass_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_cmd_tool",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-Filter '*'"
+        }
+      },
+      {
+        "id": "ep_cmd_mass_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_cmd_tool",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-Filter \"*\""
+        }
+      },
+      {
+        "id": "ep_cmd_mass_w5",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_cmd_tool",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-SearchBase"
+        }
+      },
+      {
+        "id": "ep_cmd_mass_w6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_cmd_tool",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-LDAPFilter"
+        }
+      },
+      {
+        "id": "ep_cmd_mass_w7",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_cmd_tool",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "Get-GPO -All"
+        }
+      },
+      {
+        "id": "ep_cmd_mass_w8",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_cmd_tool",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "-subtree"
+        }
+      },
+      {
+        "id": "ep_cmd_mass_w9",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_cmd_tool",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "dsquery"
+        }
+      },
+      {
+        "id": "ep_cmd_mass_w10",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_cmd_tool",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "ProtectedFromAccidentalDeletion $false"
+        }
+      },
+      {
+        "id": "ep_cmd_mass_w11",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_cmd_tool",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "contains",
+          "compare": "ProtectedFromAccidentalDeletion:$false"
+        }
+      },
+      {
+        "id": "ep_cmd_mass_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_cmd_mass_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_cmd_mass_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_cmd_mass_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_cmd_mass_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_cmd_mass_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_cmd_mass_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_cmd_mass_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_cmd_mass_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ep_cmd_mass_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_cmd_mass_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_cmd_mass_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_cmd_mass_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_cmd_mass_w11",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_cmd_mass",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_cmd_mass_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_cmd_mass_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ep_cmd_mass_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ep_cmd_r1",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_cmd_mass",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "lastlogon"
+        }
+      },
+      {
+        "id": "ep_cmd_r2",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_cmd_r1",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "accountinactive"
+        }
+      },
+      {
+        "id": "ep_cmd_r3",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_cmd_r2",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "passwordlastset"
+        }
+      },
+      {
+        "id": "ep_cmd",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "ep_cmd_r3",
+            "path": "items"
+          },
+          "field": "EventData.CommandLine",
+          "operator": "not_contains",
+          "compare": "New-ADOrganizationalUnit"
+        }
+      },
+      {
+        "id": "ps_bulk_tool_w1",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Remove-AD"
+        }
+      },
+      {
+        "id": "ps_bulk_tool_w2",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Remove-GP"
+        }
+      },
+      {
+        "id": "ps_bulk_tool_w3",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "dsrm"
+        }
+      },
+      {
+        "id": "ps_bulk_tool_w4",
+        "type": "filter",
+        "position": {
+          "x": 1680,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_blocks",
+            "path": "results"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "ProtectedFromAccidentalDeletion"
+        }
+      },
+      {
+        "id": "ps_bulk_tool",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_bulk_tool_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_bulk_tool_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ps_bulk_tool_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ps_bulk_tool_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_bulk_mass_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_bulk_tool",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-Recursive"
+        }
+      },
+      {
+        "id": "ps_bulk_mass_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_bulk_tool",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-Filter *"
+        }
+      },
+      {
+        "id": "ps_bulk_mass_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_bulk_tool",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-Filter '*'"
+        }
+      },
+      {
+        "id": "ps_bulk_mass_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_bulk_tool",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-Filter \"*\""
+        }
+      },
+      {
+        "id": "ps_bulk_mass_w5",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_bulk_tool",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-SearchBase"
+        }
+      },
+      {
+        "id": "ps_bulk_mass_w6",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_bulk_tool",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-LDAPFilter"
+        }
+      },
+      {
+        "id": "ps_bulk_mass_w7",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_bulk_tool",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "Get-GPO -All"
+        }
+      },
+      {
+        "id": "ps_bulk_mass_w8",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_bulk_tool",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "-subtree"
+        }
+      },
+      {
+        "id": "ps_bulk_mass_w9",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_bulk_tool",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "dsquery"
+        }
+      },
+      {
+        "id": "ps_bulk_mass_w10",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_bulk_tool",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "ProtectedFromAccidentalDeletion $false"
+        }
+      },
+      {
+        "id": "ps_bulk_mass_w11",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_bulk_tool",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "contains",
+          "compare": "ProtectedFromAccidentalDeletion:$false"
+        }
+      },
+      {
+        "id": "ps_bulk_mass_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_bulk_mass_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_bulk_mass_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ps_bulk_mass_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ps_bulk_mass_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_bulk_mass_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_bulk_mass_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_bulk_mass_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ps_bulk_mass_w7",
+            "path": "items"
+          },
+          "source4": {
+            "node": "ps_bulk_mass_w8",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_bulk_mass_m1_3",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_bulk_mass_w9",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_bulk_mass_w10",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ps_bulk_mass_w11",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_bulk_mass",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_bulk_mass_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ps_bulk_mass_m1_2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "ps_bulk_mass_m1_3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ps_bulk_r1",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_bulk_mass",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "lastlogon"
+        }
+      },
+      {
+        "id": "ps_bulk_r2",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_bulk_r1",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "accountinactive"
+        }
+      },
+      {
+        "id": "ps_bulk_r3",
+        "type": "filter",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_bulk_r2",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "passwordlastset"
+        }
+      },
+      {
+        "id": "ps_bulk",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "ps_bulk_r3",
+            "path": "items"
+          },
+          "field": "ScriptBlockText",
+          "operator": "not_contains",
+          "compare": "New-ADOrganizationalUnit"
+        }
+      },
+      {
+        "id": "siem_mass_n",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 5500
+        },
+        "inputs": {
+          "mode": "json",
+          "template": "[{\"count\": \"{{1}}\"}]",
+          "value1": {
+            "node": "mass_deletions",
+            "path": "total"
+          },
+          "blank": "0"
+        }
+      },
+      {
+        "id": "siem_mass",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "siem_mass_n",
+            "path": "text"
+          },
+          "field": "count",
+          "operator": "greater_than",
+          "compare": "39"
+        }
+      },
+      {
+        "id": "siem_bulk_n",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 5670
+        },
+        "inputs": {
+          "mode": "json",
+          "template": "[{\"count\": \"{{1}}\"}]",
+          "value1": {
+            "node": "ad_deletions",
+            "path": "total"
+          },
+          "blank": "0"
+        }
+      },
+      {
+        "id": "siem_bulk",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "siem_bulk_n",
+            "path": "text"
+          },
+          "field": "count",
+          "operator": "greater_than",
+          "compare": "199"
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 1680,
+          "y": 5840
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Active Directory object deletion review (Security 5141, 4726, 4743, 4730/4734/4758) of this host in Wazuh, last 24 hours:\n- Deletion events (users, computers, groups, OUs, GPOs; one object can log both its 4726 or 4743 and a 5141; DNS records and ActiveSync devices left out): {{1}}, the latest by {{2}}. 200 or more in a day is a bulk deletion\n- Of them, not of computer accounts (users, groups, OUs and other objects): {{3}}. 40 or more in a day is more than a help desk removes: a bulk deletion\n- Protected objects deleted in the last 7 days (a GPO, an OU, a trust, a DNS zone, a domain controller, AdminSDHolder, a subtree delete, objects purged from the AD Recycle Bin, the deleted-object or tombstone lifetime changed, the built-in Administrator): {{4}}, the latest {{5}}\n- Bulk deletion commands or scripts (Remove-ADObject -Recursive, Remove-ADUser over -Filter * or a -SearchBase, Get-GPO -All piped to Remove-GPO, dsquery piped to dsrm, ProtectedFromAccidentalDeletion turned off; age-based clean-ups left out): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "ad_deletions",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "ad_deletions",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_subjectUserName"
+          },
+          "value3": {
+            "node": "mass_deletions",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "protected_deletions",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "protected_deletions",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_objectDN"
+          },
+          "value6": {
+            "node": "deletion_tools",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "endpoint_text",
+        "type": "format",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "The same review in this host's own Security log (all it still holds; it keeps what Wazuh may not have received):\n- This host's domain role: {{1}}. A deletion is logged only on the domain controller that made it: check the others\n- Directory objects, accounts and groups deleted in its log (DNS records left out; at most 200 counted): {{2}}, of them by a person's account (not a machine's): {{3}}\n- Protected objects deleted, objects purged from the Recycle Bin, or the deleted-object or tombstone lifetime changed: {{4}}, for example {{5}}\n- Bulk deletion commands in its process starts (4688): {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "domain_role",
+            "optional": true,
+            "default": "",
+            "path": "results.0.DomainRole"
+          },
+          "value2": {
+            "node": "ep_deleted",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "ep_by_person",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "ep_protected",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "ep_protected_obj",
+            "optional": true,
+            "default": "",
+            "path": "items.-1.EventData.ObjectDN"
+          },
+          "value6": {
+            "node": "ep_cmd",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "endpoint",
+        "type": "alert_comment",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "endpoint_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Context and next steps for the Active Directory deletion review:\n- PowerShell script blocks on this host deleting AD objects or GPOs in bulk: {{1}}\n- AD Recycle Bin turned on, or objects restored from it, in Wazuh in the last 30 days: {{2}}, the latest by {{3}}\n- The Security log cleared (1102) in what this host's log holds: {{4}}\n- Earlier cases involving this host: {{5}}\nIf the deletion is not an approved change: disable the account that made it and reset its password and every administrator's, and find where it worked from (4624 on the domain controllers at that time): that workstation is the one to contain. Check whether the AD Recycle Bin is on (Get-ADOptionalFeature -Filter 'Name -like \"Recycle*\"' lists EnabledScopes). If it is, restore the objects with Get-ADObject -IncludeDeletedObjects and Restore-ADObject, OUs before what they held, within the deleted-object lifetime (180 days by default). If it isn't, or the objects were purged, restore them authoritatively from a system-state backup (ntdsutil authoritative restore) on one domain controller. Restore deleted GPOs from a GPO backup (Restore-GPO) and link them again. Deletions replicate everywhere within minutes: pause outbound replication on one healthy domain controller first if the deletion is still going on. Contain this domain controller only if the tooling ran on it: isolating a DC stops logons for the domain.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "ps_bulk",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "recycle_bin",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "recycle_bin",
+            "optional": true,
+            "default": "",
+            "path": "events.0.data_win_eventdata_subjectUserName"
+          },
+          "value4": {
+            "node": "ep_cleared",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 4140
+        },
+        "inputs": {
+          "source1": {
+            "node": "siem_bulk",
+            "path": "items"
+          },
+          "source2": {
+            "node": "siem_mass",
+            "path": "items"
+          },
+          "source3": {
+            "node": "protected_deletions",
+            "path": "events"
+          },
+          "source4": {
+            "node": "deletion_tools",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "ep_protected",
+            "path": "items"
+          },
+          "source2": {
+            "node": "ep_cmd",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "ps_bulk",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 5680,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "ad-object-mass-deletion-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1485"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1531"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1070"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6480,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "question": "A bulk or protected Active Directory deletion was found (see the findings comments). What next? Containing isolates this host: if it is a domain controller, logons for the domain stop, so choose it only if the deletion tooling ran on it; otherwise open a case, disable the deleting account and restore the objects.",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 7280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8880,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 8080,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6480,
+          "y": 910
+        },
+        "inputs": {
+          "tag": "ad-object-deletion-alert-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 6010
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "not_windows_note",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ad_deletions",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "mass_deletions",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "protected_deletions",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "deletion_tools",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "recycle_bin",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sec_dir",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sec_acct",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "sec_procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "ps_blocks",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "domain_role",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sec_dir",
+        "target": "ep_dir_objects"
+      },
+      {
+        "source": "sec_acct",
+        "target": "ep_cleared"
+      },
+      {
+        "source": "ep_dir_objects",
+        "target": "ep_deleted"
+      },
+      {
+        "source": "ep_acct_deleted",
+        "target": "ep_deleted"
+      },
+      {
+        "source": "ep_deleted",
+        "target": "ep_by_person"
+      },
+      {
+        "source": "ep_prot_class",
+        "target": "ep_protected_obj"
+      },
+      {
+        "source": "ep_prot_place",
+        "target": "ep_protected_obj"
+      },
+      {
+        "source": "ep_prot_tree",
+        "target": "ep_protected_obj"
+      },
+      {
+        "source": "ep_protected_obj",
+        "target": "ep_protected"
+      },
+      {
+        "source": "ep_lifetime",
+        "target": "ep_protected"
+      },
+      {
+        "source": "sec_acct",
+        "target": "ep_acct_deleted_w1"
+      },
+      {
+        "source": "sec_acct",
+        "target": "ep_acct_deleted_w2"
+      },
+      {
+        "source": "sec_acct",
+        "target": "ep_acct_deleted_w3"
+      },
+      {
+        "source": "sec_acct",
+        "target": "ep_acct_deleted_w4"
+      },
+      {
+        "source": "sec_acct",
+        "target": "ep_acct_deleted_w5"
+      },
+      {
+        "source": "sec_acct",
+        "target": "ep_acct_deleted_w6"
+      },
+      {
+        "source": "sec_acct",
+        "target": "ep_acct_deleted_w7"
+      },
+      {
+        "source": "sec_acct",
+        "target": "ep_acct_deleted_w8"
+      },
+      {
+        "source": "sec_acct",
+        "target": "ep_acct_deleted_w9"
+      },
+      {
+        "source": "ep_acct_deleted_w1",
+        "target": "ep_acct_deleted_m1_1"
+      },
+      {
+        "source": "ep_acct_deleted_w2",
+        "target": "ep_acct_deleted_m1_1"
+      },
+      {
+        "source": "ep_acct_deleted_w3",
+        "target": "ep_acct_deleted_m1_1"
+      },
+      {
+        "source": "ep_acct_deleted_w4",
+        "target": "ep_acct_deleted_m1_1"
+      },
+      {
+        "source": "ep_acct_deleted_w5",
+        "target": "ep_acct_deleted_m1_2"
+      },
+      {
+        "source": "ep_acct_deleted_w6",
+        "target": "ep_acct_deleted_m1_2"
+      },
+      {
+        "source": "ep_acct_deleted_w7",
+        "target": "ep_acct_deleted_m1_2"
+      },
+      {
+        "source": "ep_acct_deleted_w8",
+        "target": "ep_acct_deleted_m1_2"
+      },
+      {
+        "source": "ep_acct_deleted_w9",
+        "target": "ep_acct_deleted_m1_3"
+      },
+      {
+        "source": "ep_acct_deleted_m1_1",
+        "target": "ep_acct_deleted"
+      },
+      {
+        "source": "ep_acct_deleted_m1_2",
+        "target": "ep_acct_deleted"
+      },
+      {
+        "source": "ep_acct_deleted_m1_3",
+        "target": "ep_acct_deleted"
+      },
+      {
+        "source": "sec_dir",
+        "target": "ep_prot_class_w1"
+      },
+      {
+        "source": "sec_dir",
+        "target": "ep_prot_class_w2"
+      },
+      {
+        "source": "sec_dir",
+        "target": "ep_prot_class_w3"
+      },
+      {
+        "source": "sec_dir",
+        "target": "ep_prot_class_w4"
+      },
+      {
+        "source": "sec_dir",
+        "target": "ep_prot_class_w5"
+      },
+      {
+        "source": "sec_dir",
+        "target": "ep_prot_class_w6"
+      },
+      {
+        "source": "ep_prot_class_w1",
+        "target": "ep_prot_class_m1_1"
+      },
+      {
+        "source": "ep_prot_class_w2",
+        "target": "ep_prot_class_m1_1"
+      },
+      {
+        "source": "ep_prot_class_w3",
+        "target": "ep_prot_class_m1_1"
+      },
+      {
+        "source": "ep_prot_class_w4",
+        "target": "ep_prot_class_m1_1"
+      },
+      {
+        "source": "ep_prot_class_w5",
+        "target": "ep_prot_class_m1_2"
+      },
+      {
+        "source": "ep_prot_class_w6",
+        "target": "ep_prot_class_m1_2"
+      },
+      {
+        "source": "ep_prot_class_m1_1",
+        "target": "ep_prot_class"
+      },
+      {
+        "source": "ep_prot_class_m1_2",
+        "target": "ep_prot_class"
+      },
+      {
+        "source": "sec_dir",
+        "target": "ep_prot_place_w1"
+      },
+      {
+        "source": "sec_dir",
+        "target": "ep_prot_place_w2"
+      },
+      {
+        "source": "sec_dir",
+        "target": "ep_prot_place_w3"
+      },
+      {
+        "source": "ep_prot_place_w1",
+        "target": "ep_prot_place"
+      },
+      {
+        "source": "ep_prot_place_w2",
+        "target": "ep_prot_place"
+      },
+      {
+        "source": "ep_prot_place_w3",
+        "target": "ep_prot_place"
+      },
+      {
+        "source": "sec_dir",
+        "target": "ep_prot_tree_w1"
+      },
+      {
+        "source": "sec_dir",
+        "target": "ep_prot_tree_w2"
+      },
+      {
+        "source": "ep_prot_tree_w1",
+        "target": "ep_prot_tree"
+      },
+      {
+        "source": "ep_prot_tree_w2",
+        "target": "ep_prot_tree"
+      },
+      {
+        "source": "sec_acct",
+        "target": "ep_lifetime_w1"
+      },
+      {
+        "source": "sec_acct",
+        "target": "ep_lifetime_w2"
+      },
+      {
+        "source": "ep_lifetime_w1",
+        "target": "ep_lifetime"
+      },
+      {
+        "source": "ep_lifetime_w2",
+        "target": "ep_lifetime"
+      },
+      {
+        "source": "sec_procs",
+        "target": "ep_cmd_tool_w1"
+      },
+      {
+        "source": "sec_procs",
+        "target": "ep_cmd_tool_w2"
+      },
+      {
+        "source": "sec_procs",
+        "target": "ep_cmd_tool_w3"
+      },
+      {
+        "source": "sec_procs",
+        "target": "ep_cmd_tool_w4"
+      },
+      {
+        "source": "ep_cmd_tool_w1",
+        "target": "ep_cmd_tool"
+      },
+      {
+        "source": "ep_cmd_tool_w2",
+        "target": "ep_cmd_tool"
+      },
+      {
+        "source": "ep_cmd_tool_w3",
+        "target": "ep_cmd_tool"
+      },
+      {
+        "source": "ep_cmd_tool_w4",
+        "target": "ep_cmd_tool"
+      },
+      {
+        "source": "ep_cmd_tool",
+        "target": "ep_cmd_mass_w1"
+      },
+      {
+        "source": "ep_cmd_tool",
+        "target": "ep_cmd_mass_w2"
+      },
+      {
+        "source": "ep_cmd_tool",
+        "target": "ep_cmd_mass_w3"
+      },
+      {
+        "source": "ep_cmd_tool",
+        "target": "ep_cmd_mass_w4"
+      },
+      {
+        "source": "ep_cmd_tool",
+        "target": "ep_cmd_mass_w5"
+      },
+      {
+        "source": "ep_cmd_tool",
+        "target": "ep_cmd_mass_w6"
+      },
+      {
+        "source": "ep_cmd_tool",
+        "target": "ep_cmd_mass_w7"
+      },
+      {
+        "source": "ep_cmd_tool",
+        "target": "ep_cmd_mass_w8"
+      },
+      {
+        "source": "ep_cmd_tool",
+        "target": "ep_cmd_mass_w9"
+      },
+      {
+        "source": "ep_cmd_tool",
+        "target": "ep_cmd_mass_w10"
+      },
+      {
+        "source": "ep_cmd_tool",
+        "target": "ep_cmd_mass_w11"
+      },
+      {
+        "source": "ep_cmd_mass_w1",
+        "target": "ep_cmd_mass_m1_1"
+      },
+      {
+        "source": "ep_cmd_mass_w2",
+        "target": "ep_cmd_mass_m1_1"
+      },
+      {
+        "source": "ep_cmd_mass_w3",
+        "target": "ep_cmd_mass_m1_1"
+      },
+      {
+        "source": "ep_cmd_mass_w4",
+        "target": "ep_cmd_mass_m1_1"
+      },
+      {
+        "source": "ep_cmd_mass_w5",
+        "target": "ep_cmd_mass_m1_2"
+      },
+      {
+        "source": "ep_cmd_mass_w6",
+        "target": "ep_cmd_mass_m1_2"
+      },
+      {
+        "source": "ep_cmd_mass_w7",
+        "target": "ep_cmd_mass_m1_2"
+      },
+      {
+        "source": "ep_cmd_mass_w8",
+        "target": "ep_cmd_mass_m1_2"
+      },
+      {
+        "source": "ep_cmd_mass_w9",
+        "target": "ep_cmd_mass_m1_3"
+      },
+      {
+        "source": "ep_cmd_mass_w10",
+        "target": "ep_cmd_mass_m1_3"
+      },
+      {
+        "source": "ep_cmd_mass_w11",
+        "target": "ep_cmd_mass_m1_3"
+      },
+      {
+        "source": "ep_cmd_mass_m1_1",
+        "target": "ep_cmd_mass"
+      },
+      {
+        "source": "ep_cmd_mass_m1_2",
+        "target": "ep_cmd_mass"
+      },
+      {
+        "source": "ep_cmd_mass_m1_3",
+        "target": "ep_cmd_mass"
+      },
+      {
+        "source": "ep_cmd_mass",
+        "target": "ep_cmd_r1"
+      },
+      {
+        "source": "ep_cmd_r1",
+        "target": "ep_cmd_r2"
+      },
+      {
+        "source": "ep_cmd_r2",
+        "target": "ep_cmd_r3"
+      },
+      {
+        "source": "ep_cmd_r3",
+        "target": "ep_cmd"
+      },
+      {
+        "source": "ps_blocks",
+        "target": "ps_bulk_tool_w1"
+      },
+      {
+        "source": "ps_blocks",
+        "target": "ps_bulk_tool_w2"
+      },
+      {
+        "source": "ps_blocks",
+        "target": "ps_bulk_tool_w3"
+      },
+      {
+        "source": "ps_blocks",
+        "target": "ps_bulk_tool_w4"
+      },
+      {
+        "source": "ps_bulk_tool_w1",
+        "target": "ps_bulk_tool"
+      },
+      {
+        "source": "ps_bulk_tool_w2",
+        "target": "ps_bulk_tool"
+      },
+      {
+        "source": "ps_bulk_tool_w3",
+        "target": "ps_bulk_tool"
+      },
+      {
+        "source": "ps_bulk_tool_w4",
+        "target": "ps_bulk_tool"
+      },
+      {
+        "source": "ps_bulk_tool",
+        "target": "ps_bulk_mass_w1"
+      },
+      {
+        "source": "ps_bulk_tool",
+        "target": "ps_bulk_mass_w2"
+      },
+      {
+        "source": "ps_bulk_tool",
+        "target": "ps_bulk_mass_w3"
+      },
+      {
+        "source": "ps_bulk_tool",
+        "target": "ps_bulk_mass_w4"
+      },
+      {
+        "source": "ps_bulk_tool",
+        "target": "ps_bulk_mass_w5"
+      },
+      {
+        "source": "ps_bulk_tool",
+        "target": "ps_bulk_mass_w6"
+      },
+      {
+        "source": "ps_bulk_tool",
+        "target": "ps_bulk_mass_w7"
+      },
+      {
+        "source": "ps_bulk_tool",
+        "target": "ps_bulk_mass_w8"
+      },
+      {
+        "source": "ps_bulk_tool",
+        "target": "ps_bulk_mass_w9"
+      },
+      {
+        "source": "ps_bulk_tool",
+        "target": "ps_bulk_mass_w10"
+      },
+      {
+        "source": "ps_bulk_tool",
+        "target": "ps_bulk_mass_w11"
+      },
+      {
+        "source": "ps_bulk_mass_w1",
+        "target": "ps_bulk_mass_m1_1"
+      },
+      {
+        "source": "ps_bulk_mass_w2",
+        "target": "ps_bulk_mass_m1_1"
+      },
+      {
+        "source": "ps_bulk_mass_w3",
+        "target": "ps_bulk_mass_m1_1"
+      },
+      {
+        "source": "ps_bulk_mass_w4",
+        "target": "ps_bulk_mass_m1_1"
+      },
+      {
+        "source": "ps_bulk_mass_w5",
+        "target": "ps_bulk_mass_m1_2"
+      },
+      {
+        "source": "ps_bulk_mass_w6",
+        "target": "ps_bulk_mass_m1_2"
+      },
+      {
+        "source": "ps_bulk_mass_w7",
+        "target": "ps_bulk_mass_m1_2"
+      },
+      {
+        "source": "ps_bulk_mass_w8",
+        "target": "ps_bulk_mass_m1_2"
+      },
+      {
+        "source": "ps_bulk_mass_w9",
+        "target": "ps_bulk_mass_m1_3"
+      },
+      {
+        "source": "ps_bulk_mass_w10",
+        "target": "ps_bulk_mass_m1_3"
+      },
+      {
+        "source": "ps_bulk_mass_w11",
+        "target": "ps_bulk_mass_m1_3"
+      },
+      {
+        "source": "ps_bulk_mass_m1_1",
+        "target": "ps_bulk_mass"
+      },
+      {
+        "source": "ps_bulk_mass_m1_2",
+        "target": "ps_bulk_mass"
+      },
+      {
+        "source": "ps_bulk_mass_m1_3",
+        "target": "ps_bulk_mass"
+      },
+      {
+        "source": "ps_bulk_mass",
+        "target": "ps_bulk_r1"
+      },
+      {
+        "source": "ps_bulk_r1",
+        "target": "ps_bulk_r2"
+      },
+      {
+        "source": "ps_bulk_r2",
+        "target": "ps_bulk_r3"
+      },
+      {
+        "source": "ps_bulk_r3",
+        "target": "ps_bulk"
+      },
+      {
+        "source": "mass_deletions",
+        "target": "siem_mass_n"
+      },
+      {
+        "source": "siem_mass_n",
+        "target": "siem_mass"
+      },
+      {
+        "source": "ad_deletions",
+        "target": "siem_bulk_n"
+      },
+      {
+        "source": "siem_bulk_n",
+        "target": "siem_bulk"
+      },
+      {
+        "source": "is_windows",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_windows",
+        "target": "endpoint_text",
+        "branch": "true"
+      },
+      {
+        "source": "endpoint_text",
+        "target": "endpoint"
+      },
+      {
+        "source": "is_windows",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "ad_deletions",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "mass_deletions",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "protected_deletions",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "deletion_tools",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "recycle_bin",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sec_dir",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sec_acct",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sec_procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ps_blocks",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "domain_role",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      }
+    ]
+  }
+}
