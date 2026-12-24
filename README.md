@@ -75,6 +75,11 @@ with no template yet holds a `README.md` saying what belongs there.
   (`{"node": "collect_pslist_1", "path": "results"}`).
 - `needs_entities` (optional): `user` and/or `cve`, values an alert can't fill that the analyst types in before running it.
   CoPilot works out the rest from the blocks (whether it needs Shuffle, and which Shuffle apps).
+- `detections` (optional): the alerts this playbook is about, for a playbook built for one attack:
+  `{"alert_titles": ["\\bmimikatz\\b"], "event_ids": ["1"]}`. CoPilot then suggests it only on alerts whose title matches one
+  of `alert_titles` (regular expressions, upper and lower case alike), first among the templates that fit; `event_ids` puts
+  the one the title's event ID names first. Without it, a template is suggested by the alert's host, values and vendor.
+  A rule must be bounded: write `.{0,64}?` and `\\w{0,16}`, never `*` or `+`. At most 40 rules of 400 characters.
 - `tags`: `scenario:<windows|linux|edr|network|email-identity|general|other>` decides the Library group a template is listed
   in; `vendor:<name>` lets CoPilot suggest it for that vendor's alerts.
 - [`schema/template.schema.json`](schema/template.schema.json) is the JSON Schema of the top level.
@@ -225,7 +230,7 @@ Sub-playbook blocks may name only templates (`"playbook": "template:<slug>"`), n
 <!-- linux-attack-playbooks:start -->
 ## Linux attack playbooks
 
-87 playbooks, one per attack as Tetragon or the Linux logs reveal it:
+91 playbooks, one per attack as Tetragon or the Linux logs reveal it:
 
 - [`linux/auditd/suspicious-execve`](linux/auditd/suspicious-execve/): Suspicious commands on Linux without Tetragon (auditd execve, sudo, history)
 - [`linux/auth/account-changes`](linux/auth/account-changes/): Linux accounts and groups changed (useradd, usermod, passwd, sudo, FIM)
@@ -243,8 +248,11 @@ Sub-playbook blocks may name only templates (`"playbook": "template:<slug>"`), n
 - [`linux/firewall/rules-flushed`](linux/firewall/rules-flushed/): Linux: host firewall flushed or opened (iptables, nftables, ufw, firewalld)
 - [`linux/hosting/webmin-cpanel-abuse`](linux/hosting/webmin-cpanel-abuse/): Linux: Webmin or cPanel hosting panel abused (logins, commands, spawned shells)
 - [`linux/kubernetes/api-audit`](linux/kubernetes/api-audit/): Linux: Kubernetes API abuse in the audit log (secrets, exec, bad pods, admin)
+- [`linux/lateral-movement/tmux-screen-hijack`](linux/lateral-movement/tmux-screen-hijack/): Hijacked tmux or screen session on Linux (sudo, auditd, history)
 - [`linux/ldap/slapd-abuse`](linux/ldap/slapd-abuse/): OpenLDAP slapd abuse: anonymous binds, password spray, hash dump, admin changes
 - [`linux/mail/mail-relay-abuse`](linux/mail/mail-relay-abuse/): Linux mail server abused to send spam (Postfix, Exim, Sendmail)
+- [`linux/persistence/binfmt-misc`](linux/persistence/binfmt-misc/): Linux binfmt_misc handler persistence (register, binfmt.d, C flag)
+- [`linux/persistence/core-pattern-abuse`](linux/persistence/core-pattern-abuse/): Linux: kernel.core_pattern abused to run code as root (sysctl, /proc/sys)
 - [`linux/persistence/system-proxy-hijack`](linux/persistence/system-proxy-hijack/): Wazuh file integrity and sudo: Linux system proxy hijacked
 - [`linux/persistence/systemd-user-linger`](linux/persistence/systemd-user-linger/): Linux: per-user systemd units and lingering (systemctl --user, enable-linger)
 - [`linux/proxy/squid-proxy-abuse`](linux/proxy/squid-proxy-abuse/): Linux Squid proxy: payloads from bare IPs, C2 check-ins, tunnels and uploads
@@ -308,6 +316,7 @@ Sub-playbook blocks may name only templates (`"playbook": "template:<slug>"`), n
 - [`linux/wazuh/syscheck-logging-config`](linux/wazuh/syscheck-logging-config/): Wazuh FIM: logging config tampered with (journald, rsyslog, auditd, Wazuh agent)
 - [`linux/wazuh/syscheck-nfs-exports`](linux/wazuh/syscheck-nfs-exports/): Wazuh FIM: NFS exports opened up (/etc/exports, exportfs, mounts)
 - [`linux/wazuh/syscheck-persistence-files`](linux/wazuh/syscheck-persistence-files/): Wazuh file integrity: Linux persistence files changed (cron, systemd, rc)
+- [`linux/wazuh/syscheck-ssh-host-keys`](linux/wazuh/syscheck-ssh-host-keys/): Wazuh FIM: SSH host keys or sshd replaced (ssh_host keys, HostKey, sshd binary)
 - [`linux/wazuh/syscheck-suid-created`](linux/wazuh/syscheck-suid-created/): Wazuh file integrity: new setuid or setgid files and capabilities on Linux
 - [`linux/wazuh/syscheck-system-binaries`](linux/wazuh/syscheck-system-binaries/): Wazuh file integrity: Linux system binaries replaced (trojaned tools, ld.so)
 - [`linux/wazuh/syscheck-web-root`](linux/wazuh/syscheck-web-root/): Wazuh file integrity: web shell or defacement in a Linux web root

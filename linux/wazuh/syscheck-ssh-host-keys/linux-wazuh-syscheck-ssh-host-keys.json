@@ -1,0 +1,3860 @@
+{
+  "schema_version": 1,
+  "slug": "linux-wazuh-syscheck-ssh-host-keys",
+  "name": "Wazuh FIM: SSH host keys or sshd replaced (ssh_host keys, HostKey, sshd binary)",
+  "description": "Use it on a Wazuh file integrity alert for /etc/ssh/ssh_host_*_key, sshd_config or /usr/sbin/sshd, or rootcheck's trojaned sshd, on a Linux host without Tetragon. It searches the host's last 7 days in Wazuh for HostKey lines naming a staging folder, host keys and sshd written by a download, a copy or a staging program, the changes of sshd's files, the openssh package runs and key regenerations that explain them, and host key errors; reads the HostKey lines sshd uses, host keys and sshd made immutable, the running sshd processes and the libraries they load, the host's logs and its shell history; looks up sshd programs running from elsewhere in VirusTotal; and lists the host's earlier cases. It posts the findings and what to do next, then: any evidence tags the alert, moves it to In progress and asks you to contain the host and open a case, open a case only, or close it as benign; none tags it reviewed. Containing the host asks you first, then waits for an approval and runs as the approver. Rename the Search events blocks' source if this customer's Wazuh event source has another name.",
+  "tags": [
+    "endpoint",
+    "hunt",
+    "enrichment",
+    "response",
+    "containment",
+    "prompt",
+    "case",
+    "scenario:linux"
+  ],
+  "detections": {
+    "alert_titles": [
+      "\\bintegrity checksum changed\\b",
+      "\\bfile added to the system\\b",
+      "\\bfile deleted\\b",
+      "\\bssh_host_\\w{0,16}key\\b",
+      "\\bssh host keys?\\b.{0,64}?\\b(changed|modified|replaced|added|deleted|regenerated)\\b",
+      "\\bHostKey\\b",
+      "\\btrojaned version of file\\b.{0,64}?\\bsshd\\b",
+      "\\bsshd\\b.{0,64}?\\b(binary|executable)\\b.{0,64}?\\b(changed|modified|replaced|tampered)\\b",
+      "\\bT1554\\b"
+    ]
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "has_host",
+        "type": "decision",
+        "position": {
+          "x": 80,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "entity": "host"
+          },
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "host_info",
+        "type": "agent_info",
+        "position": {
+          "x": 480,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "not_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_windows",
+        "type": "decision",
+        "position": {
+          "x": 880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "Windows"
+        }
+      },
+      {
+        "id": "is_linux",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "not_contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "is_mac",
+        "type": "decision",
+        "position": {
+          "x": 1280,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "host_info",
+            "path": "os"
+          },
+          "operator": "contains",
+          "compare": "mac"
+        }
+      },
+      {
+        "id": "not_linux",
+        "type": "join",
+        "position": {
+          "x": 1680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "not_linux_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 2080,
+          "y": 60
+        },
+        "inputs": {
+          "body": "The alert's host isn't a Linux host, so this playbook read nothing from it: it reads Linux events and artifacts (posted via a playbook)."
+        }
+      },
+      {
+        "id": "hostkey_config_odd",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 230
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*syscheck* AND syscheck_path:(\\/etc\\/ssh\\/sshd_config OR \\/etc\\/ssh\\/sshd_config.d\\/*) AND syscheck_diff:(*HostKey?\\/tmp\\/* OR *HostKey?\\/dev\\/shm\\/* OR *HostKey?\\/var\\/tmp\\/* OR *HostKey?\\/home\\/* OR *HostKey?\\/root\\/* OR *HostKey?\\/run\\/user\\/* OR *HostKey?\\/var\\/www\\/* OR *HostCertificate?\\/tmp\\/* OR *HostCertificate?\\/dev\\/shm\\/* OR *HostCertificate?\\/var\\/tmp\\/* OR *HostCertificate?\\/home\\/* OR *HostCertificate?\\/root\\/* OR *HostCertificate?\\/run\\/user\\/* OR *HostCertificate?\\/var\\/www\\/*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "writer",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 400
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(rule_groups:*syscheck* AND syscheck_path:\\/etc\\/ssh\\/ssh_host_* AND syscheck_audit_process_name:(*\\/curl OR *\\/wget OR *\\/scp OR *\\/sftp OR *\\/nc OR *\\/ncat OR *\\/socat OR *\\/base64 OR *\\/xxd OR *\\/dd OR *\\/tee OR *\\/openssl OR \\/tmp\\/* OR \\/dev\\/shm\\/* OR \\/var\\/tmp\\/*)) OR (rule_groups:*syscheck* AND syscheck_path:(\\/usr\\/sbin\\/sshd OR \\/usr\\/lib\\/openssh\\/* OR \\/usr\\/libexec\\/openssh\\/*) AND syscheck_audit_process_name:(*\\/curl OR *\\/wget OR *\\/scp OR *\\/sftp OR *\\/nc OR *\\/ncat OR *\\/socat OR *\\/base64 OR *\\/xxd OR *\\/dd OR *\\/tee OR *\\/openssl OR *\\/cp OR *\\/mv OR *\\/install OR *\\/ld OR *\\/ld.bfd OR *\\/ld.gold OR *\\/collect2 OR \\/tmp\\/* OR \\/dev\\/shm\\/* OR \\/var\\/tmp\\/*)) OR (decoder_name:rootcheck AND data_title:(Trojaned* AND *sshd*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ssh_fim",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 570
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "rule_groups:*syscheck* AND (syscheck_path:\\/etc\\/ssh\\/ssh_host_* OR syscheck_path:(\\/usr\\/sbin\\/sshd OR \\/usr\\/lib\\/openssh\\/* OR \\/usr\\/libexec\\/openssh\\/*) OR syscheck_path:(\\/etc\\/ssh\\/sshd_config OR \\/etc\\/ssh\\/sshd_config.d\\/*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "explain",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 740
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "(decoder_name:dpkg-decoder AND data_package:openssh*) OR (rule_groups:(*yum* OR *rpm* OR *dnf*) AND full_log:*openssh*) OR (decoder_name:sudo AND data_command:(*ssh\\-keygen* OR *dpkg\\-reconfigure?openssh* OR *ssh_host_* OR *sshd_config*))",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "ssh_key_errors",
+        "type": "event_search",
+        "position": {
+          "x": 1680,
+          "y": 910
+        },
+        "inputs": {
+          "source_name": "Wazuh",
+          "query": "full_log:(*Could?not?load?host?key* OR *REMOTE?HOST?IDENTIFICATION?HAS?CHANGED* OR *Host?key?verification?failed* OR *Offending?ECDSA?key* OR *Offending?RSA?key* OR *Offending?ED25519?key*)",
+          "timerange": "7d",
+          "phrase": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "hostkey_lines",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1080
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogGrep",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/etc/ssh/{sshd_config,sshd_config.d/*}\"}, {\"key\": \"GrepRegex\", \"value\": \"(?i)^\\\\s*(hostkey|hostcertificate)(\\\\s|=)\"}, {\"key\": \"WhitelistRegex\", \"value\": \"^\\\\s*#\"}]}"
+        }
+      },
+      {
+        "id": "hostkey_all",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "hostkey_lines",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "hk_outside_etc",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "hostkey_lines",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "/etc/ssh/"
+        }
+      },
+      {
+        "id": "hk_hidden",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "hostkey_lines",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/etc/ssh/."
+        }
+      },
+      {
+        "id": "hk_staged_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "hostkey_lines",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/tmp/"
+        }
+      },
+      {
+        "id": "hk_staged_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "hostkey_lines",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "hk_staged_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "hostkey_lines",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/var/tmp/"
+        }
+      },
+      {
+        "id": "hk_staged_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "hostkey_lines",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/home/"
+        }
+      },
+      {
+        "id": "hk_staged_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "hostkey_lines",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/var/www/"
+        }
+      },
+      {
+        "id": "hk_staged_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "hk_staged_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hk_staged_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hk_staged_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hk_staged_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hk_staged_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "hk_staged_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hk_staged",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "hk_staged_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hk_staged_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "odd_hostkey",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "hk_outside_etc",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hk_hidden",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hk_staged",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "immutable",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1250
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Forensics.ImmutableFiles",
+          "parameters": "{\"env\": [{\"key\": \"SearchFilesGlob\", \"value\": \"/{etc/ssh/ssh_host_*,etc/ssh/sshd_config,usr/sbin/sshd,usr/lib/openssh/*,usr/libexec/openssh/*}\"}]}"
+        }
+      },
+      {
+        "id": "immutable_files",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "immutable",
+            "path": "results"
+          },
+          "field": "OSPath",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "sshd_procs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1420
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Pslist",
+          "parameters": "{\"env\": [{\"key\": \"processRegex\", \"value\": \"^sshd\"}]}"
+        }
+      },
+      {
+        "id": "sshd_exe_1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_procs",
+            "path": "results"
+          },
+          "field": "Exe",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "sshd_exe_2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_exe_1",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "/usr/sbin/sshd"
+        }
+      },
+      {
+        "id": "sshd_exe_3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_exe_2",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "/usr/lib/openssh/"
+        }
+      },
+      {
+        "id": "sshd_elsewhere",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 230
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_exe_3",
+            "path": "items"
+          },
+          "field": "Exe",
+          "operator": "not_contains",
+          "compare": "/usr/libexec/openssh/"
+        }
+      },
+      {
+        "id": "rogue_args_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": " -h "
+        }
+      },
+      {
+        "id": "rogue_args_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": " -f /tmp/"
+        }
+      },
+      {
+        "id": "rogue_args_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": " -f /dev/shm/"
+        }
+      },
+      {
+        "id": "rogue_args_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": " -f /var/tmp/"
+        }
+      },
+      {
+        "id": "rogue_args_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_procs",
+            "path": "results"
+          },
+          "field": "CommandLine",
+          "operator": "contains",
+          "compare": " -f /home/"
+        }
+      },
+      {
+        "id": "rogue_args_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "rogue_args_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "rogue_args_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "rogue_args_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "rogue_args_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "rogue_args_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "rogue_args_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "rogue_args",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "rogue_args_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "rogue_args_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "rogue_sshd",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 60
+        },
+        "inputs": {
+          "source1": {
+            "node": "sshd_elsewhere",
+            "path": "items"
+          },
+          "source2": {
+            "node": "rogue_args",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "rogue_hashes",
+        "type": "filter",
+        "position": {
+          "x": 4080,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "rogue_sshd",
+            "path": "items"
+          },
+          "field": "Hash.SHA256",
+          "operator": "is_present",
+          "compare": ""
+        }
+      },
+      {
+        "id": "rogue_vt",
+        "type": "virustotal_ioc",
+        "position": {
+          "x": 4480,
+          "y": 60
+        },
+        "inputs": {
+          "ioc": {
+            "item": "Hash.SHA256"
+          }
+        },
+        "foreach": {
+          "node": "rogue_hashes",
+          "path": "items"
+        }
+      },
+      {
+        "id": "rogue_malicious",
+        "type": "filter",
+        "position": {
+          "x": 4880,
+          "y": 60
+        },
+        "inputs": {
+          "source": {
+            "node": "rogue_vt",
+            "path": "items"
+          },
+          "field": "last_analysis_stats.malicious",
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "sshd_maps",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1590
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.Maps",
+          "parameters": "{\"env\": [{\"key\": \"processRegex\", \"value\": \"^sshd\"}]}"
+        }
+      },
+      {
+        "id": "sshd_libs_staged_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_maps",
+            "path": "results"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": "/tmp/"
+        }
+      },
+      {
+        "id": "sshd_libs_staged_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_maps",
+            "path": "results"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "sshd_libs_staged_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "sshd_maps",
+            "path": "results"
+          },
+          "field": "Filename",
+          "operator": "contains",
+          "compare": "/var/tmp/"
+        }
+      },
+      {
+        "id": "sshd_libs_staged",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "sshd_libs_staged_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "sshd_libs_staged_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "sshd_libs_staged_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "ssh_logs",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1760
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.LogHunter",
+          "parameters": "{\"env\": [{\"key\": \"SearchRegex\", \"value\": \"(Could not load host key|REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed|Offending \\\\S+ key|COMMAND=.*(ssh_host_|/usr/sbin/sshd|sshd_config|ssh-keygen|dpkg-reconfigure openssh)|(install|upgrade|configure|status installed) openssh-server|Creating SSH2 \\\\S+ key|Generating public/private \\\\S+ key pair|cc_ssh|ssh-keygen)\"}]}"
+        }
+      },
+      {
+        "id": "log_key_errors_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "ssh_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "Could not load host key"
+        }
+      },
+      {
+        "id": "log_key_errors_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "ssh_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "REMOTE HOST IDENTIFICATION"
+        }
+      },
+      {
+        "id": "log_key_errors_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "ssh_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "Host key verification failed"
+        }
+      },
+      {
+        "id": "log_key_errors_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3800
+        },
+        "inputs": {
+          "source": {
+            "node": "ssh_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "Offending "
+        }
+      },
+      {
+        "id": "log_key_errors",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1080
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_key_errors_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_key_errors_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_key_errors_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_key_errors_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_regen_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 3970
+        },
+        "inputs": {
+          "source": {
+            "node": "ssh_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "openssh-server"
+        }
+      },
+      {
+        "id": "log_regen_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4140
+        },
+        "inputs": {
+          "source": {
+            "node": "ssh_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "Creating SSH2"
+        }
+      },
+      {
+        "id": "log_regen_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4310
+        },
+        "inputs": {
+          "source": {
+            "node": "ssh_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "Generating public/private"
+        }
+      },
+      {
+        "id": "log_regen_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4480
+        },
+        "inputs": {
+          "source": {
+            "node": "ssh_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "cc_ssh"
+        }
+      },
+      {
+        "id": "log_regen_w5",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4650
+        },
+        "inputs": {
+          "source": {
+            "node": "ssh_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "ssh-keygen"
+        }
+      },
+      {
+        "id": "log_regen_w6",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4820
+        },
+        "inputs": {
+          "source": {
+            "node": "ssh_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "dpkg-reconfigure"
+        }
+      },
+      {
+        "id": "log_regen_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1250
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_regen_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_regen_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_regen_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_regen_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_regen_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 1420
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_regen_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_regen_w6",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_regen",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 570
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_regen_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_regen_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_sudo",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 4990
+        },
+        "inputs": {
+          "source": {
+            "node": "ssh_logs",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "COMMAND="
+        }
+      },
+      {
+        "id": "log_sudo_target_w1",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "log_sudo",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "ssh_host_"
+        }
+      },
+      {
+        "id": "log_sudo_target_w2",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "log_sudo",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/usr/sbin/sshd"
+        }
+      },
+      {
+        "id": "log_sudo_target_w3",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "log_sudo",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/usr/lib/openssh/"
+        }
+      },
+      {
+        "id": "log_sudo_target_w4",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "log_sudo",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/usr/libexec/openssh/"
+        }
+      },
+      {
+        "id": "log_sudo_target",
+        "type": "merge",
+        "position": {
+          "x": 2880,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_sudo_target_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_sudo_target_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_sudo_target_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_sudo_target_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_fetch_w1",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 400
+        },
+        "inputs": {
+          "source": {
+            "node": "log_sudo_target",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "curl "
+        }
+      },
+      {
+        "id": "log_fetch_w2",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "log_sudo_target",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "wget "
+        }
+      },
+      {
+        "id": "log_fetch_w3",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 740
+        },
+        "inputs": {
+          "source": {
+            "node": "log_sudo_target",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "scp "
+        }
+      },
+      {
+        "id": "log_fetch_w4",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "log_sudo_target",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "base64 "
+        }
+      },
+      {
+        "id": "log_fetch_w5",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "log_sudo_target",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "xxd "
+        }
+      },
+      {
+        "id": "log_fetch_w6",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "log_sudo_target",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "socat "
+        }
+      },
+      {
+        "id": "log_fetch_w7",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "log_sudo_target",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "log_fetch_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_fetch_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_fetch_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_fetch_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "log_fetch_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_fetch_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_fetch_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_fetch_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "log_fetch_w7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_fetch",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_fetch_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_fetch_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "log_nc",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "log_sudo_target",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "nc "
+        }
+      },
+      {
+        "id": "log_nc_real",
+        "type": "filter",
+        "position": {
+          "x": 3680,
+          "y": 570
+        },
+        "inputs": {
+          "source": {
+            "node": "log_nc",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "sync "
+        }
+      },
+      {
+        "id": "log_strong",
+        "type": "merge",
+        "position": {
+          "x": 4480,
+          "y": 230
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_fetch",
+            "path": "items"
+          },
+          "source2": {
+            "node": "log_nc_real",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "history",
+        "type": "velociraptor_collect",
+        "position": {
+          "x": 1680,
+          "y": 1930
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "artifact_name": "Linux.Sys.BashHistory",
+          "parameters": "{\"env\": [{\"key\": \"TargetGlob\", \"value\": \"/{root,home/*,var/www,tmp,var/tmp,dev/shm}/.*_history\"}, {\"key\": \"SearchRegex\", \"value\": \"(?i)(ssh_host_|hostkey|hostcertificate|/usr/sbin/sshd|/usr/lib/openssh/|sshd_config|ssh-keygen|chattr)\"}]}"
+        }
+      },
+      {
+        "id": "hist_target_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5160
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "ssh_host_"
+        }
+      },
+      {
+        "id": "hist_target_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5330
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/usr/sbin/sshd"
+        }
+      },
+      {
+        "id": "hist_target_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5500
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/usr/lib/openssh/"
+        }
+      },
+      {
+        "id": "hist_target_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5670
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/usr/libexec/openssh/"
+        }
+      },
+      {
+        "id": "hist_target",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_target_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_target_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_target_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_target_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_fetch_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 910
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_target",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "curl "
+        }
+      },
+      {
+        "id": "hist_fetch_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1080
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_target",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "wget "
+        }
+      },
+      {
+        "id": "hist_fetch_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1250
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_target",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "scp "
+        }
+      },
+      {
+        "id": "hist_fetch_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1420
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_target",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "base64 "
+        }
+      },
+      {
+        "id": "hist_fetch_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1590
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_target",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "xxd "
+        }
+      },
+      {
+        "id": "hist_fetch_w6",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1760
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_target",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "socat "
+        }
+      },
+      {
+        "id": "hist_fetch_w7",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 1930
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_target",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "hist_fetch_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1760
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_fetch_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_fetch_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_fetch_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_fetch_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_fetch_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 1930
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_fetch_w5",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_fetch_w6",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_fetch_w7",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_fetch",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_fetch_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_fetch_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_chattr",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 5840
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "chattr"
+        }
+      },
+      {
+        "id": "hist_chattr_i",
+        "type": "filter",
+        "position": {
+          "x": 2480,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_chattr",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "+i"
+        }
+      },
+      {
+        "id": "hist_chattr_ssh_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2100
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_chattr_i",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "ssh_host_"
+        }
+      },
+      {
+        "id": "hist_chattr_ssh_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2270
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_chattr_i",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/usr/sbin/sshd"
+        }
+      },
+      {
+        "id": "hist_chattr_ssh_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2440
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_chattr_i",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/usr/lib/openssh/"
+        }
+      },
+      {
+        "id": "hist_chattr_ssh_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_chattr_i",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/usr/libexec/openssh/"
+        }
+      },
+      {
+        "id": "hist_chattr_ssh",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 2100
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_chattr_ssh_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_chattr_ssh_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_chattr_ssh_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_chattr_ssh_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_hostkey_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6010
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "HostKey "
+        }
+      },
+      {
+        "id": "hist_hostkey_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6180
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "HostKey="
+        }
+      },
+      {
+        "id": "hist_hostkey_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6350
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "HostCertificate "
+        }
+      },
+      {
+        "id": "hist_hostkey_w4",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6520
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "HostCertificate="
+        }
+      },
+      {
+        "id": "hist_hostkey",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2610
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_hostkey_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_hostkey_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_hostkey_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_hostkey_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_hostkey_odd_w1",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2780
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_hostkey",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/tmp/"
+        }
+      },
+      {
+        "id": "hist_hostkey_odd_w2",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 2950
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_hostkey",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/dev/shm/"
+        }
+      },
+      {
+        "id": "hist_hostkey_odd_w3",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3120
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_hostkey",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/var/tmp/"
+        }
+      },
+      {
+        "id": "hist_hostkey_odd_w4",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3290
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_hostkey",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/home/"
+        }
+      },
+      {
+        "id": "hist_hostkey_odd_w5",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3460
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_hostkey",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "/var/www/"
+        }
+      },
+      {
+        "id": "hist_hostkey_odd_m1_1",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 2270
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_hostkey_odd_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_hostkey_odd_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_hostkey_odd_w3",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_hostkey_odd_w4",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_hostkey_odd_m1_2",
+        "type": "merge",
+        "position": {
+          "x": 3280,
+          "y": 2440
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_hostkey_odd_w5",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_hostkey_odd",
+        "type": "merge",
+        "position": {
+          "x": 3680,
+          "y": 910
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_hostkey_odd_m1_1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_hostkey_odd_m1_2",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_regen_w1",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6690
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "ssh-keygen -A"
+        }
+      },
+      {
+        "id": "hist_regen_w2",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 6860
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "ssh-keygen -R"
+        }
+      },
+      {
+        "id": "hist_regen_w3",
+        "type": "filter",
+        "position": {
+          "x": 2080,
+          "y": 7030
+        },
+        "inputs": {
+          "source": {
+            "node": "history",
+            "path": "results"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "dpkg-reconfigure openssh"
+        }
+      },
+      {
+        "id": "hist_regen",
+        "type": "merge",
+        "position": {
+          "x": 2480,
+          "y": 2780
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_regen_w1",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_regen_w2",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_regen_w3",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "hist_nc",
+        "type": "filter",
+        "position": {
+          "x": 2880,
+          "y": 3630
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_target",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "contains",
+          "compare": "nc "
+        }
+      },
+      {
+        "id": "hist_nc_real",
+        "type": "filter",
+        "position": {
+          "x": 3280,
+          "y": 2610
+        },
+        "inputs": {
+          "source": {
+            "node": "hist_nc",
+            "path": "items"
+          },
+          "field": "Line",
+          "operator": "not_contains",
+          "compare": "sync "
+        }
+      },
+      {
+        "id": "hist_strong",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "hist_fetch",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_chattr_ssh",
+            "path": "items"
+          },
+          "source3": {
+            "node": "hist_hostkey_odd",
+            "path": "items"
+          },
+          "source4": {
+            "node": "hist_nc_real",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "prior_cases",
+        "type": "host_cases",
+        "position": {
+          "x": 1680,
+          "y": 2100
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          }
+        }
+      },
+      {
+        "id": "findings_text",
+        "type": "format",
+        "position": {
+          "x": 4080,
+          "y": 570
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "SSH host key review (the host keys in /etc/ssh, the `HostKey` lines of `sshd_config`, the sshd binary) on this host, Wazuh over the last 7 days and the host now:\n- `sshd_config` changes adding or removing a `HostKey` or `HostCertificate` line that names /tmp, /dev/shm, /var/tmp, a home folder or a web root, in Wazuh: {{1}}\n- Host keys written by a downloader or decoder (curl, wget, scp, base64, dd) or a program in a staging folder, sshd written by a copy, a download or the linker, or rootcheck finding a trojaned sshd, in Wazuh: {{2}}\n- `HostKey` or `HostCertificate` lines sshd reads now that name a file outside /etc/ssh or a hidden file in it: {{3}}\n- Host keys or the sshd binary made immutable with `chattr +i`, so an upgrade can't put them back: {{4}}\n- sshd processes running from outside /usr/sbin, /usr/lib/openssh and /usr/libexec/openssh, or started with their own host key (`-h`) or a configuration in a staging folder: {{5}}\n- Libraries from /tmp, /dev/shm or /var/tmp mapped into sshd: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "hostkey_config_odd",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value2": {
+            "node": "writer",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value3": {
+            "node": "odd_hostkey",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "immutable_files",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "rogue_sshd",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "sshd_libs_staged",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "findings",
+        "type": "alert_comment",
+        "position": {
+          "x": 4480,
+          "y": 400
+        },
+        "inputs": {
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "context_text",
+        "type": "format",
+        "position": {
+          "x": 4880,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "SSH host key review, the host's logs and what explains a change:\n- sudo lines in the host's logs fetching or decoding a host key or sshd (curl, wget, scp, nc, base64, /dev/shm): {{1}}\n- Shell history lines fetching or decoding a host key or sshd, making them immutable, or setting a `HostKey` in a staging or home folder: {{2}}\n- Changes of the host keys, sshd or `sshd_config` in Wazuh (a package upgrade, a rebuild or `ssh-keygen -A` makes them too): {{3}}\n- openssh package runs, and sudo running `ssh-keygen`, `dpkg-reconfigure` or editing sshd's files, in Wazuh: {{4}}\n- openssh-server installs and upgrades, cloud-init and `ssh-keygen` regenerating keys, in the host's logs: {{5}}\n- sshd unable to load a host key, or OpenSSH clients on this host refusing a changed key, in Wazuh: {{6}}\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "log_strong",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "hist_strong",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "ssh_fim",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value4": {
+            "node": "explain",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          },
+          "value5": {
+            "node": "log_regen",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value6": {
+            "node": "ssh_key_errors",
+            "optional": true,
+            "default": "",
+            "path": "total"
+          }
+        }
+      },
+      {
+        "id": "context",
+        "type": "alert_comment",
+        "position": {
+          "x": 5280,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "context_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "next_steps_text",
+        "type": "format",
+        "position": {
+          "x": 5280,
+          "y": 230
+        },
+        "inputs": {
+          "mode": "text",
+          "template": "Of the sshd programs running from elsewhere, the ones VirusTotal engines flag as malicious: {{1}}. `HostKey` and `HostCertificate` lines in `sshd_config` now: {{2}}. Host key warnings in the host's logs: {{3}}. `ssh-keygen -A`, `ssh-keygen -R` or `dpkg-reconfigure openssh-server` typed in the shell: {{4}}. Earlier cases involving this host: {{5}}.\nA key change at the time of an openssh-server install, a rebuild or `ssh-keygen -A`, with every `HostKey` in /etc/ssh and sshd from the package, is routine: confirm it with the host's owner, tell the clients the new fingerprints and close the alert. If a key or sshd was replaced: (1) keep copies of the host keys, `sshd_config` and sshd's binary with their hashes, and compare the binary with the package's (`dpkg -V openssh-server` or `rpm -V openssh-server`). (2) Reinstall openssh-server from the distribution, remove the odd `HostKey` lines and files (`chattr -i` first), generate new keys with `ssh-keygen -A`, check with `sshd -t` and restart sshd. (3) Anyone who logged in while the attacker's key or sshd served may have had their session read or their password logged: rotate those passwords and the SSH keys used on this host, and publish the new host key fingerprints so clients update `known_hosts` knowingly. (4) Find how root was gained (sudo and sshd lines, web server logs) and search every host for the same key fingerprint, sshd hash and file names.\n(Posted via a playbook.)",
+          "blank": "not available",
+          "value1": {
+            "node": "rogue_malicious",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value2": {
+            "node": "hostkey_all",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value3": {
+            "node": "log_key_errors",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value4": {
+            "node": "hist_regen",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          },
+          "value5": {
+            "node": "prior_cases",
+            "optional": true,
+            "default": "",
+            "path": "count"
+          }
+        }
+      },
+      {
+        "id": "next_steps",
+        "type": "alert_comment",
+        "position": {
+          "x": 5680,
+          "y": 60
+        },
+        "inputs": {
+          "body": {
+            "node": "next_steps_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_any",
+        "type": "join",
+        "position": {
+          "x": 5680,
+          "y": 230
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_signals_1",
+        "type": "merge",
+        "position": {
+          "x": 2080,
+          "y": 7200
+        },
+        "inputs": {
+          "source1": {
+            "node": "hostkey_config_odd",
+            "path": "events"
+          },
+          "source2": {
+            "node": "writer",
+            "path": "events"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 2950
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_1",
+        "type": "decision",
+        "position": {
+          "x": 2480,
+          "y": 3120
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_1",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_2",
+        "type": "merge",
+        "position": {
+          "x": 4080,
+          "y": 740
+        },
+        "inputs": {
+          "source1": {
+            "node": "odd_hostkey",
+            "path": "items"
+          },
+          "source2": {
+            "node": "immutable_files",
+            "path": "items"
+          },
+          "source3": {
+            "node": "rogue_sshd",
+            "path": "items"
+          },
+          "source4": {
+            "node": "sshd_libs_staged",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_2",
+        "type": "decision",
+        "position": {
+          "x": 4480,
+          "y": 740
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_2",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_signals_3",
+        "type": "merge",
+        "position": {
+          "x": 4880,
+          "y": 400
+        },
+        "inputs": {
+          "source1": {
+            "node": "log_strong",
+            "path": "items"
+          },
+          "source2": {
+            "node": "hist_strong",
+            "path": "items"
+          },
+          "dedup": "on"
+        }
+      },
+      {
+        "id": "v_hit_3",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "greater_than",
+          "compare": "0"
+        }
+      },
+      {
+        "id": "v_quiet_3",
+        "type": "decision",
+        "position": {
+          "x": 5280,
+          "y": 570
+        },
+        "inputs": {
+          "value": {
+            "node": "v_signals_3",
+            "path": "count"
+          },
+          "operator": "less_than",
+          "compare": "1"
+        }
+      },
+      {
+        "id": "v_suspicious_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 60
+        },
+        "inputs": {
+          "tag": "ssh-host-key-replacement-suspected"
+        }
+      },
+      {
+        "id": "v_technique_1",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "attack.t1557"
+        }
+      },
+      {
+        "id": "v_technique_2",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "attack.t1098.004"
+        }
+      },
+      {
+        "id": "v_technique_3",
+        "type": "alert_tag",
+        "position": {
+          "x": 6080,
+          "y": 570
+        },
+        "inputs": {
+          "tag": "attack.t1554"
+        }
+      },
+      {
+        "id": "v_in_progress",
+        "type": "alert_status",
+        "position": {
+          "x": 6080,
+          "y": 740
+        },
+        "inputs": {
+          "status": "IN_PROGRESS"
+        }
+      },
+      {
+        "id": "v_ask",
+        "type": "prompt",
+        "position": {
+          "x": 6480,
+          "y": 60
+        },
+        "inputs": {
+          "question": "The SSH host keys or sshd of this Linux host look replaced by an attacker (a key fetched or kept outside /etc/ssh, a replaced or second sshd; see the findings comment). What next?",
+          "options": "Contain host and open a case, Open a case only, Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_go_contain",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 60
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Contain host and open a case"
+        }
+      },
+      {
+        "id": "v_go_case",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 230
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Open a case only"
+        }
+      },
+      {
+        "id": "v_go_benign",
+        "type": "decision",
+        "position": {
+          "x": 6880,
+          "y": 400
+        },
+        "inputs": {
+          "value": {
+            "node": "v_ask",
+            "path": "answer"
+          },
+          "operator": "equals",
+          "compare": "Benign: close the alert"
+        }
+      },
+      {
+        "id": "v_contain",
+        "type": "velociraptor_quarantine",
+        "position": {
+          "x": 7280,
+          "y": 60
+        },
+        "inputs": {
+          "hostname": {
+            "entity": "host"
+          },
+          "action": "quarantine"
+        }
+      },
+      {
+        "id": "v_case_join",
+        "type": "join",
+        "position": {
+          "x": 7680,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case",
+        "type": "case_from_alert",
+        "position": {
+          "x": 8080,
+          "y": 60
+        },
+        "inputs": {}
+      },
+      {
+        "id": "v_case_note",
+        "type": "case_comment",
+        "position": {
+          "x": 8480,
+          "y": 60
+        },
+        "inputs": {
+          "case_id": {
+            "node": "v_case",
+            "path": "case_id"
+          },
+          "body": {
+            "node": "findings_text",
+            "path": "text"
+          }
+        }
+      },
+      {
+        "id": "v_benign_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 7280,
+          "y": 230
+        },
+        "inputs": {
+          "tag": "benign"
+        }
+      },
+      {
+        "id": "v_close",
+        "type": "alert_status",
+        "position": {
+          "x": 7680,
+          "y": 230
+        },
+        "inputs": {
+          "status": "CLOSED"
+        }
+      },
+      {
+        "id": "v_clean_tag",
+        "type": "alert_tag",
+        "position": {
+          "x": 5680,
+          "y": 400
+        },
+        "inputs": {
+          "tag": "ssh-host-key-change-reviewed-no-evidence"
+        }
+      },
+      {
+        "id": "unread",
+        "type": "join",
+        "position": {
+          "x": 4880,
+          "y": 570
+        },
+        "inputs": {}
+      },
+      {
+        "id": "unread_note",
+        "type": "alert_comment",
+        "position": {
+          "x": 5280,
+          "y": 740
+        },
+        "inputs": {
+          "body": "Part of the evidence couldn't be read: the host may be offline, a Velociraptor read may have failed, a threat intel lookup (VirusTotal, SOCFortress) may have failed or hit its rate limit, or this customer's Wazuh event source may have another name than the Search events blocks use. Those findings read \"not available\", and the verdict judged only what was read: an alert is never marked clean on evidence that couldn't be read. Posted via a playbook."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "has_host",
+        "target": "host_info",
+        "branch": "true"
+      },
+      {
+        "source": "host_info",
+        "target": "not_windows"
+      },
+      {
+        "source": "host_info",
+        "target": "is_windows"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_windows",
+        "target": "is_mac",
+        "branch": "true"
+      },
+      {
+        "source": "is_windows",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "is_mac",
+        "target": "not_linux",
+        "branch": "true"
+      },
+      {
+        "source": "not_linux",
+        "target": "not_linux_note"
+      },
+      {
+        "source": "is_linux",
+        "target": "hostkey_config_odd",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "writer",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "ssh_fim",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "explain",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "ssh_key_errors",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "hostkey_lines",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "immutable",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "sshd_procs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "sshd_maps",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "ssh_logs",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "history",
+        "branch": "true"
+      },
+      {
+        "source": "is_linux",
+        "target": "prior_cases",
+        "branch": "true"
+      },
+      {
+        "source": "sshd_procs",
+        "target": "rogue_args_w1"
+      },
+      {
+        "source": "sshd_procs",
+        "target": "rogue_args_w2"
+      },
+      {
+        "source": "sshd_procs",
+        "target": "rogue_args_w3"
+      },
+      {
+        "source": "sshd_procs",
+        "target": "rogue_args_w4"
+      },
+      {
+        "source": "sshd_procs",
+        "target": "rogue_args_w5"
+      },
+      {
+        "source": "rogue_args_w1",
+        "target": "rogue_args_m1_1"
+      },
+      {
+        "source": "rogue_args_w2",
+        "target": "rogue_args_m1_1"
+      },
+      {
+        "source": "rogue_args_w3",
+        "target": "rogue_args_m1_1"
+      },
+      {
+        "source": "rogue_args_w4",
+        "target": "rogue_args_m1_1"
+      },
+      {
+        "source": "rogue_args_w5",
+        "target": "rogue_args_m1_2"
+      },
+      {
+        "source": "rogue_args_m1_1",
+        "target": "rogue_args"
+      },
+      {
+        "source": "rogue_args_m1_2",
+        "target": "rogue_args"
+      },
+      {
+        "source": "sshd_maps",
+        "target": "sshd_libs_staged_w1"
+      },
+      {
+        "source": "sshd_maps",
+        "target": "sshd_libs_staged_w2"
+      },
+      {
+        "source": "sshd_maps",
+        "target": "sshd_libs_staged_w3"
+      },
+      {
+        "source": "sshd_libs_staged_w1",
+        "target": "sshd_libs_staged"
+      },
+      {
+        "source": "sshd_libs_staged_w2",
+        "target": "sshd_libs_staged"
+      },
+      {
+        "source": "sshd_libs_staged_w3",
+        "target": "sshd_libs_staged"
+      },
+      {
+        "source": "ssh_logs",
+        "target": "log_key_errors_w1"
+      },
+      {
+        "source": "ssh_logs",
+        "target": "log_key_errors_w2"
+      },
+      {
+        "source": "ssh_logs",
+        "target": "log_key_errors_w3"
+      },
+      {
+        "source": "ssh_logs",
+        "target": "log_key_errors_w4"
+      },
+      {
+        "source": "log_key_errors_w1",
+        "target": "log_key_errors"
+      },
+      {
+        "source": "log_key_errors_w2",
+        "target": "log_key_errors"
+      },
+      {
+        "source": "log_key_errors_w3",
+        "target": "log_key_errors"
+      },
+      {
+        "source": "log_key_errors_w4",
+        "target": "log_key_errors"
+      },
+      {
+        "source": "ssh_logs",
+        "target": "log_regen_w1"
+      },
+      {
+        "source": "ssh_logs",
+        "target": "log_regen_w2"
+      },
+      {
+        "source": "ssh_logs",
+        "target": "log_regen_w3"
+      },
+      {
+        "source": "ssh_logs",
+        "target": "log_regen_w4"
+      },
+      {
+        "source": "ssh_logs",
+        "target": "log_regen_w5"
+      },
+      {
+        "source": "ssh_logs",
+        "target": "log_regen_w6"
+      },
+      {
+        "source": "log_regen_w1",
+        "target": "log_regen_m1_1"
+      },
+      {
+        "source": "log_regen_w2",
+        "target": "log_regen_m1_1"
+      },
+      {
+        "source": "log_regen_w3",
+        "target": "log_regen_m1_1"
+      },
+      {
+        "source": "log_regen_w4",
+        "target": "log_regen_m1_1"
+      },
+      {
+        "source": "log_regen_w5",
+        "target": "log_regen_m1_2"
+      },
+      {
+        "source": "log_regen_w6",
+        "target": "log_regen_m1_2"
+      },
+      {
+        "source": "log_regen_m1_1",
+        "target": "log_regen"
+      },
+      {
+        "source": "log_regen_m1_2",
+        "target": "log_regen"
+      },
+      {
+        "source": "log_sudo",
+        "target": "log_sudo_target_w1"
+      },
+      {
+        "source": "log_sudo",
+        "target": "log_sudo_target_w2"
+      },
+      {
+        "source": "log_sudo",
+        "target": "log_sudo_target_w3"
+      },
+      {
+        "source": "log_sudo",
+        "target": "log_sudo_target_w4"
+      },
+      {
+        "source": "log_sudo_target_w1",
+        "target": "log_sudo_target"
+      },
+      {
+        "source": "log_sudo_target_w2",
+        "target": "log_sudo_target"
+      },
+      {
+        "source": "log_sudo_target_w3",
+        "target": "log_sudo_target"
+      },
+      {
+        "source": "log_sudo_target_w4",
+        "target": "log_sudo_target"
+      },
+      {
+        "source": "log_sudo_target",
+        "target": "log_fetch_w1"
+      },
+      {
+        "source": "log_sudo_target",
+        "target": "log_fetch_w2"
+      },
+      {
+        "source": "log_sudo_target",
+        "target": "log_fetch_w3"
+      },
+      {
+        "source": "log_sudo_target",
+        "target": "log_fetch_w4"
+      },
+      {
+        "source": "log_sudo_target",
+        "target": "log_fetch_w5"
+      },
+      {
+        "source": "log_sudo_target",
+        "target": "log_fetch_w6"
+      },
+      {
+        "source": "log_sudo_target",
+        "target": "log_fetch_w7"
+      },
+      {
+        "source": "log_fetch_w1",
+        "target": "log_fetch_m1_1"
+      },
+      {
+        "source": "log_fetch_w2",
+        "target": "log_fetch_m1_1"
+      },
+      {
+        "source": "log_fetch_w3",
+        "target": "log_fetch_m1_1"
+      },
+      {
+        "source": "log_fetch_w4",
+        "target": "log_fetch_m1_1"
+      },
+      {
+        "source": "log_fetch_w5",
+        "target": "log_fetch_m1_2"
+      },
+      {
+        "source": "log_fetch_w6",
+        "target": "log_fetch_m1_2"
+      },
+      {
+        "source": "log_fetch_w7",
+        "target": "log_fetch_m1_2"
+      },
+      {
+        "source": "log_fetch_m1_1",
+        "target": "log_fetch"
+      },
+      {
+        "source": "log_fetch_m1_2",
+        "target": "log_fetch"
+      },
+      {
+        "source": "hostkey_lines",
+        "target": "hk_staged_w1"
+      },
+      {
+        "source": "hostkey_lines",
+        "target": "hk_staged_w2"
+      },
+      {
+        "source": "hostkey_lines",
+        "target": "hk_staged_w3"
+      },
+      {
+        "source": "hostkey_lines",
+        "target": "hk_staged_w4"
+      },
+      {
+        "source": "hostkey_lines",
+        "target": "hk_staged_w5"
+      },
+      {
+        "source": "hk_staged_w1",
+        "target": "hk_staged_m1_1"
+      },
+      {
+        "source": "hk_staged_w2",
+        "target": "hk_staged_m1_1"
+      },
+      {
+        "source": "hk_staged_w3",
+        "target": "hk_staged_m1_1"
+      },
+      {
+        "source": "hk_staged_w4",
+        "target": "hk_staged_m1_1"
+      },
+      {
+        "source": "hk_staged_w5",
+        "target": "hk_staged_m1_2"
+      },
+      {
+        "source": "hk_staged_m1_1",
+        "target": "hk_staged"
+      },
+      {
+        "source": "hk_staged_m1_2",
+        "target": "hk_staged"
+      },
+      {
+        "source": "history",
+        "target": "hist_target_w1"
+      },
+      {
+        "source": "history",
+        "target": "hist_target_w2"
+      },
+      {
+        "source": "history",
+        "target": "hist_target_w3"
+      },
+      {
+        "source": "history",
+        "target": "hist_target_w4"
+      },
+      {
+        "source": "hist_target_w1",
+        "target": "hist_target"
+      },
+      {
+        "source": "hist_target_w2",
+        "target": "hist_target"
+      },
+      {
+        "source": "hist_target_w3",
+        "target": "hist_target"
+      },
+      {
+        "source": "hist_target_w4",
+        "target": "hist_target"
+      },
+      {
+        "source": "hist_target",
+        "target": "hist_fetch_w1"
+      },
+      {
+        "source": "hist_target",
+        "target": "hist_fetch_w2"
+      },
+      {
+        "source": "hist_target",
+        "target": "hist_fetch_w3"
+      },
+      {
+        "source": "hist_target",
+        "target": "hist_fetch_w4"
+      },
+      {
+        "source": "hist_target",
+        "target": "hist_fetch_w5"
+      },
+      {
+        "source": "hist_target",
+        "target": "hist_fetch_w6"
+      },
+      {
+        "source": "hist_target",
+        "target": "hist_fetch_w7"
+      },
+      {
+        "source": "hist_fetch_w1",
+        "target": "hist_fetch_m1_1"
+      },
+      {
+        "source": "hist_fetch_w2",
+        "target": "hist_fetch_m1_1"
+      },
+      {
+        "source": "hist_fetch_w3",
+        "target": "hist_fetch_m1_1"
+      },
+      {
+        "source": "hist_fetch_w4",
+        "target": "hist_fetch_m1_1"
+      },
+      {
+        "source": "hist_fetch_w5",
+        "target": "hist_fetch_m1_2"
+      },
+      {
+        "source": "hist_fetch_w6",
+        "target": "hist_fetch_m1_2"
+      },
+      {
+        "source": "hist_fetch_w7",
+        "target": "hist_fetch_m1_2"
+      },
+      {
+        "source": "hist_fetch_m1_1",
+        "target": "hist_fetch"
+      },
+      {
+        "source": "hist_fetch_m1_2",
+        "target": "hist_fetch"
+      },
+      {
+        "source": "hist_chattr_i",
+        "target": "hist_chattr_ssh_w1"
+      },
+      {
+        "source": "hist_chattr_i",
+        "target": "hist_chattr_ssh_w2"
+      },
+      {
+        "source": "hist_chattr_i",
+        "target": "hist_chattr_ssh_w3"
+      },
+      {
+        "source": "hist_chattr_i",
+        "target": "hist_chattr_ssh_w4"
+      },
+      {
+        "source": "hist_chattr_ssh_w1",
+        "target": "hist_chattr_ssh"
+      },
+      {
+        "source": "hist_chattr_ssh_w2",
+        "target": "hist_chattr_ssh"
+      },
+      {
+        "source": "hist_chattr_ssh_w3",
+        "target": "hist_chattr_ssh"
+      },
+      {
+        "source": "hist_chattr_ssh_w4",
+        "target": "hist_chattr_ssh"
+      },
+      {
+        "source": "history",
+        "target": "hist_hostkey_w1"
+      },
+      {
+        "source": "history",
+        "target": "hist_hostkey_w2"
+      },
+      {
+        "source": "history",
+        "target": "hist_hostkey_w3"
+      },
+      {
+        "source": "history",
+        "target": "hist_hostkey_w4"
+      },
+      {
+        "source": "hist_hostkey_w1",
+        "target": "hist_hostkey"
+      },
+      {
+        "source": "hist_hostkey_w2",
+        "target": "hist_hostkey"
+      },
+      {
+        "source": "hist_hostkey_w3",
+        "target": "hist_hostkey"
+      },
+      {
+        "source": "hist_hostkey_w4",
+        "target": "hist_hostkey"
+      },
+      {
+        "source": "hist_hostkey",
+        "target": "hist_hostkey_odd_w1"
+      },
+      {
+        "source": "hist_hostkey",
+        "target": "hist_hostkey_odd_w2"
+      },
+      {
+        "source": "hist_hostkey",
+        "target": "hist_hostkey_odd_w3"
+      },
+      {
+        "source": "hist_hostkey",
+        "target": "hist_hostkey_odd_w4"
+      },
+      {
+        "source": "hist_hostkey",
+        "target": "hist_hostkey_odd_w5"
+      },
+      {
+        "source": "hist_hostkey_odd_w1",
+        "target": "hist_hostkey_odd_m1_1"
+      },
+      {
+        "source": "hist_hostkey_odd_w2",
+        "target": "hist_hostkey_odd_m1_1"
+      },
+      {
+        "source": "hist_hostkey_odd_w3",
+        "target": "hist_hostkey_odd_m1_1"
+      },
+      {
+        "source": "hist_hostkey_odd_w4",
+        "target": "hist_hostkey_odd_m1_1"
+      },
+      {
+        "source": "hist_hostkey_odd_w5",
+        "target": "hist_hostkey_odd_m1_2"
+      },
+      {
+        "source": "hist_hostkey_odd_m1_1",
+        "target": "hist_hostkey_odd"
+      },
+      {
+        "source": "hist_hostkey_odd_m1_2",
+        "target": "hist_hostkey_odd"
+      },
+      {
+        "source": "history",
+        "target": "hist_regen_w1"
+      },
+      {
+        "source": "history",
+        "target": "hist_regen_w2"
+      },
+      {
+        "source": "history",
+        "target": "hist_regen_w3"
+      },
+      {
+        "source": "hist_regen_w1",
+        "target": "hist_regen"
+      },
+      {
+        "source": "hist_regen_w2",
+        "target": "hist_regen"
+      },
+      {
+        "source": "hist_regen_w3",
+        "target": "hist_regen"
+      },
+      {
+        "source": "hostkey_lines",
+        "target": "hostkey_all"
+      },
+      {
+        "source": "hostkey_lines",
+        "target": "hk_outside_etc"
+      },
+      {
+        "source": "hostkey_lines",
+        "target": "hk_hidden"
+      },
+      {
+        "source": "hk_outside_etc",
+        "target": "odd_hostkey"
+      },
+      {
+        "source": "hk_hidden",
+        "target": "odd_hostkey"
+      },
+      {
+        "source": "hk_staged",
+        "target": "odd_hostkey"
+      },
+      {
+        "source": "immutable",
+        "target": "immutable_files"
+      },
+      {
+        "source": "sshd_procs",
+        "target": "sshd_exe_1"
+      },
+      {
+        "source": "sshd_exe_1",
+        "target": "sshd_exe_2"
+      },
+      {
+        "source": "sshd_exe_2",
+        "target": "sshd_exe_3"
+      },
+      {
+        "source": "sshd_exe_3",
+        "target": "sshd_elsewhere"
+      },
+      {
+        "source": "sshd_elsewhere",
+        "target": "rogue_sshd"
+      },
+      {
+        "source": "rogue_args",
+        "target": "rogue_sshd"
+      },
+      {
+        "source": "rogue_sshd",
+        "target": "rogue_hashes"
+      },
+      {
+        "source": "rogue_hashes",
+        "target": "rogue_vt"
+      },
+      {
+        "source": "rogue_vt",
+        "target": "rogue_malicious"
+      },
+      {
+        "source": "ssh_logs",
+        "target": "log_sudo"
+      },
+      {
+        "source": "log_sudo_target",
+        "target": "log_nc"
+      },
+      {
+        "source": "log_nc",
+        "target": "log_nc_real"
+      },
+      {
+        "source": "log_fetch",
+        "target": "log_strong"
+      },
+      {
+        "source": "log_nc_real",
+        "target": "log_strong"
+      },
+      {
+        "source": "hist_target",
+        "target": "hist_nc"
+      },
+      {
+        "source": "hist_nc",
+        "target": "hist_nc_real"
+      },
+      {
+        "source": "hist_nc_real",
+        "target": "hist_strong"
+      },
+      {
+        "source": "history",
+        "target": "hist_chattr"
+      },
+      {
+        "source": "hist_chattr",
+        "target": "hist_chattr_i"
+      },
+      {
+        "source": "hist_fetch",
+        "target": "hist_strong"
+      },
+      {
+        "source": "hist_chattr_ssh",
+        "target": "hist_strong"
+      },
+      {
+        "source": "hist_hostkey_odd",
+        "target": "hist_strong"
+      },
+      {
+        "source": "is_linux",
+        "target": "findings_text",
+        "branch": "true"
+      },
+      {
+        "source": "findings_text",
+        "target": "findings"
+      },
+      {
+        "source": "is_linux",
+        "target": "context_text",
+        "branch": "true"
+      },
+      {
+        "source": "context_text",
+        "target": "context"
+      },
+      {
+        "source": "is_linux",
+        "target": "next_steps_text",
+        "branch": "true"
+      },
+      {
+        "source": "next_steps_text",
+        "target": "next_steps"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_hit_1"
+      },
+      {
+        "source": "v_signals_1",
+        "target": "v_quiet_1"
+      },
+      {
+        "source": "v_hit_1",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_hit_2"
+      },
+      {
+        "source": "v_signals_2",
+        "target": "v_quiet_2"
+      },
+      {
+        "source": "v_hit_2",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_1",
+        "target": "v_quiet_2",
+        "branch": "true"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_hit_3"
+      },
+      {
+        "source": "v_signals_3",
+        "target": "v_quiet_3"
+      },
+      {
+        "source": "v_hit_3",
+        "target": "v_any",
+        "branch": "true"
+      },
+      {
+        "source": "v_quiet_2",
+        "target": "v_quiet_3",
+        "branch": "true"
+      },
+      {
+        "source": "v_any",
+        "target": "v_suspicious_tag"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_1"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_2"
+      },
+      {
+        "source": "v_any",
+        "target": "v_technique_3"
+      },
+      {
+        "source": "v_any",
+        "target": "v_in_progress"
+      },
+      {
+        "source": "v_in_progress",
+        "target": "v_ask"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_contain"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_case"
+      },
+      {
+        "source": "v_ask",
+        "target": "v_go_benign"
+      },
+      {
+        "source": "v_go_contain",
+        "target": "v_contain",
+        "branch": "true"
+      },
+      {
+        "source": "v_contain",
+        "target": "v_case_join"
+      },
+      {
+        "source": "v_go_case",
+        "target": "v_case_join",
+        "branch": "true"
+      },
+      {
+        "source": "v_case_join",
+        "target": "v_case"
+      },
+      {
+        "source": "v_case",
+        "target": "v_case_note"
+      },
+      {
+        "source": "v_go_benign",
+        "target": "v_benign_tag",
+        "branch": "true"
+      },
+      {
+        "source": "v_benign_tag",
+        "target": "v_close"
+      },
+      {
+        "source": "v_quiet_3",
+        "target": "v_clean_tag",
+        "branch": "true"
+      },
+      {
+        "source": "hostkey_config_odd",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "writer",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ssh_fim",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "explain",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ssh_key_errors",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "hostkey_lines",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "immutable",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sshd_procs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "sshd_maps",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "ssh_logs",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "history",
+        "target": "unread",
+        "branch": "failure"
+      },
+      {
+        "source": "unread",
+        "target": "unread_note"
+      },
+      {
+        "source": "rogue_vt",
+        "target": "unread",
+        "branch": "failure"
+      }
+    ]
+  }
+}
